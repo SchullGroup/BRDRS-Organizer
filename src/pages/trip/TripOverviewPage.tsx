@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
@@ -18,6 +18,7 @@ import {
   plural,
 } from "@/lib/format";
 import {
+  bookingStats,
   installmentStates,
   tripActionItems,
   tripPhase,
@@ -27,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { ActionItem, ReadinessItem, Trip } from "@/types/trip";
 import { inviteUrl } from "./invite";
+import { LockBookingsDialog } from "./LockBookingsDialog";
 import { useTripOutlet } from "./trip-outlet";
 
 function timing(trip: Trip) {
@@ -42,6 +44,7 @@ export const TripOverviewPage = () => {
   const trip = useTripOutlet();
   const stats = tripStats(trip);
   const { copied, copy } = useCopy();
+  const [lockOpen, setLockOpen] = useState(false);
 
   const description = [
     trip.destination,
@@ -52,7 +55,8 @@ export const TripOverviewPage = () => {
     .filter(Boolean)
     .join(" · ");
 
-  const pendingBookings = trip.bookings.total - trip.bookings.locked;
+  const bookings = bookingStats(trip);
+  const pendingBookings = bookings.total - bookings.locked;
   const overview: Stat[] = [
     {
       label: "Going",
@@ -68,7 +72,7 @@ export const TripOverviewPage = () => {
     },
     {
       label: "Bookings locked",
-      value: `${trip.bookings.locked} of ${trip.bookings.total}`,
+      value: `${bookings.locked} of ${bookings.total}`,
       hint: pendingBookings > 0 ? `${pendingBookings} pending` : undefined,
       hintTone: "warning",
     },
@@ -96,11 +100,23 @@ export const TripOverviewPage = () => {
             >
               {copied ? "Link copied" : "Copy invite link"}
             </Button>
-            <Button disabled={!trip.bookings.total || pendingBookings === 0}>
+            <Button
+              disabled={!bookings.held.length}
+              title={
+                bookings.held.length ? undefined : "No held bookings to lock"
+              }
+              onClick={() => setLockOpen(true)}
+            >
               Lock bookings
             </Button>
           </>
         }
+      />
+      <LockBookingsDialog
+        trip={trip}
+        open={lockOpen}
+        onOpenChange={setLockOpen}
+        plans={bookings.held}
       />
       <span role="status" className="sr-only">
         {copied ? "Invite link copied" : ""}

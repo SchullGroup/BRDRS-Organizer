@@ -1,4 +1,11 @@
-import type { ActionItem, Installment, Member, Trip } from "@/types/trip";
+import type {
+  ActionItem,
+  Installment,
+  Member,
+  Plan,
+  PlanStatus,
+  Trip,
+} from "@/types/trip";
 import {
   daysUntil,
   formatNaira,
@@ -120,5 +127,80 @@ export function tripActionItems(trip: Trip): ActionItem[] {
     });
   }
 
+  for (const poll of trip.polls) {
+    if (poll.status !== "open") continue;
+    items.push({
+      id: `poll-${poll.id}`,
+      title: poll.closesOn
+        ? `Poll closes ${formatShortDate(poll.closesOn)}`
+        : "Poll is open",
+      detail: `${poll.question} · ${poll.voted} of ${tripStats(trip).going} voted`,
+      tone: "info",
+      to: "itinerary",
+    });
+  }
+
   return [...items, ...trip.actionItems];
+}
+
+/** What a going member still has to pay of their share. */
+export function memberOwes(trip: Trip, member: Member) {
+  if (member.rsvp !== "going" || member.exempt) return 0;
+  return Math.max(0, memberShare(trip, member) - member.paid);
+}
+
+export type PlanDisplayStatus = PlanStatus | "needs-approval";
+
+const pollFor = (trip: Trip, plan: Plan) =>
+  plan.pollId ? trip.polls.find((p) => p.id === plan.pollId) : undefined;
+
+/** A plan in a poll shows the range of its options' prices. */
+export function planPrice(trip: Trip, plan: Plan) {
+  const poll = plan.status === "in-poll" ? pollFor(trip, plan) : undefined;
+  const prices = (poll?.options ?? [])
+    .map((o) => o.pricePerPerson)
+    .filter((p): p is number => p !== undefined);
+  if (!prices.length)
+    return { min: plan.pricePerPerson, max: plan.pricePerPerson };
+  return { min: Math.min(...prices), max: Math.max(...prices) };
+}
+
+export function planTitle(trip: Trip, plan: Plan) {
+  const poll = plan.status === "in-poll" ? pollFor(trip, plan) : undefined;
+  if (!poll) return plan.title;
+  return `${plan.title} — ${poll.options.map((o) => o.label).join(" or ")}`;
+}
+
+export const planNeedsApproval = (trip: Trip, plan: Plan) =>
+  plan.status === "held" &&
+  trip.approvalThreshold > 0 &&
+  plan.pricePerPerson > trip.approvalThreshold;
+
+export const planDisplayStatus = (trip: Trip, plan: Plan): PlanDisplayStatus =>
+  planNeedsApproval(trip, plan) ? "needs-approval" : plan.status;
+
+/** What locking the plan charges the group wallet. */
+export const planTotal = (plan: Plan) => plan.pricePerPerson * plan.going;
+
+export function bookingStats(trip: Trip) {
+  return {
+    total: trip.plans.length,
+    locked: trip.plans.filter((p) => p.status === "locked").length,
+    held: trip.plans.filter((p) => p.status === "held"),
+  };
+}
+
+/**
+ * When "wait for everyone" would lock: the next payment due date, or the
+ * RSVP deadline if no payment is still to come.
+ */
+export function autoLockDate(trip: Trip) {
+  const next = installmentStates(trip.paymentSchedule).find(
+    (s) => s.state === "next",
+  );
+  if (next) return next.installment.dueDate;
+  if (trip.rsvpDeadline && daysUntil(trip.rsvpDeadline) >= 0) {
+    return trip.rsvpDeadline;
+  }
+  return null;
 }

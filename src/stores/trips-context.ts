@@ -1,5 +1,10 @@
 import { createContext, useContext } from "react";
-import type { MemberRole, Trip } from "@/types/trip";
+import type {
+  MemberRole,
+  ReminderCadence,
+  ReminderChannel,
+  Trip,
+} from "@/types/trip";
 
 export type NewTripInput = Pick<
   Trip,
@@ -36,8 +41,21 @@ export interface TripsContextValue {
   ) => void;
   setMemberExempt: (tripId: string, memberId: string, exempt: boolean) => void;
   removeMember: (tripId: string, memberId: string) => void;
-  sendReminders: (tripId: string, memberIds: string[]) => void;
+  sendPaymentReminders: (tripId: string, reminder: PaymentReminder) => void;
+  /** "now" charges the wallet; "auto" locks once payments clear. */
+  lockBookings: (tripId: string, planIds: string[], mode: LockMode) => void;
+  closePoll: (tripId: string, pollId: string) => void;
+  remindPollVoters: (tripId: string, pollId: string) => void;
 }
+
+export interface PaymentReminder {
+  memberIds: string[];
+  channels: ReminderChannel[];
+  cadence: ReminderCadence;
+  message: string;
+}
+
+export type LockMode = "now" | "auto";
 
 export const TripsContext = createContext<TripsContextValue | null>(null);
 

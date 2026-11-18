@@ -2,7 +2,7 @@
  * Sample trips until the organizer API is wired up. Times are relative to
  * page load so "2h ago" and "+2 this week" stay meaningful.
  */
-import type { Member, Trip } from "@/types/trip";
+import type { Member, Plan, Poll, Trip } from "@/types/trip";
 
 const hoursAgo = (hours: number) =>
   new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -27,6 +27,195 @@ const you = (paid: number): Member => ({
   isYou: true,
 });
 
+const plan = (
+  id: string,
+  date: string,
+  time: string,
+  title: string,
+  category: Plan["category"],
+  pricePerPerson: number,
+  going: number,
+  status: Plan["status"],
+  bookingRef?: string,
+): Plan => ({
+  id,
+  date,
+  time,
+  title,
+  category,
+  pricePerPerson,
+  going,
+  status,
+  bookingRef,
+});
+
+const dettyPlans: Plan[] = [
+  plan(
+    "pl_1",
+    "2026-12-18",
+    "14:00",
+    "Airport pickup",
+    "Transport",
+    12_000,
+    4,
+    "locked",
+    "EX-11180",
+  ),
+  plan(
+    "pl_2",
+    "2026-12-18",
+    "19:30",
+    "Welcome dinner at Nok",
+    "Food",
+    20_000,
+    4,
+    "locked",
+    "EX-11181",
+  ),
+  plan(
+    "pl_3",
+    "2026-12-19",
+    "10:00",
+    "Tarkwa Bay Beach Day",
+    "Experience",
+    25_000,
+    4,
+    "locked",
+    "EX-11204",
+  ),
+  plan(
+    "pl_4",
+    "2026-12-19",
+    "15:00",
+    "Eko Atlantic Experience",
+    "Experience",
+    15_000,
+    3,
+    "held",
+    "EX-11290",
+  ),
+  {
+    ...plan("pl_5", "2026-12-19", "20:00", "Dinner", "Food", 0, 4, "in-poll"),
+    pollId: "poll_dinner",
+  },
+  plan(
+    "pl_6",
+    "2026-12-19",
+    "23:30",
+    "Private boat party",
+    "Nightlife",
+    60_000,
+    2,
+    "held",
+  ),
+  plan(
+    "pl_7",
+    "2026-12-20",
+    "12:00",
+    "Lekki Arts & Crafts Market",
+    "Experience",
+    5_000,
+    4,
+    "locked",
+    "EX-11302",
+  ),
+  plan(
+    "pl_8",
+    "2026-12-20",
+    "21:00",
+    "Afrobeat Night",
+    "Nightlife",
+    35_000,
+    4,
+    "locked",
+    "EX-11310",
+  ),
+  plan(
+    "pl_9",
+    "2026-12-21",
+    "11:00",
+    "Spa day at Eko Hotels",
+    "Experience",
+    30_000,
+    4,
+    "locked",
+    "EX-11322",
+  ),
+  plan(
+    "pl_10",
+    "2026-12-22",
+    "13:00",
+    "Lagos street food tour",
+    "Food",
+    18_000,
+    4,
+    "locked",
+    "EX-11340",
+  ),
+  plan(
+    "pl_11",
+    "2026-12-25",
+    "14:00",
+    "Christmas lunch",
+    "Food",
+    25_000,
+    4,
+    "locked",
+    "EX-11388",
+  ),
+  plan(
+    "pl_12",
+    "2026-12-28",
+    "10:00",
+    "Airport drop-off",
+    "Transport",
+    12_000,
+    4,
+    "locked",
+    "EX-11420",
+  ),
+];
+
+const dettyPolls: Poll[] = [
+  {
+    id: "poll_dinner",
+    question: "Day 2 dinner",
+    date: "2026-12-19",
+    createdBy: "Kwame O.",
+    status: "open",
+    closesOn: "2026-12-05",
+    voted: 3,
+    planId: "pl_5",
+    options: [
+      {
+        id: "opt_1",
+        label: "Jollof Paradise",
+        votes: 2,
+        pricePerPerson: 6_000,
+      },
+      {
+        id: "opt_2",
+        label: "Craft Grill Eko",
+        votes: 1,
+        pricePerPerson: 18_000,
+      },
+    ],
+  },
+  {
+    id: "poll_beach",
+    question: "Beach day date",
+    createdBy: "Sarah M.",
+    status: "closed",
+    closedOn: "2026-11-02",
+    voted: 4,
+    winnerAdded: true,
+    options: [
+      { id: "opt_3", label: "Sat, Dec 19", votes: 3 },
+      { id: "opt_4", label: "Sun, Dec 20", votes: 1 },
+    ],
+  },
+];
+
 const dettyDecember: Trip = {
   id: "detty-december-squad",
   name: "Detty December Squad",
@@ -45,7 +234,9 @@ const dettyDecember: Trip = {
   trustedContacts: true,
   inviteCode: "dds-7f3k9q2m",
   inviteOpens: 14,
-  bookings: { locked: 3, total: 5 },
+  walletBalance: 168_000,
+  plans: dettyPlans,
+  polls: dettyPolls,
   members: [
     you(206_000),
     {
@@ -167,13 +358,6 @@ const dettyDecember: Trip = {
   ],
   actionItems: [
     {
-      id: "poll-dinner",
-      title: "Poll closes Dec 5",
-      detail: "Day 2 dinner · 3 of 4 voted",
-      tone: "info",
-      to: "itinerary",
-    },
-    {
       id: "doc-reported",
       title: "Document reported",
       detail: "Screenshot_0931.png · by Amaka E.",
@@ -222,7 +406,9 @@ const trinidadCarnival: Trip = {
   trustedContacts: true,
   inviteCode: "tc27-p4x8w1zr",
   inviteOpens: 0,
-  bookings: { locked: 0, total: 0 },
+  walletBalance: 0,
+  plans: [],
+  polls: [],
   members: [],
   joinRequests: [],
   readiness: [],
@@ -260,7 +446,9 @@ const accraChale: Trip = {
   trustedContacts: true,
   inviteCode: "acw-2m9d7h4s",
   inviteOpens: 9,
-  bookings: { locked: 4, total: 4 },
+  walletBalance: 0,
+  plans: [],
+  polls: [],
   members: [
     you(128_000),
     accraMember("mem_acc_1", "Kwame Osei", 20),

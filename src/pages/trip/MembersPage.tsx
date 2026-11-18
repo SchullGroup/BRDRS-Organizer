@@ -25,11 +25,17 @@ import {
   formatWeekdayDate,
   plural,
 } from "@/lib/format";
-import { memberOverdue, memberShare, tripStats } from "@/lib/trip-stats";
+import {
+  memberOverdue,
+  memberOwes,
+  memberShare,
+  tripStats,
+} from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, MemberRole, Rsvp, Trip } from "@/types/trip";
 import { INVITE_HOST, inviteUrl } from "./invite";
+import { PaymentReminderDialog } from "./PaymentReminderDialog";
 import { useTripOutlet } from "./trip-outlet";
 
 const TABS = [
@@ -59,10 +65,6 @@ const RSVP_BADGE: Record<Rsvp, { label: string; tone: BadgeTone }> = {
 const isUnpaid = (trip: Trip, m: Member) =>
   m.rsvp === "going" && m.paid < memberShare(trip, m);
 
-/** People a general reminder goes to: unanswered, or behind on paying. */
-const needsReminder = (trip: Trip, m: Member) =>
-  !m.isYou && (m.rsvp === "pending" || m.rsvp === "maybe" || isUnpaid(trip, m));
-
 function matchesTab(trip: Trip, member: Member, tab: Tab) {
   if (tab === "going") return member.rsvp === "going";
   if (tab === "not-paid") return isUnpaid(trip, member);
@@ -81,9 +83,12 @@ function memberSubtitle(member: Member) {
 
 export const MembersPage = () => {
   const trip = useTripOutlet();
-  const { sendReminders, setMemberRole } = useTrips();
+  const { setMemberRole } = useTrips();
   const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState<string[]>([]);
+  /** Who the reminder dialog starts with; null while it's closed. */
+  const [reminderFor, setReminderFor] = useState<string[] | null>(null);
+  const invited = trip.members.filter((m) => !m.isYou);
 
   const tab = (TABS.find((t) => t.value === params.get("tab"))?.value ??
     "all") as Tab;
@@ -111,7 +116,7 @@ export const MembersPage = () => {
   const selectedIds = selected.filter((id) =>
     trip.members.some((m) => m.id === id),
   );
-  const toRemind = trip.members.filter((m) => needsReminder(trip, m));
+  const owing = invited.filter((m) => memberOwes(trip, m) > 0);
 
   return (
     <div className="flex flex-col gap-6">
@@ -122,17 +127,15 @@ export const MembersPage = () => {
           <>
             <Button
               variant="outline"
-
-              disabled={!toRemind.length}
+              disabled={!owing.length && !selectedIds.length}
               title={
-                toRemind.length
-                  ? `Remind ${plural(toRemind.length, "person", "people")} who haven't answered or paid`
-                  : "Everyone has answered and paid"
+                owing.length || selectedIds.length
+                  ? undefined
+                  : "Nobody owes anything right now"
               }
               onClick={() =>
-                sendReminders(
-                  trip.id,
-                  toRemind.map((m) => m.id),
+                setReminderFor(
+                  selectedIds.length ? selectedIds : owing.map((m) => m.id),
                 )
               }
             >
@@ -143,70 +146,106 @@ export const MembersPage = () => {
         }
       />
 
-      <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
         <InviteLinkCard trip={trip} />
         <RsvpCard trip={trip} />
         <JoinRequestsCard trip={trip} />
       </div>
 
-      <section
-        aria-label="Members"
-        className="overflow-hidden rounded-xl border border-slate-200"
-      >
-        <div className="flex flex-wrap items-center gap-3 p-4">
-          <SegmentedTabs
-            label="Filter members"
-            options={TABS}
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              setSelected([]);
-            }}
-          />
-          <div className="ml-auto flex flex-wrap items-center gap-3">
-            {selectedIds.length > 0 && (
-              <span className="text-sm text-slate-600">
-                {selectedIds.length} selected
-              </span>
-            )}
-            <Button
-              variant="outline"
-              disabled={!selectedIds.length}
-              onClick={() => sendReminders(trip.id, selectedIds)}
-            >
-              Send reminder
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild disabled={!selectedIds.length}>
-                <Button variant="outline">
-                  Change role <ChevronDown className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {ASSIGNABLE_ROLES.map((role) => (
-                  <DropdownMenuItem
-                    key={role}
-                    onSelect={() => {
-                      setMemberRole(trip.id, selectedIds, role);
-                      setSelected([]);
-                    }}
-                  >
-                    {ROLE_LABELS[role]}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
+      <PaymentReminderDialog
+        trip={trip}
+        open={reminderFor !== null}
+        onOpenChange={(open) => !open && setReminderFor(null)}
+        memberIds={reminderFor ?? []}
+      />
 
-        <MembersTable
-          trip={trip}
-          members={visible}
-          selected={selectedIds}
-          onSelectedChange={setSelected}
-        />
-      </section>
+      {invited.length === 0 ? (
+        <NoOneInvited trip={trip} />
+      ) : (
+        <section
+          aria-label="Members"
+          className="overflow-hidden rounded-xl border border-slate-200"
+        >
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            <SegmentedTabs
+              label="Filter members"
+              options={TABS}
+              value={tab}
+              onChange={(next) => {
+                setTab(next);
+                setSelected([]);
+              }}
+            />
+            <div className="ml-auto flex flex-wrap items-center gap-3">
+              {selectedIds.length > 0 && (
+                <span className="text-sm text-slate-600">
+                  {selectedIds.length} selected
+                </span>
+              )}
+              <Button
+                variant="outline"
+                disabled={!selectedIds.length}
+                onClick={() => setReminderFor(selectedIds)}
+              >
+                Send reminder
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild disabled={!selectedIds.length}>
+                  <Button variant="outline">
+                    Change role <ChevronDown className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {ASSIGNABLE_ROLES.map((role) => (
+                    <DropdownMenuItem
+                      key={role}
+                      onSelect={() => {
+                        setMemberRole(trip.id, selectedIds, role);
+                        setSelected([]);
+                      }}
+                    >
+                      {ROLE_LABELS[role]}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+
+          <MembersTable
+            trip={trip}
+            members={visible}
+            selected={selectedIds}
+            onSelectedChange={setSelected}
+            onRemind={(id) => setReminderFor([id])}
+          />
+        </section>
+      )}
     </div>
+  );
+};
+
+const NoOneInvited = ({ trip }: { trip: Trip }) => {
+  const { copied, copy } = useCopy();
+  return (
+    <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-20 text-center">
+      <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
+        <Users className="size-5" />
+      </span>
+      <h2 className="mt-4 font-semibold text-slate-900">
+        No one's invited yet
+      </h2>
+      <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
+        Share your invite link or add people from your contacts. You'll see
+        RSVPs, roles and payments here.
+      </p>
+      <div className="mt-5 flex flex-wrap justify-center gap-3">
+        <Button onClick={() => copy(inviteUrl(trip))}>
+          {copied ? "Link copied" : "Copy invite link"}
+        </Button>
+        <Button variant="outline">Add from contacts</Button>
+      </div>
+    </section>
   );
 };
 
@@ -237,9 +276,19 @@ const InviteLinkCard = ({ trip }: { trip: Trip }) => {
         {copied ? "Invite link copied" : ""}
       </span>
       <p className="mt-2 text-xs text-slate-500">
-        Opened {plural(trip.inviteOpens, "time")}
-        {waiting > 0 &&
-          ` · ${plural(waiting, "person", "people")} waiting for approval`}
+        {trip.inviteOpens === 0 && waiting === 0 ? (
+          trip.approveJoinRequests ? (
+            "Share it in your group chat. People who open it ask to join and you approve them."
+          ) : (
+            "Share it in your group chat. Anyone who opens it can join."
+          )
+        ) : (
+          <>
+            Opened {plural(trip.inviteOpens, "time")}
+            {waiting > 0 &&
+              ` · ${plural(waiting, "person", "people")} waiting for approval`}
+          </>
+        )}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button variant="outline" className="flex-1 whitespace-nowrap">
@@ -293,6 +342,12 @@ const RsvpCard = ({ trip }: { trip: Trip }) => {
             : "Not set"}
         </span>
       </div>
+      {stats.total <= 1 && (
+        <div className="mt-2 flex justify-between text-sm">
+          <span className="text-slate-500">Invited</span>
+          <span className="text-slate-900">0</span>
+        </div>
+      )}
       <div
         aria-hidden
         className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-slate-100"
@@ -306,7 +361,12 @@ const RsvpCard = ({ trip }: { trip: Trip }) => {
             />
           ))}
       </div>
-      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+      <ul
+        className={cn(
+          "mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600",
+          stats.total <= 1 && "hidden",
+        )}
+      >
         {segments.map((s) => (
           <li key={s.key} className="flex items-center gap-1.5">
             <span aria-hidden className={cn("size-2 rounded-full", s.color)} />
@@ -326,8 +386,10 @@ const JoinRequestsCard = ({ trip }: { trip: Trip }) => {
       title="Join requests"
       className="lg:col-span-2 xl:col-span-1"
       action={
-        requests.length > 0 && (
+        requests.length > 0 ? (
           <Badge tone="warning">{requests.length} waiting</Badge>
+        ) : (
+          <Badge>0</Badge>
         )
       }
     >
@@ -363,7 +425,9 @@ const JoinRequestsCard = ({ trip }: { trip: Trip }) => {
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-slate-500">Nobody is waiting to join.</p>
+        <p className="py-3 text-center text-sm text-slate-500">
+          No join requests yet
+        </p>
       )}
     </SectionCard>
   );
@@ -380,11 +444,13 @@ const MembersTable = ({
   members,
   selected,
   onSelectedChange,
+  onRemind,
 }: {
   trip: Trip;
   members: Member[];
   selected: string[];
   onSelectedChange: (ids: string[]) => void;
+  onRemind: (memberId: string) => void;
 }) => {
   const selectable = members.filter((m) => !m.isYou);
   const allSelected =
@@ -451,6 +517,7 @@ const MembersTable = ({
               trip={trip}
               member={member}
               selected={selected.includes(member.id)}
+              onRemind={() => onRemind(member.id)}
               onToggle={() =>
                 onSelectedChange(
                   selected.includes(member.id)
@@ -471,11 +538,13 @@ const MemberRow = ({
   member,
   selected,
   onToggle,
+  onRemind,
 }: {
   trip: Trip;
   member: Member;
   selected: boolean;
   onToggle: () => void;
+  onRemind: () => void;
 }) => {
   const { setMemberRole } = useTrips();
   const share = memberShare(trip, member);
@@ -566,15 +635,24 @@ const MemberRow = ({
         {formatTimeAgo(member.lastActiveAt)}
       </td>
       <td className="py-3 pr-3">
-        {!member.isYou && <MemberMenu trip={trip} member={member} />}
+        {!member.isYou && (
+          <MemberMenu trip={trip} member={member} onRemind={onRemind} />
+        )}
       </td>
     </tr>
   );
 };
 
-const MemberMenu = ({ trip, member }: { trip: Trip; member: Member }) => {
-  const { setMemberRole, setMemberExempt, sendReminders, removeMember } =
-    useTrips();
+const MemberMenu = ({
+  trip,
+  member,
+  onRemind,
+}: {
+  trip: Trip;
+  member: Member;
+  onRemind: () => void;
+}) => {
+  const { setMemberRole, setMemberExempt, removeMember } = useTrips();
   const navigate = useNavigate();
   const [confirmRemove, setConfirmRemove] = useState(false);
   const promoted = member.role === "co-organizer";
@@ -600,7 +678,7 @@ const MemberMenu = ({ trip, member }: { trip: Trip; member: Member }) => {
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={member.exempt || member.paid >= memberShare(trip, member)}
-            onSelect={() => sendReminders(trip.id, [member.id])}
+            onSelect={onRemind}
           >
             Send payment reminder
           </DropdownMenuItem>

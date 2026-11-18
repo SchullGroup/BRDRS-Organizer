@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { CURRENT_USER, MOCK_TRIPS } from "@/data/mockTrips";
-import { plural, shortName } from "@/lib/format";
-import { isActiveTrip } from "@/lib/trip-stats";
+import { plural, shortName, startOfToday, toISODate } from "@/lib/format";
+import { isActiveTrip, planTotal } from "@/lib/trip-stats";
 import type { ActivityItem, Trip } from "@/types/trip";
 import {
   TripsContext,
@@ -20,6 +20,8 @@ function slugify(name: string) {
       .replace(/^-+|-+$/g, "") || "trip"
   );
 }
+
+const newBookingRef = () => `EX-${Math.floor(10_000 + Math.random() * 90_000)}`;
 
 const activity = (text: string): ActivityItem => ({
   id: newId("act"),
@@ -53,7 +55,9 @@ export function TripsProvider({ children }: { children: ReactNode }) {
         id,
         inviteCode: newId("inv").slice(4),
         inviteOpens: 0,
-        bookings: { locked: 0, total: 0 },
+        walletBalance: 0,
+        plans: [],
+        polls: [],
         members: [
           {
             id: newId("mem"),
@@ -159,7 +163,7 @@ export function TripsProvider({ children }: { children: ReactNode }) {
           };
         }),
 
-      sendReminders: (tripId, memberIds) =>
+      sendPaymentReminders: (tripId, { memberIds, cadence }) =>
         updateTrip(tripId, (trip) => {
           const reminded = trip.members.filter(
             (m) => memberIds.includes(m.id) && !m.isYou,
@@ -169,14 +173,110 @@ export function TripsProvider({ children }: { children: ReactNode }) {
             reminded.length === 1
               ? shortName(reminded[0].name)
               : plural(reminded.length, "member");
+          const text =
+            cadence === "until-paid"
+              ? `set up payment reminders for ${who} until paid`
+              : `sent a payment reminder to ${who}`;
           return {
             ...trip,
             members: trip.members.map((m) =>
               reminded.includes(m)
-                ? { ...m, remindersSent: m.remindersSent + 1 }
+                ? {
+                    ...m,
+                    remindersSent: m.remindersSent + 1,
+                    autoRemind: cadence === "until-paid",
+                  }
                 : m,
             ),
-            activity: [activity(`sent a reminder to ${who}`), ...trip.activity],
+            activity: [activity(text), ...trip.activity],
+          };
+        }),
+
+      lockBookings: (tripId, planIds, mode) =>
+        updateTrip(tripId, (trip) => {
+          const plans = trip.plans.filter(
+            (p) => planIds.includes(p.id) && p.status === "held",
+          );
+          if (!plans.length) return trip;
+          const what = plural(plans.length, "booking");
+          if (mode === "auto") {
+            return {
+              ...trip,
+              plans: trip.plans.map((p) =>
+                plans.includes(p) ? { ...p, autoLock: true } : p,
+              ),
+              activity: [
+                activity(`scheduled ${what} to lock once payments clear`),
+                ...trip.activity,
+              ],
+            };
+          }
+          const charged = plans.reduce((sum, p) => sum + planTotal(p), 0);
+          return {
+            ...trip,
+            walletBalance: trip.walletBalance - charged,
+            plans: trip.plans.map((p) =>
+              plans.includes(p)
+                ? {
+                    ...p,
+                    status: "locked",
+                    autoLock: false,
+                    bookingRef: p.bookingRef ?? newBookingRef(),
+                  }
+                : p,
+            ),
+            activity: [activity(`locked ${what}`), ...trip.activity],
+          };
+        }),
+
+      closePoll: (tripId, pollId) =>
+        updateTrip(tripId, (trip) => {
+          const poll = trip.polls.find((p) => p.id === pollId);
+          if (!poll || poll.status !== "open") return trip;
+          // Ties go to the option listed first.
+          const winner = poll.options.reduce((best, o) =>
+            o.votes > best.votes ? o : best,
+          );
+          return {
+            ...trip,
+            polls: trip.polls.map((p) =>
+              p.id === pollId
+                ? {
+                    ...p,
+                    status: "closed",
+                    closedOn: toISODate(startOfToday()),
+                    winnerAdded: !!p.planId,
+                  }
+                : p,
+            ),
+            plans: trip.plans.map((p) =>
+              p.id === poll.planId
+                ? {
+                    ...p,
+                    title: `${p.title} — ${winner.label}`,
+                    pricePerPerson: winner.pricePerPerson ?? 0,
+                    status: "held",
+                    pollId: undefined,
+                  }
+                : p,
+            ),
+            activity: [
+              activity(`closed “${poll.question}”: ${winner.label} won`),
+              ...trip.activity,
+            ],
+          };
+        }),
+
+      remindPollVoters: (tripId, pollId) =>
+        updateTrip(tripId, (trip) => {
+          const poll = trip.polls.find((p) => p.id === pollId);
+          if (!poll) return trip;
+          return {
+            ...trip,
+            activity: [
+              activity(`reminded the group to vote on “${poll.question}”`),
+              ...trip.activity,
+            ],
           };
         }),
     };

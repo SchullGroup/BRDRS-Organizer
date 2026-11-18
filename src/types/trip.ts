@@ -19,6 +19,8 @@ export interface Member {
   /** Excused from paying a share. */
   exempt?: boolean;
   remindersSent: number;
+  /** Payment reminders repeat until they've paid. */
+  autoRemind?: boolean;
   invitedAt: string;
   lastActiveAt: string | null;
   isYou?: boolean;
@@ -85,12 +87,71 @@ export interface Trip {
   trustedContacts: boolean;
   inviteCode: string;
   inviteOpens: number;
-  bookings: { locked: number; total: number };
   members: Member[];
   joinRequests: JoinRequest[];
   readiness: ReadinessItem[];
   paymentSchedule: Installment[];
-  /** Open items that aren't derived from members or join requests. */
+  /** Naira in the group wallet not yet spent on locked bookings. */
+  walletBalance: number;
+  plans: Plan[];
+  polls: Poll[];
+  /** Open items that aren't derived from members, polls or join requests. */
   actionItems: ActionItem[];
   activity: ActivityItem[];
 }
+
+export type PlanCategory =
+  "Experience" | "Food" | "Nightlife" | "Transport" | "Stay";
+
+/**
+ * "held": reserved with the supplier but not paid for.
+ * "in-poll": waiting on a poll; its price comes from the poll's options.
+ */
+export type PlanStatus = "locked" | "held" | "in-poll";
+
+export interface Plan {
+  id: string;
+  /** ISO date, YYYY-MM-DD. */
+  date: string;
+  /** 24-hour "HH:MM". */
+  time: string;
+  title: string;
+  category: PlanCategory;
+  /** Naira per person; 0 while the plan is in a poll. */
+  pricePerPerson: number;
+  /** How many members are booked in. */
+  going: number;
+  bookingRef?: string;
+  status: PlanStatus;
+  pollId?: string;
+  /** Lock automatically once payments clear. */
+  autoLock?: boolean;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  votes: number;
+  /** Naira per person if this option wins. */
+  pricePerPerson?: number;
+}
+
+export interface Poll {
+  id: string;
+  question: string;
+  /** Day of the trip the poll is about, if any. */
+  date?: string;
+  createdBy: string;
+  status: "open" | "closed";
+  closesOn?: string;
+  closedOn?: string;
+  options: PollOption[];
+  /** Members who have voted. */
+  voted: number;
+  /** The itinerary plan the winner fills in. */
+  planId?: string;
+  winnerAdded?: boolean;
+}
+
+export type ReminderChannel = "push" | "sms" | "email";
+export type ReminderCadence = "once" | "until-paid";

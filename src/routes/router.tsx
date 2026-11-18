@@ -6,6 +6,7 @@ import {
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ComingSoonPage } from "@/pages/ComingSoonPage";
 import { NotFound } from "@/pages/NotFoundPage";
+import { ItineraryPage } from "@/pages/trip/ItineraryPage";
 import { MembersPage } from "@/pages/trip/MembersPage";
 import { TripLayout } from "@/pages/trip/TripLayout";
 import { TripOverviewPage } from "@/pages/trip/TripOverviewPage";
@@ -37,6 +38,11 @@ const router = createBrowserRouter([
             path: "members",
             element: <MembersPage />,
             handle: handles.members,
+          },
+          {
+            path: "itinerary",
+            element: <ItineraryPage />,
+            handle: handles.itinerary,
           },
           {
             path: ":section",

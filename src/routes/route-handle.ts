@@ -47,6 +47,16 @@ export const handles = {
     ],
     search: searchMembers,
   },
+  itinerary: {
+    crumbs: (trip) => [
+      { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
+      { label: "Itinerary" },
+    ],
+    search: {
+      placeholder: "Search plans, places…",
+      path: (trip) => (trip ? tripPath(trip.id, "itinerary") : "/trips"),
+    },
+  },
   section: {
     crumbs: (trip, section) => [
       { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
