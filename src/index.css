@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #0070f3;
+  --color-sidebar-bg: #f8f9fa;
+  --color-border: #e5e7eb;
+  --font-sans: "Aspekta";
+  --font-inter: "Inter";
+  --animate-progress-fill: progress-fill 1.8s ease-in-out infinite;
+  --animate-drawer-in: drawer-in 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-drawer-out: drawer-out 200ms cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-nav-drawer-in: nav-drawer-in 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-nav-drawer-out: nav-drawer-out 200ms cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-overlay-in: overlay-in 300ms ease-out;
+  --animate-overlay-out: overlay-out 200ms ease-out;
+}
+
+@keyframes progress-fill {
+  0% {
+    width: 0%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes drawer-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* The navigation drawer comes in from the left. */
+@keyframes nav-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes nav-drawer-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes overlay-out {
+  to {
+    opacity: 0;
+  }
+}
+@layer base {
+  body {
+    @apply bg-white text-slate-900 antialiased;
+  }
+
+  /* Inputs are display:flex, which packs the picker icon against the date
+     text. Push it to the far end of the field instead. */
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    margin-inline-start: auto;
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .dashboard-card {
+    @apply border border-slate-200 bg-white p-6 shadow-sm transition-all hover:shadow-md;
+  }
+}
