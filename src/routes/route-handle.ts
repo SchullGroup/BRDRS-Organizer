@@ -1,0 +1,74 @@
+import { useMatches } from "react-router-dom";
+import { SECTION_LABELS, tripPath } from "@/config/navigation";
+import type { Trip } from "@/types/trip";
+
+export interface Crumb {
+  label: string;
+  to?: string;
+}
+
+/** Per-route data the top bar reads: breadcrumbs and what search looks in. */
+export interface RouteHandle {
+  crumbs: (trip: Trip | undefined, section?: string) => Crumb[];
+  search: {
+    placeholder: string;
+    /** Page that filters by `?q=`. Elsewhere, Enter goes there. */
+    path: (trip: Trip | undefined) => string;
+  };
+}
+
+const searchTrips: RouteHandle["search"] = {
+  placeholder: "Search trips…",
+  path: () => "/trips",
+};
+
+const searchMembers: RouteHandle["search"] = {
+  placeholder: "Search members…",
+  path: (trip) => (trip ? tripPath(trip.id, "members") : "/trips"),
+};
+
+export const handles = {
+  myTrips: {
+    crumbs: () => [{ label: "My trips" }],
+    search: searchTrips,
+  },
+  newTrip: {
+    crumbs: () => [{ label: "My trips", to: "/trips" }, { label: "New trip" }],
+    search: searchTrips,
+  },
+  overview: {
+    crumbs: (trip) => [{ label: trip?.name ?? "Trip" }],
+    search: { ...searchMembers, placeholder: "Search members, bookings…" },
+  },
+  members: {
+    crumbs: (trip) => [
+      { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
+      { label: "Members" },
+    ],
+    search: searchMembers,
+  },
+  section: {
+    crumbs: (trip, section) => [
+      { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
+      { label: SECTION_LABELS[section ?? ""] ?? "Page" },
+    ],
+    search: searchMembers,
+  },
+  plain: {
+    crumbs: () => [{ label: "Help Centre" }],
+    search: searchTrips,
+  },
+} satisfies Record<string, RouteHandle>;
+
+/** The deepest route's handle and params. */
+export function useRouteInfo() {
+  const matches = useMatches();
+  const deepest = matches.at(-1);
+  const handle = [...matches].reverse().find((match) => match.handle)
+    ?.handle as RouteHandle | undefined;
+  return {
+    handle,
+    tripId: deepest?.params.tripId,
+    section: deepest?.params.section,
+  };
+}

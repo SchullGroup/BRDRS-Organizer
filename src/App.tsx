@@ -1,7 +1,12 @@
+import { TripsProvider } from "./stores/TripsProvider";
 import { AppRouter } from "./routes";
 
 function App() {
-  return <AppRouter />;
+  return (
+    <TripsProvider>
+      <AppRouter />
+    </TripsProvider>
+  );
 }
 
 export default App;

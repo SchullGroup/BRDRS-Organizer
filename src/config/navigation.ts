@@ -1,0 +1,62 @@
+import {
+  BedDouble,
+  CalendarDays,
+  CircleCheck,
+  FileText,
+  LayoutGrid,
+  Map,
+  MessageSquare,
+  ReceiptText,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+
+export interface NavItem {
+  label: string;
+  icon: LucideIcon;
+  /** Page under /trips/:tripId; "" is the trip overview. */
+  section: string;
+}
+
+export interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+export const TRIP_NAV: NavItem[] = [
+  { label: "Overview", icon: LayoutGrid, section: "" },
+  { label: "Members & RSVP", icon: Users, section: "members" },
+  { label: "Itinerary & polls", icon: CalendarDays, section: "itinerary" },
+  { label: "Messages", icon: MessageSquare, section: "messages" },
+];
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Money",
+    items: [
+      { label: "Group wallet", icon: Wallet, section: "wallet" },
+      { label: "Splits & ledger", icon: ReceiptText, section: "splits" },
+      { label: "Settlement", icon: CircleCheck, section: "settlement" },
+    ],
+  },
+  {
+    label: "Logistics",
+    items: [
+      { label: "Rooms", icon: BedDouble, section: "rooms" },
+      { label: "Docs & checklist", icon: FileText, section: "docs" },
+    ],
+  },
+];
+
+export const MY_TRIPS_ICON = Map;
+
+/** Labels for trip pages that aren't built yet, keyed by section. */
+export const SECTION_LABELS: Record<string, string> = Object.fromEntries(
+  [...TRIP_NAV, ...NAV_GROUPS.flatMap((group) => group.items)]
+    .map((item) => [item.section, item.label] as const)
+    .concat([["settings", "Trip settings"]]),
+);
+
+export const tripPath = (tripId: string, section = "") =>
+  section ? `/trips/${tripId}/${section}` : `/trips/${tripId}`;
