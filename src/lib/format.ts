@@ -103,6 +103,26 @@ export function formatTimeAgo(iso: string | null) {
 export const formatAge = (iso: string) =>
   formatTimeAgo(iso).replace(" ago", "").replace("Now", "now");
 
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** "11:02", from an ISO timestamp. */
+export const formatClock = (iso: string) => clock.format(new Date(iso));
+
+/** "Today", "Yesterday" or "Mon, Nov 16", from an ISO timestamp. */
+export function formatDayLabel(iso: string) {
+  const day = toISODate(new Date(iso));
+  const diff = daysUntil(day);
+  if (diff === 0) return "Today";
+  if (diff === -1) return "Yesterday";
+  return formatWeekdayDate(day);
+}
+
+/** "Chioma Eze" → "Chioma"; first names in chat and splits. */
+export const firstName = (name: string) => name.trim().split(/\s+/)[0];
+
 /** "Chioma Eze" → "Chioma E." */
 export function shortName(name: string) {
   const [first, ...rest] = name.trim().split(/\s+/);

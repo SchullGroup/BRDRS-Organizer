@@ -1,16 +1,28 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { CURRENT_USER, MOCK_TRIPS } from "@/data/mockTrips";
-import { plural, shortName, startOfToday, toISODate } from "@/lib/format";
+import {
+  CURRENT_USER,
+  DEFAULT_LEDGER,
+  EMPTY_LOGISTICS,
+  MOCK_TRIPS,
+} from "@/data/mockTrips";
+import {
+  formatNaira,
+  plural,
+  shortName,
+  startOfToday,
+  toISODate,
+} from "@/lib/format";
+import { evenShares, sharesFor } from "@/lib/ledger";
+import { WALLET_PAYER } from "@/lib/schemas/money";
 import { isActiveTrip, planTotal } from "@/lib/trip-stats";
-import type { ActivityItem, Trip } from "@/types/trip";
+import type { Split, Trip } from "@/types/trip";
+import * as logistics from "./logistics-actions";
+import { activity, newId, yourMessage } from "./trip-helpers";
 import {
   TripsContext,
   type NewTripInput,
   type TripsContextValue,
 } from "./trips-context";
-
-const newId = (prefix: string) =>
-  `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 
 function slugify(name: string) {
   return (
@@ -22,13 +34,6 @@ function slugify(name: string) {
 }
 
 const newBookingRef = () => `EX-${Math.floor(10_000 + Math.random() * 90_000)}`;
-
-const activity = (text: string): ActivityItem => ({
-  id: newId("act"),
-  actor: "You",
-  text,
-  at: new Date().toISOString(),
-});
 
 export function TripsProvider({ children }: { children: ReactNode }) {
   const [trips, setTrips] = useState<Trip[]>(MOCK_TRIPS);
@@ -55,9 +60,16 @@ export function TripsProvider({ children }: { children: ReactNode }) {
         id,
         inviteCode: newId("inv").slice(4),
         inviteOpens: 0,
+        wallet: null,
         walletBalance: 0,
         plans: [],
         polls: [],
+        splits: [],
+        ledger: DEFAULT_LEDGER,
+        messages: [],
+        pinnedMessageId: null,
+        chatMuted: false,
+        ...EMPTY_LOGISTICS,
         members: [
           {
             id: newId("mem"),
@@ -279,6 +291,185 @@ export function TripsProvider({ children }: { children: ReactNode }) {
             ],
           };
         }),
+
+      sendMessage: (tripId, text) =>
+        updateTrip(tripId, (trip) => ({
+          ...trip,
+          messages: [...trip.messages, yourMessage(trip, { text })],
+        })),
+
+      postAnnouncement: (tripId, { audience, text, pin }) =>
+        updateTrip(tripId, (trip) => {
+          const message = yourMessage(trip, { text, announcement: audience });
+          return {
+            ...trip,
+            messages: [...trip.messages, message],
+            pinnedMessageId: pin ? message.id : trip.pinnedMessageId,
+            activity: [activity("posted an announcement"), ...trip.activity],
+          };
+        }),
+
+      unpinMessage: (tripId) =>
+        updateTrip(tripId, (trip) => ({ ...trip, pinnedMessageId: null })),
+
+      setChatMuted: (tripId, muted) =>
+        updateTrip(tripId, (trip) => ({ ...trip, chatMuted: muted })),
+
+      saveWallet: (tripId, input) =>
+        updateTrip(tripId, (trip) => ({
+          ...trip,
+          wallet: {
+            mode: input.mode,
+            autoCharge: input.autoCharge,
+            autoRemind: input.autoRemind,
+            coOrganizerSpendLimit: trip.wallet?.coOrganizerSpendLimit ?? 0,
+          },
+          budgetPerPerson: input.perPerson,
+          paymentSchedule: input.schedule,
+          members: trip.members.map((m) => ({
+            ...m,
+            // Only people going can be asked to pay in.
+            exempt:
+              m.rsvp === "going" ? !input.required.includes(m.id) : m.exempt,
+            share: input.shares[m.id] ?? m.share,
+          })),
+          activity: [
+            activity(
+              trip.wallet
+                ? "updated the group wallet"
+                : "set up the group wallet",
+            ),
+            ...trip.activity,
+          ],
+        })),
+
+      setAutoCharge: (tripId, on) =>
+        updateTrip(tripId, (trip) =>
+          trip.wallet
+            ? {
+                ...trip,
+                wallet: { ...trip.wallet, autoCharge: on },
+                activity: [
+                  activity(on ? "resumed auto-charge" : "paused auto-charge"),
+                  ...trip.activity,
+                ],
+              }
+            : trip,
+        ),
+
+      updateLedger: (tripId, patch) =>
+        updateTrip(tripId, (trip) => ({
+          ...trip,
+          ledger: { ...trip.ledger, ...patch },
+        })),
+
+      createSplit: (tripId, input) =>
+        updateTrip(tripId, (trip) => {
+          const fromWallet = input.paidBy === WALLET_PAYER;
+          const amounts =
+            input.method === "even"
+              ? evenShares(input.amount, input.memberIds)
+              : input.memberIds.map((id) => input.custom[id] ?? 0);
+          const now = new Date().toISOString();
+          const split: Split = {
+            id: newId("spl"),
+            title: input.title,
+            amount: input.amount,
+            paidBy: fromWallet ? undefined : input.paidBy,
+            fromWallet,
+            method: input.method,
+            // The payer and wallet-paid shares need no paying back.
+            shares: sharesFor(
+              input.memberIds,
+              amounts,
+              (id) => fromWallet || id === input.paidBy,
+            ),
+            date: input.date,
+            createdAt: now,
+          };
+          return {
+            ...trip,
+            splits: [split, ...trip.splits],
+            walletBalance: fromWallet
+              ? trip.walletBalance - input.amount
+              : trip.walletBalance,
+            messages: [
+              ...trip.messages,
+              yourMessage(trip, { text: "", splitId: split.id }),
+            ],
+            activity: [
+              activity(`split ${input.title} · ${formatNaira(input.amount)}`),
+              ...trip.activity,
+            ],
+          };
+        }),
+
+      saveRoom: (tripId, input, roomId) =>
+        updateTrip(tripId, (t) => logistics.saveRoom(t, input, roomId)),
+      deleteRoom: (tripId, roomId) =>
+        updateTrip(tripId, (t) => logistics.deleteRoom(t, roomId)),
+      assignRoom: (tripId, memberId, roomId) =>
+        updateTrip(tripId, (t) => logistics.assignRoom(t, memberId, roomId)),
+      importRooms: (tripId) => updateTrip(tripId, logistics.importRooms),
+      setRoomSplit: (tripId, on) =>
+        updateTrip(tripId, (t) => ({ ...t, roomSplit: on })),
+
+      updateDocSettings: (tripId, patch) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          docSettings: { ...t.docSettings, ...patch },
+        })),
+      uploadDocument: (tripId, input) =>
+        updateTrip(tripId, (t) => logistics.uploadDocument(t, input)),
+      setDocVisibility: (tripId, docId, visibleTo) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          documents: t.documents.map((d) =>
+            d.id === docId && !d.requirement ? { ...d, visibleTo } : d,
+          ),
+        })),
+      deleteDocument: (tripId, docId) =>
+        updateTrip(tripId, (t) => logistics.deleteDocument(t, docId)),
+      dismissReport: (tripId, docId) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          documents: t.documents.map((d) =>
+            d.id === docId ? { ...d, report: undefined } : d,
+          ),
+        })),
+      requestDocuments: (tripId, requests) =>
+        updateTrip(tripId, (t) => logistics.requestDocuments(t, requests)),
+
+      addChecklistItem: (tripId, item) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          checklist: [
+            ...t.checklist,
+            { id: newId("chk"), ...item, done: false, packedBy: [] },
+          ],
+        })),
+      updateChecklistItem: (tripId, itemId, patch) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          checklist: t.checklist.map((i) =>
+            i.id === itemId ? { ...i, ...patch } : i,
+          ),
+        })),
+      removeChecklistItem: (tripId, itemId) =>
+        updateTrip(tripId, (t) => ({
+          ...t,
+          checklist: t.checklist.filter((i) => i.id !== itemId),
+        })),
+
+      setLeftoverChoice: (tripId, choice) =>
+        updateTrip(tripId, (t) =>
+          t.settlement.closedAt
+            ? t
+            : { ...t, settlement: { ...t.settlement, leftover: choice } },
+        ),
+      nudgePayback: (tripId, splitId, memberId) =>
+        updateTrip(tripId, (t) => logistics.nudgePayback(t, splitId, memberId)),
+      closeTrip: (tripId) => updateTrip(tripId, logistics.closeTrip),
     };
   }, [trips, selectedId, createTrip, updateTrip]);
 

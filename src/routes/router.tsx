@@ -3,11 +3,21 @@ import {
   Navigate,
   RouterProvider,
 } from "react-router-dom";
+import { GuestRoute, ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage";
+import { LoginPage } from "@/pages/auth/LoginPage";
+import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
 import { ComingSoonPage } from "@/pages/ComingSoonPage";
 import { NotFound } from "@/pages/NotFoundPage";
+import { DocsPage } from "@/pages/trip/docs/DocsPage";
 import { ItineraryPage } from "@/pages/trip/ItineraryPage";
 import { MembersPage } from "@/pages/trip/MembersPage";
+import { MessagesPage } from "@/pages/trip/MessagesPage";
+import { RoomsPage } from "@/pages/trip/rooms/RoomsPage";
+import { SettlementPage } from "@/pages/trip/settlement/SettlementPage";
+import { SplitsPage } from "@/pages/trip/SplitsPage";
+import { WalletPage } from "@/pages/trip/WalletPage";
 import { TripLayout } from "@/pages/trip/TripLayout";
 import { TripOverviewPage } from "@/pages/trip/TripOverviewPage";
 import { CreateTripPage } from "@/pages/trips/CreateTripPage";
@@ -16,45 +26,88 @@ import { handles } from "./route-handle";
 
 const router = createBrowserRouter([
   {
-    element: <AppLayout />,
+    element: <GuestRoute />,
     children: [
-      { path: "/", element: <Navigate to="/trips" replace /> },
-      { path: "/trips", element: <MyTripsPage />, handle: handles.myTrips },
+      { path: "/login", element: <LoginPage /> },
+      { path: "/forgot-password", element: <ForgotPasswordPage /> },
+      { path: "/reset-password", element: <ResetPasswordPage /> },
+    ],
+  },
+  {
+    element: <ProtectedRoute />,
+    children: [
       {
-        path: "/trips/new",
-        element: <CreateTripPage />,
-        handle: handles.newTrip,
-      },
-      {
-        path: "/trips/:tripId",
-        element: <TripLayout />,
+        element: <AppLayout />,
         children: [
+          { path: "/", element: <Navigate to="/trips" replace /> },
+          { path: "/trips", element: <MyTripsPage />, handle: handles.myTrips },
           {
-            index: true,
-            element: <TripOverviewPage />,
-            handle: handles.overview,
+            path: "/trips/new",
+            element: <CreateTripPage />,
+            handle: handles.newTrip,
           },
           {
-            path: "members",
-            element: <MembersPage />,
-            handle: handles.members,
+            path: "/trips/:tripId",
+            element: <TripLayout />,
+            children: [
+              {
+                index: true,
+                element: <TripOverviewPage />,
+                handle: handles.overview,
+              },
+              {
+                path: "members",
+                element: <MembersPage />,
+                handle: handles.members,
+              },
+              {
+                path: "itinerary",
+                element: <ItineraryPage />,
+                handle: handles.itinerary,
+              },
+              {
+                path: "messages",
+                element: <MessagesPage />,
+                handle: handles.messages,
+              },
+              {
+                path: "wallet",
+                element: <WalletPage />,
+                handle: handles.wallet,
+              },
+              {
+                path: "splits",
+                element: <SplitsPage />,
+                handle: handles.splits,
+              },
+              {
+                path: "settlement",
+                element: <SettlementPage />,
+                handle: handles.settlement,
+              },
+              {
+                path: "rooms",
+                element: <RoomsPage />,
+                handle: handles.rooms,
+              },
+              {
+                path: "docs",
+                element: <DocsPage />,
+                handle: handles.docs,
+              },
+              {
+                path: ":section",
+                element: <ComingSoonPage />,
+                handle: handles.section,
+              },
+            ],
           },
           {
-            path: "itinerary",
-            element: <ItineraryPage />,
-            handle: handles.itinerary,
-          },
-          {
-            path: ":section",
-            element: <ComingSoonPage />,
-            handle: handles.section,
+            path: "/help",
+            element: <ComingSoonPage title="Help Centre" />,
+            handle: handles.plain,
           },
         ],
-      },
-      {
-        path: "/help",
-        element: <ComingSoonPage title="Help Centre" />,
-        handle: handles.plain,
       },
     ],
   },

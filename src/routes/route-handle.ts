@@ -27,6 +27,17 @@ const searchMembers: RouteHandle["search"] = {
   path: (trip) => (trip ? tripPath(trip.id, "members") : "/trips"),
 };
 
+/** Payments live in the ledger, so wallet search lands there too. */
+const searchLedger: RouteHandle["search"] = {
+  placeholder: "Search payments, members…",
+  path: (trip) => (trip ? tripPath(trip.id, "splits") : "/trips"),
+};
+
+const tripCrumbs = (trip: Trip | undefined, label: string): Crumb[] => [
+  { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
+  { label },
+];
+
 export const handles = {
   myTrips: {
     crumbs: () => [{ label: "My trips" }],
@@ -55,6 +66,39 @@ export const handles = {
     search: {
       placeholder: "Search plans, places…",
       path: (trip) => (trip ? tripPath(trip.id, "itinerary") : "/trips"),
+    },
+  },
+  messages: {
+    crumbs: (trip) => tripCrumbs(trip, "Messages"),
+    search: {
+      placeholder: "Search messages…",
+      path: (trip) => (trip ? tripPath(trip.id, "messages") : "/trips"),
+    },
+  },
+  wallet: {
+    crumbs: (trip) => tripCrumbs(trip, "Group wallet"),
+    search: { ...searchLedger, placeholder: "Search payments…" },
+  },
+  splits: {
+    crumbs: (trip) => tripCrumbs(trip, "Splits & ledger"),
+    search: searchLedger,
+  },
+  settlement: {
+    crumbs: (trip) => tripCrumbs(trip, "Settlement"),
+    search: { ...searchLedger, placeholder: "Search payments…" },
+  },
+  rooms: {
+    crumbs: (trip) => tripCrumbs(trip, "Rooms"),
+    search: {
+      placeholder: "Search rooms, members…",
+      path: (trip) => (trip ? tripPath(trip.id, "rooms") : "/trips"),
+    },
+  },
+  docs: {
+    crumbs: (trip) => tripCrumbs(trip, "Docs & checklist"),
+    search: {
+      placeholder: "Search documents, items…",
+      path: (trip) => (trip ? tripPath(trip.id, "docs") : "/trips"),
     },
   },
   section: {

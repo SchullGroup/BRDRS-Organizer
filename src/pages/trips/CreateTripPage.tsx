@@ -4,7 +4,8 @@ import { Plus, X } from "lucide-react";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/Button";
-import { Switch } from "@/components/ui/Switch";
+import { AffixInput } from "@/components/form/AffixInput";
+import { ToggleRow } from "@/components/form/ToggleRow";
 import { tripPath } from "@/config/navigation";
 import { useZodForm } from "@/hooks/useZodForm";
 import { groupDigits, onlyDigits, startOfToday, toISODate } from "@/lib/format";
@@ -550,82 +551,5 @@ const CoverUpload = ({
         </div>
       )}
     </Field>
-  );
-};
-
-interface AffixInputProps {
-  id: string;
-  "aria-invalid": true | undefined;
-  "aria-describedby": string | undefined;
-  "data-field": string;
-  prefix?: string;
-  suffix?: string;
-  inputMode: "numeric";
-  placeholder: string;
-  value: string;
-  onChange: (value: string) => void;
-}
-
-/** A text input with fixed text before or after, like ₦ or "people". */
-const AffixInput = ({
-  prefix,
-  suffix,
-  onChange,
-  ...props
-}: AffixInputProps) => (
-  <div className="relative">
-    {prefix && (
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] text-slate-900"
-      >
-        {prefix}
-      </span>
-    )}
-    <input
-      {...props}
-      onChange={(e) => onChange(e.target.value)}
-      className={cn(inputClass, prefix && "pl-7", suffix && "pr-18")}
-    />
-    {suffix && (
-      <span
-        aria-hidden
-        className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[15px] text-slate-500"
-      >
-        {suffix}
-      </span>
-    )}
-  </div>
-);
-
-const ToggleRow = ({
-  label,
-  description,
-  checked,
-  onChange,
-}: {
-  label: string;
-  description: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) => {
-  const labelId = `toggle-${label.replace(/\W+/g, "-").toLowerCase()}`;
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <p id={labelId} className="text-[15px] text-slate-900">
-          {label}
-        </p>
-        <p id={`${labelId}-desc`} className="text-xs text-slate-500">
-          {description}
-        </p>
-      </div>
-      <Switch
-        checked={checked}
-        onCheckedChange={onChange}
-        aria-labelledby={labelId}
-        aria-describedby={`${labelId}-desc`}
-      />
-    </div>
   );
 };

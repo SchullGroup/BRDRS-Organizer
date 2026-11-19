@@ -58,14 +58,58 @@ function amountDueSoFar(schedule: Installment[]) {
   };
 }
 
-export const memberShare = (trip: Trip, member: Member) =>
-  member.exempt ? 0 : trip.budgetPerPerson;
+export function memberShare(trip: Trip, member: Member) {
+  if (member.exempt) return 0;
+  if (trip.wallet?.mode === "custom" && member.share !== undefined) {
+    return member.share;
+  }
+  return trip.budgetPerPerson;
+}
+
+/**
+ * Schedule amounts are for the standard share (budgetPerPerson); a custom
+ * share pays the same schedule scaled to its size.
+ */
+function scaleToShare(trip: Trip, member: Member, amount: number) {
+  if (!trip.budgetPerPerson) return amount;
+  return Math.round(
+    (amount * memberShare(trip, member)) / trip.budgetPerPerson,
+  );
+}
+
+/** When the last installment fell due, if one has. */
+export const lastDueDate = (trip: Trip) =>
+  amountDueSoFar(trip.paymentSchedule).dueDate;
 
 export function memberOverdue(trip: Trip, member: Member) {
   if (member.rsvp !== "going" || member.exempt) return 0;
   const { amount } = amountDueSoFar(trip.paymentSchedule);
-  return Math.max(0, amount - member.paid);
+  return Math.max(0, scaleToShare(trip, member, amount) - member.paid);
 }
+
+/** The next upcoming installment this member still owes money toward. */
+export function memberNextDue(trip: Trip, member: Member) {
+  if (member.rsvp !== "going" || member.exempt) return null;
+  const sorted = [...trip.paymentSchedule].sort((a, b) =>
+    a.dueDate.localeCompare(b.dueDate),
+  );
+  let cumulative = 0;
+  for (const item of sorted) {
+    cumulative += item.amount;
+    const owed = scaleToShare(trip, member, cumulative) - member.paid;
+    if (owed > 0 && daysUntil(item.dueDate) > 0) {
+      return {
+        amount: Math.min(owed, scaleToShare(trip, member, item.amount)),
+        dueDate: item.dueDate,
+      };
+    }
+  }
+  return null;
+}
+
+/** Members the wallet expects money from: going and not excused. */
+export const requiredMembers = (trip: Trip) =>
+  trip.members.filter((m) => m.rsvp === "going" && !m.exempt);
 
 export function tripStats(trip: Trip) {
   const going = trip.members.filter((m) => m.rsvp === "going");
@@ -95,6 +139,31 @@ export function tripStats(trip: Trip) {
 export function tripActionItems(trip: Trip): ActionItem[] {
   const items: ActionItem[] = [];
   const requests = trip.joinRequests;
+  const ended = tripPhase(trip) === "past";
+
+  if (ended && !trip.settlement.closedAt && trip.status !== "draft") {
+    items.push({
+      id: "settle",
+      title: "Trip ended · close it out",
+      detail: "Settle balances and send everyone their statement",
+      tone: "warning",
+      to: "settlement",
+    });
+  }
+
+  const reported = trip.documents.flatMap((doc): ActionItem[] => {
+    if (!doc.report) return [];
+    const by = trip.members.find((m) => m.id === doc.report?.by);
+    return [
+      {
+        id: `doc-reported-${doc.id}`,
+        title: "Document reported",
+        detail: `${doc.name}${by ? ` · by ${shortName(by.name)}` : ""}`,
+        tone: "danger",
+        to: "docs",
+      },
+    ];
+  });
 
   if (requests.length) {
     const names = requests.map((r) => shortName(r.name));
@@ -112,7 +181,8 @@ export function tripActionItems(trip: Trip): ActionItem[] {
   }
 
   const { dueDate } = amountDueSoFar(trip.paymentSchedule);
-  for (const member of trip.members) {
+  // Once the trip is over, settlement evens out who paid in less.
+  for (const member of ended ? [] : trip.members) {
     const overdue = memberOverdue(trip, member);
     if (!overdue) continue;
     const parts = [formatNaira(overdue)];
@@ -140,7 +210,7 @@ export function tripActionItems(trip: Trip): ActionItem[] {
     });
   }
 
-  return [...items, ...trip.actionItems];
+  return [...items, ...reported, ...trip.actionItems];
 }
 
 /** What a going member still has to pay of their share. */

@@ -9,6 +9,7 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
   ({ className, type = "text", error, label, id, ...props }, ref) => {
     const inputId = id ?? props.name;
+    const errorId = error && inputId ? `${inputId}-error` : undefined;
 
     return (
       <div className="flex w-full flex-col gap-1.5 text-left">
@@ -18,7 +19,11 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             className="text-sm font-medium text-slate-700"
           >
             {label}
-            {props.required && <span className="text-red-500">*</span>}
+            {props.required && (
+              <span aria-hidden className="text-red-500">
+                *
+              </span>
+            )}
           </label>
         )}
         <input
@@ -31,9 +36,15 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             error && "border-red-500 focus-visible:ring-red-500",
           )}
           ref={ref}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={errorId}
           {...props}
         />
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {error && (
+          <p id={errorId} className="text-xs text-red-600">
+            {error}
+          </p>
+        )}
       </div>
     );
   },

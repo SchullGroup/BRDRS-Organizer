@@ -470,7 +470,9 @@ const MembersTable = ({
   }
 
   return (
-    <div className="overflow-x-auto">
+    // Relative, so sr-only header labels scroll with the table instead of
+    // widening the page.
+    <div className="relative overflow-x-auto">
       <table className="w-full min-w-215 border-t border-slate-200">
         <thead className="bg-slate-50">
           <tr className="border-b border-slate-200">

@@ -2,11 +2,56 @@
  * Sample trips until the organizer API is wired up. Times are relative to
  * page load so "2h ago" and "+2 this week" stay meaningful.
  */
-import type { Member, Plan, Poll, Trip } from "@/types/trip";
+import type {
+  ChatMessage,
+  ChecklistItem,
+  DocSettings,
+  LedgerSettings,
+  Member,
+  Plan,
+  Poll,
+  Room,
+  Split,
+  Trip,
+  TripDocument,
+} from "@/types/trip";
 
 const hoursAgo = (hours: number) =>
   new Date(Date.now() - hours * 3_600_000).toISOString();
 const daysAgo = (days: number) => hoursAgo(days * 24);
+
+export const DEFAULT_LEDGER: LedgerSettings = {
+  defaultMethod: "even",
+  payBackHours: 48,
+  autoNudge: true,
+  instantSettle: true,
+};
+
+export const DEFAULT_DOC_SETTINGS: DocSettings = {
+  membersCanUpload: true,
+  defaultVisibility: "organizers",
+  required: [],
+};
+
+/** Rooms, documents, checklist and settlement for a trip with none yet. */
+export const EMPTY_LOGISTICS = {
+  rooms: [],
+  roomSplit: true,
+  documents: [],
+  docSettings: DEFAULT_DOC_SETTINGS,
+  docRequests: [],
+  checklist: [],
+  settlement: { leftover: "refund", closedAt: null },
+} satisfies Pick<
+  Trip,
+  | "rooms"
+  | "roomSplit"
+  | "documents"
+  | "docSettings"
+  | "docRequests"
+  | "checklist"
+  | "settlement"
+>;
 
 export const CURRENT_USER = {
   name: "Tolu Adebayo",
@@ -216,6 +261,276 @@ const dettyPolls: Poll[] = [
   },
 ];
 
+const even4 = (amount: number, unpaid: string[] = []) =>
+  ["mem_tolu", "mem_kwame", "mem_yusuf", "mem_sarah"].map((memberId) => ({
+    memberId,
+    amount: amount / 4,
+    settled: !unpaid.includes(memberId),
+  }));
+
+const dettySplits: Split[] = [
+  {
+    id: "spl_airport",
+    title: "Airport ride",
+    amount: 32_000,
+    paidBy: "mem_sarah",
+    fromWallet: false,
+    method: "even",
+    shares: even4(32_000, ["mem_yusuf"]),
+    date: "2026-12-18",
+    createdAt: hoursAgo(1.4),
+    receipt: true,
+  },
+  {
+    id: "spl_dinner",
+    title: "Dinner · Craft Grill Eko",
+    amount: 72_000,
+    paidBy: "mem_kwame",
+    fromWallet: true,
+    method: "custom",
+    shares: [
+      { memberId: "mem_tolu", amount: 16_000, settled: true },
+      { memberId: "mem_kwame", amount: 22_000, settled: true },
+      { memberId: "mem_yusuf", amount: 18_000, settled: true },
+      { memberId: "mem_sarah", amount: 16_000, settled: true },
+    ],
+    date: "2026-11-14",
+    createdAt: daysAgo(4),
+    receipt: true,
+  },
+  {
+    id: "spl_afrobeat",
+    title: "Afrobeat Night tickets",
+    amount: 20_000,
+    fromWallet: true,
+    method: "even",
+    shares: even4(20_000),
+    date: "2026-12-20",
+    createdAt: daysAgo(6),
+  },
+];
+
+const dettyMessages: ChatMessage[] = [
+  {
+    id: "msg_1",
+    authorId: "mem_kwame",
+    text: "Dropping the hotel here so everyone knows where we're staying.",
+    at: daysAgo(6),
+    attachment: {
+      kind: "location",
+      name: "Eko Hotels & Suites",
+      address: "Adetokunbo Ademola St, Victoria Island",
+    },
+  },
+  {
+    id: "msg_2",
+    authorId: "mem_yusuf",
+    text: "Is the beach day still Saturday?",
+    at: hoursAgo(24 * 6 - 1),
+  },
+  {
+    id: "msg_3",
+    authorId: "mem_sarah",
+    text: "Yes, the poll closed. Sat, Dec 19.",
+    at: hoursAgo(24 * 6 - 1.5),
+  },
+  {
+    id: "msg_4",
+    authorId: "mem_tolu",
+    text: "Final payment is due Dec 10. Wear all-white for the boat party!",
+    at: daysAgo(5),
+    announcement: "everyone",
+    seenBy: 5,
+  },
+  {
+    id: "msg_5",
+    authorId: "mem_tolu",
+    text: "Packing list for the week.",
+    at: daysAgo(4),
+    attachment: { kind: "file", name: "Packing list.pdf", sizeKb: 184 },
+    seenBy: 4,
+  },
+  {
+    id: "msg_6",
+    authorId: "mem_kwame",
+    text: "My flight details, in case anyone's on the same one.",
+    at: daysAgo(3),
+    attachment: { kind: "file", name: "Accra to Lagos flight.pdf", sizeKb: 96 },
+  },
+  {
+    id: "msg_7",
+    authorId: "mem_yusuf",
+    text: "Welcome dinner spot.",
+    at: hoursAgo(24 * 3 - 2),
+    attachment: {
+      kind: "location",
+      name: "Nok by Alara",
+      address: "Akin Olugbade St, Victoria Island",
+    },
+  },
+  {
+    id: "msg_8",
+    text: "You locked Eko Hotels & Suites for 4",
+    at: hoursAgo(2.2),
+  },
+  {
+    id: "msg_9",
+    authorId: "mem_kwame",
+    text: "Landing from Accra on the 18th too. Who wants to share a ride from the airport?",
+    at: hoursAgo(1.7),
+  },
+  {
+    id: "msg_10",
+    authorId: "mem_sarah",
+    text: "Me! I'll split it in the app.",
+    at: hoursAgo(1.42),
+  },
+  {
+    id: "msg_11",
+    authorId: "mem_sarah",
+    text: "",
+    at: hoursAgo(1.4),
+    splitId: "spl_airport",
+  },
+  {
+    id: "msg_12",
+    authorId: "mem_tolu",
+    text: "Love it. Sarah, quick reminder your contribution is still open. Ping me if you need more time.",
+    at: hoursAgo(0.3),
+    seenBy: 3,
+  },
+];
+
+const dettyRooms: Room[] = [
+  {
+    id: "room_1",
+    name: "Room 1",
+    type: "Deluxe Twin",
+    pricePerNight: 30_000,
+    beds: 2,
+    occupantIds: ["mem_tolu", "mem_amaka"],
+  },
+  {
+    id: "room_2",
+    name: "Room 2",
+    type: "Deluxe Twin",
+    pricePerNight: 30_000,
+    beds: 2,
+    occupantIds: ["mem_yusuf", "mem_kwame"],
+  },
+  {
+    id: "room_3",
+    name: "Room 3",
+    type: "Classic King",
+    pricePerNight: 26_000,
+    beds: 2,
+    occupantIds: ["mem_sarah"],
+  },
+];
+
+const dettyDocuments: TripDocument[] = [
+  {
+    id: "doc_hotel",
+    name: "Eko Hotels confirmation",
+    fileType: "pdf",
+    sizeKb: 212,
+    uploadedBy: "mem_tolu",
+    addedAt: "2026-10-25",
+    visibleTo: "everyone",
+  },
+  {
+    id: "doc_afrobeat",
+    name: "Afrobeat Night tickets ×4",
+    fileType: "pdf",
+    sizeKb: 148,
+    uploadedBy: "mem_kwame",
+    addedAt: "2026-10-28",
+    visibleTo: "everyone",
+  },
+  {
+    id: "doc_pp_tolu",
+    name: "Passport · Tolu A.",
+    fileType: "img",
+    sizeKb: 1_840,
+    uploadedBy: "mem_tolu",
+    addedAt: "2026-10-30",
+    visibleTo: "organizers",
+    requirement: "Passport",
+  },
+  {
+    id: "doc_pp_yusuf",
+    name: "Passport · Yusuf B.",
+    fileType: "img",
+    sizeKb: 2_210,
+    uploadedBy: "mem_yusuf",
+    addedAt: "2026-11-01",
+    visibleTo: "organizers",
+    requirement: "Passport",
+  },
+  {
+    id: "doc_pp_kwame",
+    name: "Passport · Kwame O.",
+    fileType: "img",
+    sizeKb: 1_960,
+    uploadedBy: "mem_kwame",
+    addedAt: "2026-11-02",
+    visibleTo: "organizers",
+    requirement: "Passport",
+  },
+  {
+    id: "doc_screenshot",
+    name: "Screenshot_0931.png",
+    fileType: "img",
+    sizeKb: 640,
+    uploadedBy: "mem_sarah",
+    addedAt: "2026-11-03",
+    visibleTo: "everyone",
+    report: {
+      by: "mem_amaka",
+      reason: "Shows someone's card details",
+    },
+  },
+];
+
+const dettyChecklist: ChecklistItem[] = [
+  {
+    id: "chk_1",
+    text: "Passport or national ID",
+    kind: "everyone",
+    packedBy: ["mem_tolu", "mem_kwame", "mem_yusuf"],
+  },
+  {
+    id: "chk_2",
+    text: "All-white outfit for NYE",
+    kind: "everyone",
+    packedBy: ["mem_tolu", "mem_sarah"],
+  },
+  {
+    id: "chk_3",
+    text: "Swimwear for the beach day",
+    kind: "everyone",
+    packedBy: ["mem_kwame"],
+  },
+  { id: "chk_4", text: "Power bank", kind: "everyone", packedBy: [] },
+  {
+    id: "chk_5",
+    text: "Bluetooth speaker",
+    kind: "shared",
+    assigneeId: "mem_kwame",
+    done: true,
+    packedBy: [],
+  },
+  {
+    id: "chk_6",
+    text: "First-aid kit",
+    kind: "shared",
+    assigneeId: "mem_tolu",
+    done: false,
+    packedBy: [],
+  },
+  { id: "chk_7", text: "Beach umbrella", kind: "shared", packedBy: [] },
+];
+
 const dettyDecember: Trip = {
   id: "detty-december-squad",
   name: "Detty December Squad",
@@ -234,9 +549,35 @@ const dettyDecember: Trip = {
   trustedContacts: true,
   inviteCode: "dds-7f3k9q2m",
   inviteOpens: 14,
+  wallet: {
+    mode: "same",
+    autoCharge: true,
+    autoRemind: true,
+    coOrganizerSpendLimit: 100_000,
+  },
   walletBalance: 168_000,
   plans: dettyPlans,
   polls: dettyPolls,
+  splits: dettySplits,
+  ledger: DEFAULT_LEDGER,
+  messages: dettyMessages,
+  pinnedMessageId: "msg_4",
+  chatMuted: false,
+  stay: {
+    name: "Eko Hotels & Suites",
+    booking: [
+      { type: "Deluxe Twin", pricePerNight: 30_000, beds: 2 },
+      { type: "Deluxe Twin", pricePerNight: 30_000, beds: 2 },
+      { type: "Classic King", pricePerNight: 26_000, beds: 2 },
+    ],
+  },
+  rooms: dettyRooms,
+  roomSplit: true,
+  documents: dettyDocuments,
+  docSettings: { ...DEFAULT_DOC_SETTINGS, required: ["Passport"] },
+  docRequests: [],
+  checklist: dettyChecklist,
+  settlement: { leftover: "refund", closedAt: null },
   members: [
     you(206_000),
     {
@@ -356,16 +697,14 @@ const dettyDecember: Trip = {
       amount: 50_000,
     },
   ],
-  actionItems: [
-    {
-      id: "doc-reported",
-      title: "Document reported",
-      detail: "Screenshot_0931.png · by Amaka E.",
-      tone: "danger",
-      to: "docs",
-    },
-  ],
+  actionItems: [],
   activity: [
+    {
+      id: "act_4",
+      actor: "Sarah M.",
+      text: "split an airport ride",
+      at: hoursAgo(1.4),
+    },
     {
       id: "act_1",
       actor: "Kwame O.",
@@ -379,12 +718,6 @@ const dettyDecember: Trip = {
       at: hoursAgo(5),
     },
     { id: "act_3", actor: "You", text: "assigned 3 rooms", at: daysAgo(1) },
-    {
-      id: "act_4",
-      actor: "Sarah M.",
-      text: "split an airport ride",
-      at: daysAgo(2),
-    },
   ],
 };
 
@@ -406,9 +739,16 @@ const trinidadCarnival: Trip = {
   trustedContacts: true,
   inviteCode: "tc27-p4x8w1zr",
   inviteOpens: 0,
+  wallet: null,
   walletBalance: 0,
   plans: [],
   polls: [],
+  splits: [],
+  ledger: DEFAULT_LEDGER,
+  messages: [],
+  pinnedMessageId: null,
+  chatMuted: false,
+  ...EMPTY_LOGISTICS,
   members: [],
   joinRequests: [],
   readiness: [],
@@ -446,9 +786,26 @@ const accraChale: Trip = {
   trustedContacts: true,
   inviteCode: "acw-2m9d7h4s",
   inviteOpens: 9,
+  wallet: {
+    mode: "same",
+    autoCharge: false,
+    autoRemind: false,
+    coOrganizerSpendLimit: 0,
+  },
   walletBalance: 0,
   plans: [],
   polls: [],
+  splits: [],
+  ledger: DEFAULT_LEDGER,
+  messages: [],
+  pinnedMessageId: null,
+  chatMuted: false,
+  ...EMPTY_LOGISTICS,
+  settlement: {
+    leftover: "refund",
+    closedAt: "2026-08-12T10:00:00.000Z",
+    leftoverAtClose: 0,
+  },
   members: [
     you(128_000),
     accraMember("mem_acc_1", "Kwame Osei", 20),
@@ -470,4 +827,223 @@ const accraChale: Trip = {
   activity: [],
 };
 
-export const MOCK_TRIPS: Trip[] = [dettyDecember, trinidadCarnival, accraChale];
+/*
+ * Cape Coast ended and hasn't been closed out yet, so it shows the full
+ * settlement: Sarah paid in ₦24,000 less than everyone's share, Yusuf hasn't
+ * paid back his part of the airport ride, and ₦48,000 is left in the wallet.
+ */
+const capeCoastMember = (
+  id: string,
+  name: string,
+  paid: number,
+  extra: Partial<Member> = {},
+): Member => ({
+  id,
+  name,
+  role: "member",
+  rsvp: "going",
+  paid,
+  remindersSent: 0,
+  invitedAt: daysAgo(90),
+  lastActiveAt: daysAgo(4),
+  ...extra,
+});
+
+const capeCoastPlans: Plan[] = [
+  plan(
+    "cc_pl_1",
+    "2026-11-06",
+    "09:00",
+    "Accra to Cape Coast bus",
+    "Transport",
+    18_000,
+    4,
+    "locked",
+    "EX-20410",
+  ),
+  plan(
+    "cc_pl_2",
+    "2026-11-06",
+    "14:00",
+    "Coconut Grove Beach Resort",
+    "Stay",
+    150_000,
+    4,
+    "locked",
+    "EX-20411",
+  ),
+  plan(
+    "cc_pl_3",
+    "2026-11-07",
+    "10:00",
+    "Cape Coast Castle tour",
+    "Experience",
+    12_000,
+    4,
+    "locked",
+    "EX-20422",
+  ),
+  plan(
+    "cc_pl_4",
+    "2026-11-07",
+    "15:00",
+    "Kakum canopy walk",
+    "Experience",
+    15_000,
+    4,
+    "locked",
+    "EX-20423",
+  ),
+  plan(
+    "cc_pl_5",
+    "2026-11-07",
+    "20:00",
+    "Seafood dinner at Oasis",
+    "Food",
+    25_000,
+    4,
+    "locked",
+    "EX-20430",
+  ),
+  plan(
+    "cc_pl_6",
+    "2026-11-08",
+    "21:00",
+    "Beach party tickets",
+    "Nightlife",
+    44_000,
+    4,
+    "locked",
+    "EX-20441",
+  ),
+];
+
+const capeCoast: Trip = {
+  id: "cape-coast-weekend",
+  name: "Cape Coast Weekend",
+  destination: "Cape Coast",
+  startDate: "2026-11-06",
+  endDate: "2026-11-09",
+  rsvpDeadline: "2026-09-20",
+  status: "collecting",
+  note: "Castle tour, canopy walk and a night on the beach.",
+  budgetPerPerson: 300_000,
+  maxGroupSize: 6,
+  approvalThreshold: 50_000,
+  currencies: ["NGN", "GHS", "GBP"],
+  approveJoinRequests: true,
+  coOrganizersEditMoney: false,
+  trustedContacts: true,
+  inviteCode: "ccw-8k2p5n7v",
+  inviteOpens: 6,
+  wallet: {
+    mode: "same",
+    autoCharge: true,
+    autoRemind: true,
+    coOrganizerSpendLimit: 50_000,
+  },
+  walletBalance: 48_000,
+  plans: capeCoastPlans,
+  polls: [],
+  splits: [
+    {
+      id: "cc_spl_airport",
+      title: "Airport ride",
+      amount: 32_000,
+      paidBy: "mem_sarah",
+      fromWallet: false,
+      method: "even",
+      shares: even4(32_000, ["mem_yusuf"]).map((s) =>
+        s.memberId === "mem_yusuf" ? { ...s, nudged: true } : s,
+      ),
+      date: "2026-11-06",
+      createdAt: "2026-11-06T08:10:00.000Z",
+      receipt: true,
+    },
+    {
+      id: "cc_spl_snacks",
+      title: "Snacks run",
+      amount: 36_000,
+      paidBy: "mem_yusuf",
+      fromWallet: false,
+      method: "even",
+      shares: even4(36_000),
+      date: "2026-11-07",
+      createdAt: "2026-11-07T17:40:00.000Z",
+      receipt: true,
+    },
+  ],
+  ledger: DEFAULT_LEDGER,
+  messages: [],
+  pinnedMessageId: null,
+  chatMuted: false,
+  stay: {
+    name: "Coconut Grove Beach Resort",
+    booking: [
+      { type: "Ocean View Twin", pricePerNight: 100_000, beds: 2 },
+      { type: "Ocean View Twin", pricePerNight: 100_000, beds: 2 },
+    ],
+  },
+  ...EMPTY_LOGISTICS,
+  rooms: [
+    {
+      id: "cc_room_1",
+      name: "Room 1",
+      type: "Ocean View Twin",
+      pricePerNight: 100_000,
+      beds: 2,
+      occupantIds: ["mem_tolu", "mem_sarah"],
+    },
+    {
+      id: "cc_room_2",
+      name: "Room 2",
+      type: "Ocean View Twin",
+      pricePerNight: 100_000,
+      beds: 2,
+      occupantIds: ["mem_kwame", "mem_yusuf"],
+    },
+  ],
+  members: [
+    you(300_000),
+    capeCoastMember("mem_kwame", "Kwame Osei", 276_000, {
+      role: "co-organizer",
+      payCurrency: "GHS",
+    }),
+    capeCoastMember("mem_yusuf", "Yusuf Bello", 276_000),
+    capeCoastMember("mem_sarah", "Sarah Mensah", 252_000, {
+      payCurrency: "GBP",
+    }),
+  ],
+  joinRequests: [],
+  readiness: [],
+  paymentSchedule: [
+    {
+      id: "cc_pay_1",
+      dueDate: "2026-09-15",
+      label: "Deposit",
+      amount: 150_000,
+    },
+    {
+      id: "cc_pay_2",
+      dueDate: "2026-10-20",
+      label: "Final payment",
+      amount: 150_000,
+    },
+  ],
+  actionItems: [],
+  activity: [
+    {
+      id: "cc_act_1",
+      actor: "Yusuf B.",
+      text: "split a snacks run",
+      at: "2026-11-07T17:40:00.000Z",
+    },
+  ],
+};
+
+export const MOCK_TRIPS: Trip[] = [
+  dettyDecember,
+  trinidadCarnival,
+  capeCoast,
+  accraChale,
+];

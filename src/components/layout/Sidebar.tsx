@@ -1,8 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, LogOut } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { Avatar } from "@/components/ui/Avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/DropdownMenu";
 import {
   MY_TRIPS_ICON,
   NAV_GROUPS,
@@ -12,6 +20,7 @@ import {
 } from "@/config/navigation";
 import { CURRENT_USER } from "@/data/mockTrips";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/stores/auth-context";
 import type { Trip } from "@/types/trip";
 import { TripSwitcher } from "./TripSwitcher";
 
@@ -172,17 +181,42 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
         </div>
       </nav>
 
-      <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5">
-        <Avatar name={CURRENT_USER.name} className="size-9 bg-blue-500" />
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-slate-900">
-            {CURRENT_USER.name}
-          </p>
-          <p className="truncate text-xs text-slate-500">
-            {CURRENT_USER.title}
-          </p>
-        </div>
-      </div>
+      <UserMenu />
     </aside>
+  );
+};
+
+const UserMenu = () => {
+  const { user, logout } = useAuth();
+  const name = user?.name ?? CURRENT_USER.name;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
+        <Avatar name={name} className="size-9 bg-blue-500" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold text-slate-900">
+            {name}
+          </span>
+          <span className="block truncate text-xs text-slate-500">
+            {user?.title ?? CURRENT_USER.title}
+          </span>
+        </span>
+        <ChevronDown aria-hidden className="size-4 shrink-0 text-slate-400" />
+        <span className="sr-only">Account menu</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        className="w-(--radix-dropdown-menu-trigger-width)"
+      >
+        <DropdownMenuLabel className="truncate font-normal normal-case">
+          {user?.email ?? CURRENT_USER.email}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={logout}>
+          <LogOut aria-hidden className="size-4" /> Log out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
