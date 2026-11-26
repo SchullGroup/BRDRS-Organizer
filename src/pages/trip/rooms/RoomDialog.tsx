@@ -4,8 +4,16 @@ import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
-import { groupDigits, onlyDigits, plural } from "@/lib/format";
+import {
+  cleanAmount,
+  CURRENCY_SYMBOLS,
+  groupAmount,
+  onlyDigits,
+  plural,
+} from "@/lib/format";
 import {
   MAX_BEDS,
   roomSchema,
@@ -72,30 +80,52 @@ const RoomForm = ({
   onDone: () => void;
 }) => {
   const { saveRoom, deleteRoom } = useTrips();
+  const { pending, error, run } = useAction();
   const { values, errors, setValue, validate } = useZodForm(
     initialValues(trip, room),
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const people = room?.occupantIds.length ?? 0;
 
+  const submit = async () => {
+    const data = validate(roomSchema(trip, room));
+    if (!data) return;
+    const done = await run(
+      () => saveRoom(trip.id, data, room?.id),
+      "We couldn't save the room. Try again.",
+    );
+    if (done) onDone();
+  };
+
+  const remove = async (target: Room) => {
+    const done = await run(
+      () => deleteRoom(trip.id, target),
+      `We couldn't delete ${target.name}. Try again.`,
+    );
+    if (done) onDone();
+  };
+
   if (room && confirmDelete) {
     return (
       <div className="mt-5 flex flex-col gap-5">
+        <FormAlert message={error} />
         <p className="text-[15px] text-slate-700">
           {people
             ? `${plural(people, "person", "people")} in ${room.name} will go back to “Not in a room”.`
             : `${room.name} is empty, so no one needs to move.`}
         </p>
         <div className="flex flex-wrap justify-end gap-3">
-          <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => setConfirmDelete(false)}
+          >
             Keep room
           </Button>
           <Button
             variant="destructive"
-            onClick={() => {
-              deleteRoom(trip.id, room.id);
-              onDone();
-            }}
+            isLoading={pending}
+            onClick={() => void remove(room)}
           >
             Delete {room.name}
           </Button>
@@ -109,20 +139,18 @@ const RoomForm = ({
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        const data = validate(roomSchema(trip, room));
-        if (!data) return;
-        saveRoom(trip.id, data, room?.id);
-        onDone();
+        void submit();
       }}
       className="mt-5 flex flex-col gap-5"
     >
+      <FormAlert message={error} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" error={errors.name}>
           {(control) => (
             <input
               {...control}
               data-field="name"
-              maxLength={30}
+              maxLength={60}
               placeholder="Room 4"
               value={values.name}
               onChange={(e) => setValue("name", e.target.value)}
@@ -130,12 +158,12 @@ const RoomForm = ({
             />
           )}
         </Field>
-        <Field label="Room type" error={errors.type}>
+        <Field label="Room type (optional)" error={errors.type}>
           {(control) => (
             <input
               {...control}
               data-field="type"
-              maxLength={40}
+              maxLength={60}
               placeholder="Deluxe Twin"
               value={values.type}
               onChange={(e) => setValue("type", e.target.value)}
@@ -152,11 +180,11 @@ const RoomForm = ({
             <AffixInput
               {...control}
               data-field="pricePerNight"
-              prefix="₦"
-              inputMode="numeric"
+              prefix={CURRENCY_SYMBOLS[trip.currency]}
+              inputMode="decimal"
               placeholder="30,000"
-              value={groupDigits(values.pricePerNight)}
-              onChange={(v) => setValue("pricePerNight", onlyDigits(v))}
+              value={groupAmount(values.pricePerNight)}
+              onChange={(v) => setValue("pricePerNight", cleanAmount(v))}
             />
           )}
         </Field>
@@ -168,9 +196,9 @@ const RoomForm = ({
               suffix="people"
               inputMode="numeric"
               placeholder="2"
-              maxLength={1}
+              maxLength={2}
               value={values.beds}
-              onChange={(v) => setValue("beds", onlyDigits(v).slice(0, 1))}
+              onChange={(v) => setValue("beds", onlyDigits(v).slice(0, 2))}
             />
           )}
         </Field>
@@ -182,6 +210,7 @@ const RoomForm = ({
             type="button"
             variant="ghost"
             className="mr-auto text-red-600 hover:bg-red-50"
+            disabled={pending}
             onClick={() => setConfirmDelete(true)}
           >
             Delete room
@@ -191,11 +220,14 @@ const RoomForm = ({
           type="button"
           variant="outline"
           className={room ? undefined : "ml-auto"}
+          disabled={pending}
           onClick={onDone}
         >
           Cancel
         </Button>
-        <Button type="submit">{room ? "Save changes" : "Add room"}</Button>
+        <Button type="submit" isLoading={pending}>
+          {room ? "Save changes" : "Add room"}
+        </Button>
       </div>
     </form>
   );

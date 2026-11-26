@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Check, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
@@ -12,8 +12,8 @@ import {
   daysUntil,
   formatAge,
   formatDateRange,
-  formatNaira,
-  formatNairaShort,
+  formatMoney,
+  formatMoneyShort,
   formatShortDate,
   plural,
 } from "@/lib/format";
@@ -22,6 +22,7 @@ import {
   installmentStates,
   tripActionItems,
   tripPhase,
+  tripReadiness,
   tripStats,
   type InstallmentState,
 } from "@/lib/trip-stats";
@@ -34,6 +35,7 @@ import { useTripOutlet } from "./trip-outlet";
 function timing(trip: Trip) {
   const phase = tripPhase(trip);
   if (phase === "draft") return "Draft";
+  if (phase === "cancelled") return "Cancelled";
   if (phase === "past") return "Trip ended";
   if (phase === "ongoing") return "Happening now";
   const days = trip.startDate ? daysUntil(trip.startDate) : null;
@@ -45,12 +47,16 @@ export const TripOverviewPage = () => {
   const stats = tripStats(trip);
   const { copied, copy } = useCopy();
   const [lockOpen, setLockOpen] = useState(false);
+  const navigate = useNavigate();
+  const canPublish = trip.myRole === "organizer";
 
   const description = [
     trip.destination,
     formatDateRange(trip.startDate, trip.endDate),
     timing(trip),
-    "You're the organizer",
+    trip.myRole === "organizer"
+      ? "You're the organizer"
+      : "You're a co-organizer",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -65,9 +71,9 @@ export const TripOverviewPage = () => {
     },
     {
       label: "Collected",
-      value: formatNaira(stats.collected),
+      value: formatMoney(stats.collected, trip.currency),
       hint: stats.target
-        ? `${stats.collectedPercent}% of ${formatNairaShort(stats.target)}`
+        ? `${stats.collectedPercent}% of ${formatMoneyShort(stats.target, trip.currency)}`
         : "No budget set",
     },
     {
@@ -78,7 +84,7 @@ export const TripOverviewPage = () => {
     },
     {
       label: "Overdue",
-      value: formatNaira(stats.overdueAmount),
+      value: formatMoney(stats.overdueAmount, trip.currency),
       hint: stats.overdueMembers.length
         ? plural(stats.overdueMembers.length, "member")
         : "Nobody",
@@ -100,15 +106,27 @@ export const TripOverviewPage = () => {
             >
               {copied ? "Link copied" : "Copy invite link"}
             </Button>
-            <Button
-              disabled={!bookings.held.length}
-              title={
-                bookings.held.length ? undefined : "No held bookings to lock"
-              }
-              onClick={() => setLockOpen(true)}
-            >
-              Lock bookings
-            </Button>
+            {trip.status === "draft" ? (
+              <Button
+                disabled={!canPublish}
+                title={
+                  canPublish ? undefined : "Only the organizer can publish"
+                }
+                onClick={() => navigate(tripPath(trip.id, "edit"))}
+              >
+                Finish and publish
+              </Button>
+            ) : (
+              <Button
+                disabled={!bookings.held.length}
+                title={
+                  bookings.held.length ? undefined : "No held bookings to lock"
+                }
+                onClick={() => setLockOpen(true)}
+              >
+                Lock bookings
+              </Button>
+            )}
           </>
         }
       />
@@ -124,9 +142,9 @@ export const TripOverviewPage = () => {
 
       <StatGroup stats={overview} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-5">
-          <Readiness items={trip.readiness} />
+          <Readiness items={tripReadiness(trip)} />
           <PaymentSchedule trip={trip} />
         </div>
         <div className="flex flex-col gap-5">
@@ -197,7 +215,8 @@ const INSTALLMENT_BADGE: Record<
   { label: string; tone: BadgeTone }
 > = {
   collected: { label: "Collected", tone: "success" },
-  next: { label: "Next · auto-charge", tone: "info" },
+  overdue: { label: "Overdue", tone: "danger" },
+  next: { label: "Next", tone: "info" },
   scheduled: { label: "Scheduled", tone: "neutral" },
 };
 
@@ -206,7 +225,7 @@ const PaymentSchedule = ({ trip }: { trip: Trip }) => (
     title="Payment schedule"
     action={
       <Link
-        to={tripPath(trip.id, "settings")}
+        to={tripPath(trip.id, "wallet")}
         className="text-sm font-medium text-blue-600 hover:underline"
       >
         Edit
@@ -216,48 +235,49 @@ const PaymentSchedule = ({ trip }: { trip: Trip }) => (
     {trip.paymentSchedule.length ? (
       <>
         <ul className="flex flex-col">
-          {installmentStates(trip.paymentSchedule).map(
-            ({ installment, state }) => {
-              const badge = INSTALLMENT_BADGE[state];
-              return (
-                <li
-                  key={installment.id}
-                  className="grid grid-cols-[auto_4rem_1fr_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[auto_4rem_1fr_auto_9rem]"
-                >
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 rounded-full",
-                      state === "collected" && "bg-green-500",
-                      state === "next" && "border-2 border-blue-500",
-                      state === "scheduled" && "border-2 border-slate-300",
-                    )}
-                  />
-                  <span className="text-sm text-slate-500">
-                    {formatShortDate(installment.dueDate)}
-                  </span>
-                  <span className="text-[15px] text-slate-900">
-                    {installment.label}
-                  </span>
-                  <span className="text-right text-[15px] font-semibold tabular-nums text-slate-900">
-                    {formatNaira(installment.amount)}
-                  </span>
-                  <span className="col-start-3 sm:col-start-auto sm:text-right">
-                    <Badge tone={badge.tone}>{badge.label}</Badge>
-                  </span>
-                </li>
-              );
-            },
-          )}
+          {installmentStates(trip).map(({ installment, state }) => {
+            const badge = INSTALLMENT_BADGE[state];
+            return (
+              <li
+                key={installment.id}
+                className="grid grid-cols-[auto_4rem_1fr_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[auto_4rem_1fr_auto_9rem]"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 rounded-full",
+                    state === "collected" && "bg-green-500",
+                    state === "overdue" && "bg-red-500",
+                    state === "next" && "border-2 border-blue-500",
+                    state === "scheduled" && "border-2 border-slate-300",
+                  )}
+                />
+                <span className="text-sm text-slate-500">
+                  {formatShortDate(installment.dueDate)}
+                </span>
+                <span className="text-[15px] text-slate-900">
+                  {installment.label}
+                </span>
+                <span className="text-right text-[15px] font-semibold tabular-nums text-slate-900">
+                  {formatMoney(installment.amount, trip.currency)}
+                </span>
+                <span className="col-start-3 sm:col-start-auto sm:text-right">
+                  <Badge tone={badge.tone}>{badge.label}</Badge>
+                </span>
+              </li>
+            );
+          })}
         </ul>
         <p className="mt-2 text-xs text-slate-500">
-          Per person · auto-charged from BRDRS Wallet or Card · reminders 3 days
-          before
+          {trip.wallet?.mode === "custom"
+            ? "For the standard share · scales to each person's own"
+            : "Per person"}
         </p>
       </>
     ) : (
       <p className="text-sm text-slate-500">
-        No payments scheduled yet. Set a budget and due dates in trip settings.
+        No payments scheduled yet. Set amounts and due dates in the group
+        wallet.
       </p>
     )}
   </SectionCard>

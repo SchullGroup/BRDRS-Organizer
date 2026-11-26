@@ -13,10 +13,10 @@ const DESKTOP_QUERY = "(min-width: 1024px)";
 export const AppLayout = () => {
   const [menuOpen, setMenuOpen] = useState(false);
   const { handle, tripId, section } = useRouteInfo();
-  const { getTrip, currentTrip } = useTrips();
+  const { getTripBasics, currentTrip } = useTrips();
   const { pathname } = useLocation();
   // A trip page shows that trip; elsewhere the sidebar keeps the last one.
-  const trip = tripId ? getTrip(tripId) : currentTrip;
+  const trip = tripId ? getTripBasics(tripId) : currentTrip;
 
   // Following a link in the drawer closes it.
   const [lastPath, setLastPath] = useState(pathname);

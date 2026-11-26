@@ -1,208 +1,289 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
-  CURRENT_USER,
-  DEFAULT_LEDGER,
-  EMPTY_LOGISTICS,
-  MOCK_TRIPS,
-} from "@/data/mockTrips";
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
-  formatNaira,
+  formatMoney,
   plural,
+  sameAmount,
   shortName,
   startOfToday,
   toISODate,
 } from "@/lib/format";
-import { evenShares, sharesFor } from "@/lib/ledger";
-import { WALLET_PAYER } from "@/lib/schemas/money";
+import { nudgeAmount } from "@/lib/ledger";
 import { isActiveTrip, planTotal } from "@/lib/trip-stats";
-import type { Split, Trip } from "@/types/trip";
-import * as logistics from "./logistics-actions";
+import { ApiError, errorMessage } from "@/services/api/client";
+import { moneyService } from "@/services/money";
+import { tripsService, type TripInput } from "@/services/trips";
+import type {
+  LedgerSettings,
+  Split,
+  SplitShare,
+  Trip,
+  TripsStats,
+  TripSummary,
+} from "@/types/trip";
+import { mergeTrip } from "./trip-defaults";
 import { activity, newId, yourMessage } from "./trip-helpers";
-import {
-  TripsContext,
-  type NewTripInput,
-  type TripsContextValue,
-} from "./trips-context";
-
-function slugify(name: string) {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "trip"
-  );
-}
+import { TripsContext, type TripsContextValue } from "./trips-context";
+import { useLogistics } from "./useLogistics";
 
 const newBookingRef = () => `EX-${Math.floor(10_000 + Math.random() * 90_000)}`;
 
-export function TripsProvider({ children }: { children: ReactNode }) {
-  const [trips, setTrips] = useState<Trip[]>(MOCK_TRIPS);
+/** Trips that aren't over come first, soonest first; then the latest ended. */
+function byRelevance(a: TripSummary, b: TripSummary) {
+  const active = isActiveTrip(a);
+  if (active !== isActiveTrip(b)) return active ? -1 : 1;
+  const order = (a.startDate ?? "").localeCompare(b.startDate ?? "");
+  return active ? order : -order;
+}
+
+interface TripsProviderProps {
+  /** The signed-in organizer, to tell which member is you. */
+  userId: string;
+  children: ReactNode;
+}
+
+export function TripsProvider({ userId, children }: TripsProviderProps) {
+  const [list, setList] = useState<{
+    trips: TripSummary[];
+    stats: TripsStats;
+  } | null>(null);
+  const [tripsError, setTripsError] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, Trip>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  const listRequest = useRef<Promise<void> | null>(null);
+  /** The latest load of each trip; answers to earlier ones are dropped. */
+  const tripRequests = useRef(new Map<string, number>());
+
+  const reloadTrips = useCallback(() => {
+    listRequest.current ??= tripsService
+      .list()
+      .then(
+        ({ trips, stats }) => {
+          setList({ trips: trips.sort(byRelevance), stats });
+          setTripsError(null);
+        },
+        (error) =>
+          setTripsError(
+            errorMessage(error, "We couldn't load your trips. Try again."),
+          ),
+      )
+      .finally(() => {
+        listRequest.current = null;
+      });
+    return listRequest.current;
+  }, []);
+
+  useEffect(() => {
+    void reloadTrips();
+  }, [reloadTrips]);
+
+  /** Changes a loaded trip in memory. */
   const updateTrip = useCallback(
     (tripId: string, update: (trip: Trip) => Trip) =>
-      setTrips((all) =>
-        all.map((trip) => (trip.id === tripId ? update(trip) : trip)),
+      setDetails((all) =>
+        all[tripId] ? { ...all, [tripId]: update(all[tripId]) } : all,
       ),
     [],
   );
 
-  const createTrip = useCallback(
-    (input: NewTripInput) => {
-      const base = slugify(input.name);
-      const taken = new Set(trips.map((t) => t.id));
-      let id = base;
-      for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  /** Notes something you did in the activity feed. */
+  const noteActivity = useCallback(
+    (tripId: string, text: string) =>
+      updateTrip(tripId, (trip) => ({
+        ...trip,
+        activity: [activity(text), ...trip.activity],
+      })),
+    [updateTrip],
+  );
 
-      const now = new Date().toISOString();
-      const trip: Trip = {
-        ...input,
-        id,
-        inviteCode: newId("inv").slice(4),
-        inviteOpens: 0,
-        wallet: null,
-        walletBalance: 0,
-        plans: [],
-        polls: [],
-        splits: [],
-        ledger: DEFAULT_LEDGER,
-        messages: [],
-        pinnedMessageId: null,
-        chatMuted: false,
-        ...EMPTY_LOGISTICS,
-        members: [
-          {
-            id: newId("mem"),
-            name: CURRENT_USER.name,
-            email: CURRENT_USER.email,
-            role: "organizer",
-            rsvp: "going",
-            paid: 0,
-            remindersSent: 0,
-            invitedAt: now,
-            lastActiveAt: now,
-            isYou: true,
-          },
-        ],
-        joinRequests: [],
-        readiness: [],
-        paymentSchedule: [],
-        actionItems: [],
-        activity: [activity("created the trip")],
-      };
-      setTrips((all) => [trip, ...all]);
-      setSelectedId(id);
-      return trip;
+  const logistics = useLogistics({ updateTrip, noteActivity });
+
+  const loadTrip = useCallback(
+    async (tripId: string) => {
+      const request = (tripRequests.current.get(tripId) ?? 0) + 1;
+      tripRequests.current.set(tripId, request);
+      const [trip, money, logisticsParts] = await Promise.all([
+        tripsService.get(tripId, userId),
+        moneyService.get(tripId),
+        logistics.load(tripId),
+      ]);
+      if (tripRequests.current.get(tripId) !== request) return;
+      const loaded = { ...trip, ...money, ...logisticsParts() };
+      setDetails((all) => ({
+        ...all,
+        [tripId]: mergeTrip(loaded, all[tripId]),
+      }));
     },
-    [trips],
+    [userId, logistics],
+  );
+
+  /** Drops loads already under way, which may have missed a change. */
+  const dropLoads = useCallback((tripId: string) => {
+    const request = tripRequests.current.get(tripId) ?? 0;
+    tripRequests.current.set(tripId, request + 1);
+  }, []);
+
+  const loadSettlement = useCallback(
+    async (tripId: string) => {
+      const settlement = await moneyService.settlement(tripId);
+      updateTrip(tripId, (trip) => ({ ...trip, settlement }));
+    },
+    [updateTrip],
+  );
+
+  /** Reloads a trip after a saved change and notes it in the activity feed. */
+  const refresh = useCallback(
+    async (tripId: string, note?: string) => {
+      if (note) noteActivity(tripId, note);
+      // The change itself is saved; if this fails, the next load shows it.
+      await loadTrip(tripId).catch(() => {});
+    },
+    [loadTrip, noteActivity],
+  );
+
+  /** Gets the list again, after any load that may have missed a change. */
+  const refreshList = useCallback(() => {
+    void Promise.resolve(listRequest.current).then(reloadTrips);
+  }, [reloadTrips]);
+
+  const createTrip = useCallback(
+    async (input: TripInput, draft: boolean) => {
+      const id = await tripsService.create(input, draft);
+      setSelectedId(id);
+      refreshList();
+      return id;
+    },
+    [refreshList],
   );
 
   const value = useMemo<TripsContextValue>(() => {
+    const trips = list?.trips ?? null;
     const getTrip = (tripId: string | undefined) =>
-      tripId ? trips.find((t) => t.id === tripId) : undefined;
+      tripId ? details[tripId] : undefined;
+    const getTripBasics = (tripId: string | undefined) =>
+      getTrip(tripId) ?? trips?.find((t) => t.id === tripId);
+    const nameOf = (tripId: string, memberId: string) =>
+      shortName(
+        getTrip(tripId)?.members.find((m) => m.id === memberId)?.name ??
+          "someone",
+      );
+
+    /**
+     * Settles a split share. Resolves to false when it already was: they've
+     * just paid it, or someone else has marked it.
+     */
+    const settled = async (request: () => Promise<void>) => {
+      try {
+        await request();
+        return true;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) return false;
+        throw error;
+      }
+    };
+    /** Shows a share as paid back before the reload confirms it. */
+    const showSettled = (tripId: string, split: Split, share: SplitShare) => {
+      dropLoads(tripId);
+      updateTrip(tripId, (trip) => ({
+        ...trip,
+        splits: trip.splits.map((s) =>
+          s.id === split.id
+            ? {
+                ...s,
+                shares: s.shares.map((x) =>
+                  x.id === share.id ? { ...x, settled: true } : x,
+                ),
+              }
+            : s,
+        ),
+      }));
+    };
 
     return {
       trips,
+      stats: list?.stats ?? null,
+      tripsError,
+      reloadTrips,
       currentTrip:
-        getTrip(selectedId ?? undefined) ??
-        trips.find(isActiveTrip) ??
-        trips[0],
+        getTripBasics(selectedId ?? undefined) ??
+        trips?.find(isActiveTrip) ??
+        trips?.[0],
       selectTrip: setSelectedId,
       getTrip,
+      getTripBasics,
+      loadTrip,
       createTrip,
 
-      approveJoinRequest: (tripId, requestId) =>
-        updateTrip(tripId, (trip) => {
-          const request = trip.joinRequests.find((r) => r.id === requestId);
-          if (!request) return trip;
-          const now = new Date().toISOString();
-          return {
-            ...trip,
-            joinRequests: trip.joinRequests.filter((r) => r.id !== requestId),
-            members: [
-              ...trip.members,
-              {
-                id: newId("mem"),
-                name: request.name,
-                role: "member",
-                rsvp: "going",
-                paid: 0,
-                remindersSent: 0,
-                invitedAt: now,
-                lastActiveAt: request.requestedAt,
-              },
-            ],
-            activity: [
-              activity(`approved ${shortName(request.name)}`),
-              ...trip.activity,
-            ],
-          };
-        }),
+      saveDraft: async (trip, input, publish) => {
+        await tripsService.update(trip.id, input, trip, publish);
+        refreshList();
+        await refresh(trip.id, publish ? "published the trip" : undefined);
+      },
 
-      denyJoinRequest: (tripId, requestId) =>
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          joinRequests: trip.joinRequests.filter((r) => r.id !== requestId),
-        })),
+      inviteMembers: async (tripId, invitees) => {
+        const result = await tripsService.invite(tripId, invitees);
+        await refresh(
+          tripId,
+          result.invited
+            ? `invited ${plural(result.invited, "person", "people")}`
+            : undefined,
+        );
+        return result;
+      },
 
-      setMemberRole: (tripId, memberIds, role) =>
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          members: trip.members.map((m) =>
-            memberIds.includes(m.id) && !m.isYou ? { ...m, role } : m,
-          ),
-        })),
+      approveJoinRequest: async (tripId, requestId) => {
+        const request = getTrip(tripId)?.joinRequests.find(
+          (r) => r.id === requestId,
+        );
+        await tripsService.decideJoinRequest(tripId, requestId, "APPROVE");
+        await refresh(
+          tripId,
+          `approved ${shortName(request?.name ?? "someone")}`,
+        );
+      },
 
-      setMemberExempt: (tripId, memberId, exempt) =>
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          members: trip.members.map((m) =>
-            m.id === memberId ? { ...m, exempt } : m,
-          ),
-        })),
+      denyJoinRequest: async (tripId, requestId) => {
+        await tripsService.decideJoinRequest(tripId, requestId, "DENY");
+        await refresh(tripId);
+      },
 
-      removeMember: (tripId, memberId) =>
-        updateTrip(tripId, (trip) => {
-          const member = trip.members.find((m) => m.id === memberId);
-          if (!member || member.isYou) return trip;
-          return {
-            ...trip,
-            members: trip.members.filter((m) => m.id !== memberId),
-            activity: [
-              activity(`removed ${shortName(member.name)}`),
-              ...trip.activity,
-            ],
-          };
-        }),
+      setMemberRole: async (tripId, memberIds, role) => {
+        // One request each; a failed one doesn't stop the others.
+        const results = await Promise.allSettled(
+          memberIds.map((id) => tripsService.setMemberRole(tripId, id, role)),
+        );
+        await refresh(tripId);
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      },
 
-      sendPaymentReminders: (tripId, { memberIds, cadence }) =>
-        updateTrip(tripId, (trip) => {
-          const reminded = trip.members.filter(
-            (m) => memberIds.includes(m.id) && !m.isYou,
-          );
-          if (!reminded.length) return trip;
-          const who =
-            reminded.length === 1
-              ? shortName(reminded[0].name)
-              : plural(reminded.length, "member");
-          const text =
-            cadence === "until-paid"
-              ? `set up payment reminders for ${who} until paid`
-              : `sent a payment reminder to ${who}`;
-          return {
-            ...trip,
-            members: trip.members.map((m) =>
-              reminded.includes(m)
-                ? {
-                    ...m,
-                    remindersSent: m.remindersSent + 1,
-                    autoRemind: cadence === "until-paid",
-                  }
-                : m,
-            ),
-            activity: [activity(text), ...trip.activity],
-          };
-        }),
+      setMemberExempt: async (tripId, memberId, exempt) => {
+        await tripsService.setMemberExempt(tripId, memberId, exempt);
+        await refresh(tripId);
+      },
+
+      removeMember: async (tripId, memberId) => {
+        const name = nameOf(tripId, memberId);
+        await tripsService.removeMember(tripId, memberId);
+        await refresh(tripId, `removed ${name}`);
+      },
+
+      sendPaymentReminder: async (tripId, reminder) => {
+        const sentTo = await tripsService.sendReminder(tripId, reminder);
+        const who =
+          reminder.memberIds.length === 1
+            ? nameOf(tripId, reminder.memberIds[0])
+            : plural(sentTo, "member");
+        noteActivity(tripId, `sent a payment reminder to ${who}`);
+        return sentTo;
+      },
 
       lockBookings: (tripId, planIds, mode) =>
         updateTrip(tripId, (trip) => {
@@ -315,163 +396,189 @@ export function TripsProvider({ children }: { children: ReactNode }) {
       setChatMuted: (tripId, muted) =>
         updateTrip(tripId, (trip) => ({ ...trip, chatMuted: muted })),
 
-      saveWallet: (tripId, input) =>
+      saveWallet: async (trip, input) => {
+        const wallet = await moneyService.saveWallet(trip.id, input);
+        updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
+        refreshList();
+
+        // The wallet is saved; what it doesn't cover takes its own requests.
+        const changes = trip.members
+          .filter((m) => m.rsvp === "going" && m.role !== "organizer")
+          .map((m) => ({ ...m, pays: input.required.includes(m.id) }))
+          .filter((m) => m.pays === !!m.exempt)
+          .map((m) => tripsService.setMemberExempt(trip.id, m.id, !m.pays));
+        if (
+          input.mode === "custom" &&
+          !sameAmount(input.perPerson, trip.budgetPerPerson)
+        ) {
+          changes.push(tripsService.setBudget(trip, input.perPerson));
+        }
+        const results = await Promise.allSettled(changes);
+        await refresh(
+          trip.id,
+          trip.wallet ? "updated the group wallet" : "set up the group wallet",
+        );
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      },
+
+      updateLedger: async (trip, patch) => {
+        const show = (settings: Partial<LedgerSettings>) =>
+          updateTrip(trip.id, (t) => ({
+            ...t,
+            ledger: { ...t.ledger, ...settings },
+          }));
+        // Only what this changes, in case something else was changed since.
+        const before = Object.fromEntries(
+          Object.entries(trip.ledger).filter(([key]) => key in patch),
+        );
+        dropLoads(trip.id);
+        show(patch);
+        try {
+          await moneyService.updateLedger(trip.id, patch);
+        } catch (error) {
+          show(before);
+          throw error;
+        }
+      },
+
+      createSplit: async (tripId, input) => {
+        const splitId = await moneyService.createSplit(tripId, input);
         updateTrip(tripId, (trip) => ({
           ...trip,
-          wallet: {
-            mode: input.mode,
-            autoCharge: input.autoCharge,
-            autoRemind: input.autoRemind,
-            coOrganizerSpendLimit: trip.wallet?.coOrganizerSpendLimit ?? 0,
-          },
-          budgetPerPerson: input.perPerson,
-          paymentSchedule: input.schedule,
-          members: trip.members.map((m) => ({
-            ...m,
-            // Only people going can be asked to pay in.
-            exempt:
-              m.rsvp === "going" ? !input.required.includes(m.id) : m.exempt,
-            share: input.shares[m.id] ?? m.share,
-          })),
+          messages: [
+            ...trip.messages,
+            yourMessage(trip, { text: "", splitId }),
+          ],
           activity: [
             activity(
-              trip.wallet
-                ? "updated the group wallet"
-                : "set up the group wallet",
+              `split ${input.title} · ${formatMoney(input.amount, trip.currency)}`,
             ),
             ...trip.activity,
           ],
-        })),
+        }));
+        await refresh(tripId);
+      },
 
-      setAutoCharge: (tripId, on) =>
-        updateTrip(tripId, (trip) =>
-          trip.wallet
-            ? {
-                ...trip,
-                wallet: { ...trip.wallet, autoCharge: on },
-                activity: [
-                  activity(on ? "resumed auto-charge" : "paused auto-charge"),
-                  ...trip.activity,
-                ],
-              }
-            : trip,
-        ),
+      markPaidBack: async (tripId, split, share) => {
+        const name = nameOf(tripId, share.memberId);
+        const paid = await settled(() =>
+          moneyService.confirmShare(tripId, split.id, share.id),
+        );
+        showSettled(tripId, split, share);
+        // The part already shows as paid; the balances follow.
+        void refresh(
+          tripId,
+          paid ? `marked ${name}'s part of ${split.title} as paid back` : "",
+        );
+      },
 
-      updateLedger: (tripId, patch) =>
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          ledger: { ...trip.ledger, ...patch },
-        })),
+      payBack: async (tripId, split, share, pin) => {
+        const payer = split.paidBy ? nameOf(tripId, split.paidBy) : "someone";
+        const paid = await settled(() =>
+          moneyService.payShare(tripId, split.id, share.id, pin),
+        );
+        showSettled(tripId, split, share);
+        void refresh(
+          tripId,
+          paid ? `paid ${payer} back for ${split.title}` : "",
+        );
+      },
 
-      createSplit: (tripId, input) =>
-        updateTrip(tripId, (trip) => {
-          const fromWallet = input.paidBy === WALLET_PAYER;
-          const amounts =
-            input.method === "even"
-              ? evenShares(input.amount, input.memberIds)
-              : input.memberIds.map((id) => input.custom[id] ?? 0);
-          const now = new Date().toISOString();
-          const split: Split = {
-            id: newId("spl"),
-            title: input.title,
-            amount: input.amount,
-            paidBy: fromWallet ? undefined : input.paidBy,
-            fromWallet,
-            method: input.method,
-            // The payer and wallet-paid shares need no paying back.
-            shares: sharesFor(
-              input.memberIds,
-              amounts,
-              (id) => fromWallet || id === input.paidBy,
-            ),
-            date: input.date,
-            createdAt: now,
-          };
-          return {
-            ...trip,
-            splits: [split, ...trip.splits],
-            walletBalance: fromWallet
-              ? trip.walletBalance - input.amount
-              : trip.walletBalance,
-            messages: [
-              ...trip.messages,
-              yourMessage(trip, { text: "", splitId: split.id }),
-            ],
-            activity: [
-              activity(`split ${input.title} · ${formatNaira(input.amount)}`),
-              ...trip.activity,
-            ],
-          };
-        }),
+      payIn: async (tripId, input) => {
+        const { amount, debited } = await moneyService.contribute(
+          tripId,
+          input,
+        );
+        refreshList();
+        const currency = getTrip(tripId)?.currency ?? input.currency;
+        await refresh(tripId, `paid in ${formatMoney(amount, currency)}`);
+        return debited;
+      },
 
-      saveRoom: (tripId, input, roomId) =>
-        updateTrip(tripId, (t) => logistics.saveRoom(t, input, roomId)),
-      deleteRoom: (tripId, roomId) =>
-        updateTrip(tripId, (t) => logistics.deleteRoom(t, roomId)),
-      assignRoom: (tripId, memberId, roomId) =>
-        updateTrip(tripId, (t) => logistics.assignRoom(t, memberId, roomId)),
-      importRooms: (tripId) => updateTrip(tripId, logistics.importRooms),
-      setRoomSplit: (tripId, on) =>
-        updateTrip(tripId, (t) => ({ ...t, roomSplit: on })),
+      recordSpend: async (tripId, input) => {
+        await moneyService.spend(tripId, input);
+        const currency = getTrip(tripId)?.currency;
+        await refresh(
+          tripId,
+          `spent ${currency ? formatMoney(input.amount, currency) : input.amount} from the wallet on ${input.description}`,
+        );
+      },
 
-      updateDocSettings: (tripId, patch) =>
+      // Reminders rather than the backend's own nudge: its message leaves out
+      // what people owe for splits.
+      nudge: async (trip, members) => {
+        const results = await Promise.allSettled(
+          members.map((member) => {
+            const amount = formatMoney(
+              nudgeAmount(trip, member),
+              trip.currency,
+            );
+            return tripsService.sendReminder(trip.id, {
+              memberIds: [member.id],
+              channels: ["push"],
+              message: `Hi {first name}, you owe ${amount} for ${trip.name}. Tap Pay now to settle up.`,
+            });
+          }),
+        );
+        const sent = members.filter(
+          (_, i) => results[i].status === "fulfilled",
+        );
+        if (sent.length) {
+          const who =
+            sent.length === 1
+              ? shortName(sent[0].name)
+              : plural(sent.length, "member");
+          noteActivity(trip.id, `nudged ${who}`);
+        }
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      },
+
+      getWalletCsv: moneyService.walletCsv,
+
+      ...logistics.actions,
+
+      loadSettlement,
+
+      closeTrip: async (tripId) => {
+        const settlement = await moneyService.close(tripId);
+        const closedAt = new Date().toISOString();
+        dropLoads(tripId);
         updateTrip(tripId, (t) => ({
           ...t,
-          docSettings: { ...t.docSettings, ...patch },
-        })),
-      uploadDocument: (tripId, input) =>
-        updateTrip(tripId, (t) => logistics.uploadDocument(t, input)),
-      setDocVisibility: (tripId, docId, visibleTo) =>
-        updateTrip(tripId, (t) => ({
-          ...t,
-          documents: t.documents.map((d) =>
-            d.id === docId && !d.requirement ? { ...d, visibleTo } : d,
-          ),
-        })),
-      deleteDocument: (tripId, docId) =>
-        updateTrip(tripId, (t) => logistics.deleteDocument(t, docId)),
-      dismissReport: (tripId, docId) =>
-        updateTrip(tripId, (t) => ({
-          ...t,
-          documents: t.documents.map((d) =>
-            d.id === docId ? { ...d, report: undefined } : d,
-          ),
-        })),
-      requestDocuments: (tripId, requests) =>
-        updateTrip(tripId, (t) => logistics.requestDocuments(t, requests)),
-
-      addChecklistItem: (tripId, item) =>
-        updateTrip(tripId, (t) => ({
-          ...t,
-          checklist: [
-            ...t.checklist,
-            { id: newId("chk"), ...item, done: false, packedBy: [] },
+          settlement,
+          status: "settled",
+          settledAt: closedAt,
+          messages: [
+            ...t.messages,
+            {
+              id: newId("msg"),
+              text: "You closed the trip. Everyone was told it's settled.",
+              at: closedAt,
+            },
           ],
-        })),
-      updateChecklistItem: (tripId, itemId, patch) =>
-        updateTrip(tripId, (t) => ({
-          ...t,
-          checklist: t.checklist.map((i) =>
-            i.id === itemId ? { ...i, ...patch } : i,
-          ),
-        })),
-      removeChecklistItem: (tripId, itemId) =>
-        updateTrip(tripId, (t) => ({
-          ...t,
-          checklist: t.checklist.filter((i) => i.id !== itemId),
-        })),
-
-      setLeftoverChoice: (tripId, choice) =>
-        updateTrip(tripId, (t) =>
-          t.settlement.closedAt
-            ? t
-            : { ...t, settlement: { ...t.settlement, leftover: choice } },
-        ),
-      nudgePayback: (tripId, splitId, memberId) =>
-        updateTrip(tripId, (t) => logistics.nudgePayback(t, splitId, memberId)),
-      closeTrip: (tripId) => updateTrip(tripId, logistics.closeTrip),
+        }));
+        refreshList();
+        await refresh(tripId, "closed the trip");
+      },
     };
-  }, [trips, selectedId, createTrip, updateTrip]);
+  }, [
+    list,
+    tripsError,
+    details,
+    selectedId,
+    reloadTrips,
+    loadTrip,
+    createTrip,
+    refresh,
+    refreshList,
+    updateTrip,
+    noteActivity,
+    dropLoads,
+    loadSettlement,
+    logistics,
+  ]);
 
   return (
     <TripsContext.Provider value={value}>{children}</TripsContext.Provider>

@@ -18,14 +18,13 @@ import {
   tripPath,
   type NavItem,
 } from "@/config/navigation";
-import { CURRENT_USER } from "@/data/mockTrips";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-context";
-import type { Trip } from "@/types/trip";
+import type { TripBasics } from "@/types/trip";
 import { TripSwitcher } from "./TripSwitcher";
 
 interface SidebarProps {
-  trip: Trip | undefined;
+  trip: TripBasics | undefined;
   /** Shown beside the logo, e.g. the drawer's close button. */
   headerAction?: ReactNode;
   className?: string;
@@ -188,7 +187,7 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
 
 const UserMenu = () => {
   const { user, logout } = useAuth();
-  const name = user?.name ?? CURRENT_USER.name;
+  const name = user?.name ?? "";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
@@ -198,7 +197,7 @@ const UserMenu = () => {
             {name}
           </span>
           <span className="block truncate text-xs text-slate-500">
-            {user?.title ?? CURRENT_USER.title}
+            Trip organizer
           </span>
         </span>
         <ChevronDown aria-hidden className="size-4 shrink-0 text-slate-400" />
@@ -210,7 +209,7 @@ const UserMenu = () => {
         className="w-(--radix-dropdown-menu-trigger-width)"
       >
         <DropdownMenuLabel className="truncate font-normal normal-case">
-          {user?.email ?? CURRENT_USER.email}
+          {user?.email}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={logout}>

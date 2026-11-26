@@ -7,32 +7,41 @@ import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { UnderlineTabs } from "@/components/ui/UnderlineTabs";
+import { useAction } from "@/hooks/useAction";
 import {
+  docLabel,
   docStatus,
+  FILE_LABELS,
+  isProtected,
   lastAsked,
   pluralDoc,
   requirementProgress,
   SUGGESTED_REQUIREMENTS,
   VISIBILITY,
+  uploaderName,
   type DocStatus,
+  type RequirementProgress,
 } from "@/lib/documents";
-import {
-  firstName,
-  formatShortDate,
-  plural,
-  shortName,
-  startOfToday,
-} from "@/lib/format";
+import { firstName, formatShortDate, plural, startOfToday } from "@/lib/format";
+import { requirementSchema } from "@/lib/schemas/logistics";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
-import type { DocVisibility, Trip, TripDocument } from "@/types/trip";
+import type {
+  DocSettings,
+  DocVisibility,
+  FileType,
+  Trip,
+  TripDocument,
+} from "@/types/trip";
 import { useTripOutlet } from "../trip-outlet";
 import { ChecklistTab } from "./ChecklistTab";
 import { DocumentDialog } from "./DocumentDialog";
 import { RequestDocsDialog } from "./RequestDocsDialog";
+import { TemplateDialog } from "./TemplateDialog";
 import { UploadDialog } from "./UploadDialog";
 
 const TABS = [
@@ -43,7 +52,7 @@ type Tab = (typeof TABS)[number]["value"];
 
 const STATUS: Record<DocStatus, { label: string; tone: BadgeTone }> = {
   ok: { label: "OK", tone: "success" },
-  encrypted: { label: "Encrypted", tone: "violet" },
+  protected: { label: "Protected", tone: "violet" },
   reported: { label: "Reported", tone: "danger" },
 };
 
@@ -54,6 +63,7 @@ export const DocsPage = () => {
     params.get("tab") === "checklist" ? "checklist" : "documents";
   const [uploadOpen, setUploadOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
 
   const setTab = (next: Tab) =>
     setParams(
@@ -71,13 +81,17 @@ export const DocsPage = () => {
         title="Docs & checklist"
         description="Shared documents with access control, and the trip packing list"
         actions={
-          tab === "documents" && (
+          tab === "documents" ? (
             <>
               <Button variant="outline" onClick={() => setRequestOpen(true)}>
                 Request documents
               </Button>
               <Button onClick={() => setUploadOpen(true)}>Upload</Button>
             </>
+          ) : (
+            <Button variant="outline" onClick={() => setTemplateOpen(true)}>
+              Use a template
+            </Button>
           )
         }
       />
@@ -118,6 +132,11 @@ export const DocsPage = () => {
         open={requestOpen}
         onOpenChange={setRequestOpen}
       />
+      <TemplateDialog
+        trip={trip}
+        open={templateOpen}
+        onOpenChange={setTemplateOpen}
+      />
     </div>
   );
 };
@@ -134,16 +153,13 @@ const Documents = ({
   const [params] = useSearchParams();
   const rawQuery = (params.get("q") ?? "").trim();
   const query = rawQuery.toLowerCase();
-  const uploader = (doc: TripDocument) =>
-    trip.members.find((m) => m.id === doc.uploadedBy);
-  const docs = [...trip.documents]
-    .filter(
-      (d) =>
-        !query ||
-        d.name.toLowerCase().includes(query) ||
-        uploader(d)?.name.toLowerCase().includes(query),
-    )
-    .sort((a, b) => a.addedAt.localeCompare(b.addedAt));
+  const docs = trip.documents.filter(
+    (d) =>
+      !query ||
+      d.name.toLowerCase().includes(query) ||
+      d.uploadedBy?.toLowerCase().includes(query),
+  );
+  const requirements = requirementProgress(trip);
 
   if (!trip.documents.length) {
     return (
@@ -161,18 +177,18 @@ const Documents = ({
         <DocumentTable trip={trip} docs={docs} query={rawQuery} />
         <div className="flex flex-col gap-5">
           {trip.docSettings.required.length ? (
-            trip.docSettings.required.map((requirement) => (
+            requirements.map((progress) => (
               <RequirementCard
-                key={requirement}
+                key={progress.docType}
                 trip={trip}
-                requirement={requirement}
+                progress={progress}
               />
             ))
           ) : (
             <SectionCard title="Nothing required yet">
               <p className="text-sm text-slate-500">
-                Pick documents everyone going must upload, like passports.
-                You'll see who's missing them here.
+                Pick documents every member must upload, like passports. You'll
+                see who's missing them here.
               </p>
             </SectionCard>
           )}
@@ -207,7 +223,7 @@ const NoDocuments = ({
         {required.length > 0 && (
           <Button variant="outline" onClick={onRequest}>
             {required.length === 1
-              ? `Request ${pluralDoc(required[0]).toLowerCase()}`
+              ? `Request ${pluralDoc(docLabel(required[0])).toLowerCase()}`
               : "Request documents"}
           </Button>
         )}
@@ -218,16 +234,22 @@ const NoDocuments = ({
 
 const DocSettingsBar = ({ trip }: { trip: Trip }) => {
   const { updateDocSettings } = useTrips();
+  const { error, run } = useAction();
   const { docSettings } = trip;
+  const update = (patch: Partial<DocSettings>) =>
+    void run(
+      () => updateDocSettings(trip, patch),
+      "We couldn't save that. Try again.",
+    );
   const options = [
     ...SUGGESTED_REQUIREMENTS,
     ...docSettings.required.filter((r) => !SUGGESTED_REQUIREMENTS.includes(r)),
   ];
-  const toggle = (requirement: string) =>
-    updateDocSettings(trip.id, {
-      required: docSettings.required.includes(requirement)
-        ? docSettings.required.filter((r) => r !== requirement)
-        : [...docSettings.required, requirement],
+  const toggle = (docType: string) =>
+    update({
+      required: docSettings.required.includes(docType)
+        ? docSettings.required.filter((r) => r !== docType)
+        : [...docSettings.required, docType],
     });
 
   return (
@@ -235,13 +257,16 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
       aria-label="Document settings"
       className="grid items-center gap-x-8 gap-y-4 rounded-xl border border-slate-200 p-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,18rem)_auto]"
     >
+      {error && (
+        <div className="col-span-full">
+          <FormAlert message={error} />
+        </div>
+      )}
       <ToggleRow
         label="Members can upload"
         description="Their own passports and tickets"
         checked={docSettings.membersCanUpload}
-        onChange={(membersCanUpload) =>
-          updateDocSettings(trip.id, { membersCanUpload })
-        }
+        onChange={(membersCanUpload) => update({ membersCanUpload })}
       />
       <Field label="New uploads are visible to">
         {(control) => (
@@ -249,9 +274,7 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
             {...control}
             value={docSettings.defaultVisibility}
             onChange={(e) =>
-              updateDocSettings(trip.id, {
-                defaultVisibility: e.target.value as DocVisibility,
-              })
+              update({ defaultVisibility: e.target.value as DocVisibility })
             }
             className="h-10"
           >
@@ -265,31 +288,20 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
           Required from every member
         </legend>
         <div className="flex flex-wrap items-center gap-2">
-          {options.map((requirement) => {
-            const on = docSettings.required.includes(requirement);
+          {options.map((docType) => {
+            const on = docSettings.required.includes(docType);
             return (
-              <Chip
-                key={requirement}
-                selected={on}
-                onClick={() => toggle(requirement)}
-              >
+              <Chip key={docType} selected={on} onClick={() => toggle(docType)}>
                 {on && <span aria-hidden>✓ </span>}
-                {requirement}
+                {docLabel(docType)}
               </Chip>
             );
           })}
           <AddRequirement
-            existing={options}
-            onAdd={(name) => {
-              const match = options.find(
-                (o) => o.toLowerCase() === name.toLowerCase(),
-              );
-              if (match && docSettings.required.includes(match)) return;
-              if (match) return toggle(match);
-              updateDocSettings(trip.id, {
-                required: [...docSettings.required, name],
-              });
-            }}
+            required={docSettings.required}
+            onAdd={(docType) =>
+              update({ required: [...docSettings.required, docType] })
+            }
           />
         </div>
       </fieldset>
@@ -298,11 +310,11 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
 };
 
 const AddRequirement = ({
-  existing,
+  required,
   onAdd,
 }: {
-  existing: string[];
-  onAdd: (name: string) => void;
+  required: string[];
+  onAdd: (docType: string) => void;
 }) => {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -322,10 +334,9 @@ const AddRequirement = ({
   }
 
   const submit = () => {
-    const value = name.trim();
-    if (!value) return setError("Name the document");
-    if (value.length > 30) return setError("Keep it under 30 characters");
-    onAdd(value);
+    const result = requirementSchema(required).safeParse(name);
+    if (!result.success) return setError(result.error.issues[0].message);
+    onAdd(result.data);
     setName("");
     setError("");
     setAdding(false);
@@ -339,9 +350,8 @@ const AddRequirement = ({
           aria-label="Required document"
           aria-invalid={error ? true : undefined}
           placeholder="Travel insurance"
-          list="requirement-suggestions"
           value={name}
-          maxLength={40}
+          maxLength={30}
           onChange={(e) => {
             setName(e.target.value);
             setError("");
@@ -355,11 +365,6 @@ const AddRequirement = ({
           }}
           className="h-9 w-44 rounded-lg border border-slate-200 px-3 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 aria-invalid:border-red-500"
         />
-        <datalist id="requirement-suggestions">
-          {existing.map((r) => (
-            <option key={r} value={r} />
-          ))}
-        </datalist>
         <Button size="sm" onClick={submit}>
           Add
         </Button>
@@ -389,18 +394,22 @@ const DocumentTable = ({
   query: string;
 }) => {
   const { setDocVisibility } = useTrips();
+  const { error, run } = useAction();
   // The id stays set while the dialog animates closed, so its title holds.
   const [openId, setOpenId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const openDoc = trip.documents.find((d) => d.id === openId);
-  const name = (id: string) =>
-    shortName(trip.members.find((m) => m.id === id)?.name ?? "Someone");
 
   return (
     <section
       aria-label="Documents"
       className="overflow-hidden rounded-xl border border-slate-200"
     >
+      {error && (
+        <div className="p-3">
+          <FormAlert message={error} />
+        </div>
+      )}
       {docs.length ? (
         <div className="relative overflow-x-auto">
           <table className="w-full min-w-190">
@@ -429,9 +438,11 @@ const DocumentTable = ({
             <tbody className="divide-y divide-slate-200">
               {docs.map((doc) => {
                 const status = STATUS[docStatus(doc)];
+                const locked = isProtected(doc.docType);
                 return (
                   <tr key={doc.id}>
-                    <td className="px-4 py-3">
+                    {/* Takes the width that's left, so long names truncate. */}
+                    <td className="w-full max-w-0 px-4 py-3">
                       <div className="flex items-center gap-3">
                         <FileBadge type={doc.fileType} />
                         <span className="min-w-0 truncate text-[15px] text-slate-900">
@@ -440,25 +451,25 @@ const DocumentTable = ({
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-[15px] text-slate-700">
-                      {name(doc.uploadedBy)}
+                      {uploaderName(doc)}
                     </td>
                     <td className="px-4 py-3">
                       <Select
                         aria-label={`Who can see ${doc.name}`}
                         value={doc.visibleTo}
-                        disabled={!!doc.requirement}
+                        disabled={locked}
                         title={
-                          doc.requirement
-                            ? `${pluralDoc(doc.requirement)} are for organizers only`
+                          locked
+                            ? `${pluralDoc(docLabel(doc.docType))} are for organizers only`
                             : undefined
                         }
-                        onChange={(e) =>
-                          setDocVisibility(
-                            trip.id,
-                            doc.id,
-                            e.target.value as DocVisibility,
-                          )
-                        }
+                        onChange={(e) => {
+                          const visibleTo = e.target.value as DocVisibility;
+                          void run(
+                            () => setDocVisibility(trip.id, doc, visibleTo),
+                            `We couldn't change who sees ${doc.name}. Try again.`,
+                          );
+                        }}
                         className="h-8 w-38 text-sm"
                       >
                         {VISIBILITY.map((v) => (
@@ -483,7 +494,7 @@ const DocumentTable = ({
                         }}
                         className="cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
-                        {doc.report ? "Review" : "View"}
+                        {doc.reported ? "Review" : "View"}
                         <span className="sr-only"> {doc.name}</span>
                       </button>
                     </td>
@@ -513,82 +524,102 @@ const DocumentTable = ({
   );
 };
 
-export const FileBadge = ({ type }: { type: TripDocument["fileType"] }) => (
+const FileBadge = ({ type }: { type: FileType }) => (
   <span
-    aria-label={type === "pdf" ? "PDF" : "Image"}
+    aria-label={FILE_LABELS[type].name}
+    role="img"
     className="flex h-7 w-8 shrink-0 items-center justify-center rounded-md bg-pink-50 text-[10px] font-bold text-pink-700"
   >
-    {type === "pdf" ? "PDF" : "IMG"}
+    {FILE_LABELS[type].badge}
   </span>
 );
 
 const RequirementCard = ({
   trip,
-  requirement,
+  progress,
 }: {
   trip: Trip;
-  requirement: string;
+  progress: RequirementProgress;
 }) => {
   const { requestDocuments } = useTrips();
-  const progress = requirementProgress(trip, requirement);
+  const { pending, error, run } = useAction();
+  const { docType, label, uploaded, missing, canAsk, total } = progress;
   const today = startOfToday().getTime();
-  const askedToday = progress.missing.filter((m) => {
-    const at = lastAsked(trip, requirement, m.id);
+  const askedToday = canAsk.filter((m) => {
+    const at = lastAsked(trip, docType, m.id);
     return at && new Date(at).getTime() >= today;
   });
-  const toAsk = progress.missing.filter((m) => !askedToday.includes(m));
-  const complete = progress.total > 0 && !progress.missing.length;
-  const title = pluralDoc(requirement);
+  const toAsk = canAsk.filter((m) => !askedToday.includes(m));
+  const complete = total > 0 && !missing.length;
+  const title = pluralDoc(label);
 
   return (
     <SectionCard
       title={title}
       action={
         <Badge tone={complete ? "success" : "warning"}>
-          {progress.uploaded.length} of {progress.total}
+          {uploaded.length} of {total}
         </Badge>
       }
     >
-      {progress.total ? (
+      {total ? (
         <>
           <ProgressBar
-            value={progress.uploaded.length / progress.total}
+            value={uploaded.length / total}
             tone="green"
             label={`${title} uploaded`}
             className="h-1.5"
           />
           <dl className="mt-4 flex flex-col gap-2.5 text-sm">
-            {progress.uploaded.length > 0 && (
+            {uploaded.length > 0 && (
               <div className="flex justify-between gap-3">
                 <dt className="min-w-0 text-slate-500">
-                  {progress.uploaded.map((m) => firstName(m.name)).join(", ")}
+                  {uploaded.map((m) => firstName(m.name)).join(", ")}
                 </dt>
                 <dd className="shrink-0 text-slate-900">Uploaded</dd>
               </div>
             )}
-            {progress.missing.map((m) => (
-              <div key={m.id} className="flex justify-between gap-3">
-                <dt className="min-w-0 truncate text-slate-500">{m.name}</dt>
-                <dd
-                  className={cn(
-                    "shrink-0",
-                    askedToday.includes(m) ? "text-amber-700" : "text-red-600",
-                  )}
-                >
-                  {askedToday.includes(m) ? "Asked today" : "Missing"}
-                </dd>
-              </div>
-            ))}
+            {missing.map((m) => {
+              const asked = askedToday.includes(m);
+              return (
+                <div key={m.id} className="flex justify-between gap-3">
+                  <dt className="min-w-0 truncate text-slate-500">
+                    {m.isYou ? `${m.name} (you)` : m.name}
+                  </dt>
+                  <dd
+                    className={cn(
+                      "shrink-0",
+                      !m.hasAccount
+                        ? "text-slate-500"
+                        : asked
+                          ? "text-amber-700"
+                          : "text-red-600",
+                    )}
+                  >
+                    {!m.hasAccount
+                      ? "Hasn't joined"
+                      : asked
+                        ? "Asked today"
+                        : "Missing"}
+                  </dd>
+                </div>
+              );
+            })}
           </dl>
-          {progress.missing.length > 0 && (
+          {canAsk.length > 0 && (
             <Button
               variant="outline"
               className="mt-4 w-full"
               disabled={!toAsk.length}
+              isLoading={pending}
               onClick={() =>
-                requestDocuments(
-                  trip.id,
-                  toAsk.map((m) => ({ requirement, memberId: m.id })),
+                void run(
+                  () =>
+                    requestDocuments(
+                      trip,
+                      toAsk.map((m) => ({ docType, memberId: m.id })),
+                    ),
+                  "We couldn't ask them. Try again.",
                 )
               }
             >
@@ -599,13 +630,20 @@ const RequirementCard = ({
                   : `Ask ${plural(toAsk.length, "person", "people")} to upload`}
             </Button>
           )}
+          {error && (
+            <div className="mt-3">
+              <FormAlert message={error} />
+            </div>
+          )}
         </>
       ) : (
-        <p className="text-sm text-slate-500">No one's going yet.</p>
+        <p className="text-sm text-slate-500">No one's on this trip yet.</p>
       )}
-      <p className="mt-4 text-xs text-slate-500">
-        {title} are encrypted and only organizers can open them.
-      </p>
+      {isProtected(docType) && (
+        <p className="mt-4 text-xs text-slate-500">
+          {title} are listed for organizers only.
+        </p>
+      )}
     </SectionCard>
   );
 };

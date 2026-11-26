@@ -1,60 +1,84 @@
 import { z } from "zod";
-import { formatNaira, formatShortDate, shortName } from "@/lib/format";
-import type {
-  AnnouncementAudience,
-  ContributionMode,
-  Installment,
-  Trip,
+import {
+  formatMoney,
+  formatShortDate,
+  parseAmount,
+  sameAmount,
+  shortName,
+} from "@/lib/format";
+import { evenShares } from "@/lib/ledger";
+import {
+  CURRENCIES,
+  type AnnouncementAudience,
+  type ContributionMode,
+  type Currency,
+  type Trip,
 } from "@/types/trip";
 
-const MIN_SHARE = 1_000;
-
-const digits = (value: string) => (/^\d+$/.test(value) ? Number(value) : NaN);
+const minShare = (currency: Currency) => (currency === "NGN" ? 1_000 : 1);
+const minSplit = (currency: Currency) => (currency === "NGN" ? 100 : 1);
 
 /* ---------- Group wallet ---------- */
 
 export interface InstallmentDraft {
   id: string;
   label: string;
-  /** Digits only; the input shows them grouped. */
+  /** As typed, without grouping; the input adds it. */
   amount: string;
   dueDate: string;
 }
 
 export interface WalletFormValues {
   mode: ContributionMode;
-  /** Digits only. In custom mode, the share the schedule is written for. */
+  /** In custom mode, the share the schedule is written for. */
   perPerson: string;
-  /** Digits only, by member id; used in custom mode. */
+  /** By member id; used in custom mode. */
   shares: Record<string, string>;
   /** Going members who must pay in. */
   required: string[];
   schedule: InstallmentDraft[];
-  autoCharge: boolean;
-  autoRemind: boolean;
+}
+
+export interface MemberAmount {
+  memberId: string;
+  amount: number;
 }
 
 export interface WalletInput {
   mode: ContributionMode;
   perPerson: number;
-  shares: Record<string, number>;
+  /** Everyone's share, in custom mode. */
+  shares?: MemberAmount[];
   required: string[];
-  schedule: Installment[];
-  autoCharge: boolean;
-  autoRemind: boolean;
+  schedule: { label: string; amount: number; dueDate: string }[];
 }
+
+/**
+ * What a member pays in with custom shares. Only people going have their own
+ * field; anyone else keeps their share or gets the standard one, so they owe
+ * it if they decide to come.
+ */
+export const customShare = (
+  member: Trip["members"][number],
+  values: Pick<WalletFormValues, "perPerson" | "shares">,
+) =>
+  (member.rsvp === "going"
+    ? parseAmount(values.shares[member.id] ?? "")
+    : member.share) ?? parseAmount(values.perPerson);
 
 /** Which installment rows are missing something, for highlighting them. */
 export function installmentProblems(row: InstallmentDraft, trip: Trip) {
   return {
     label: !row.label.trim(),
-    amount: !(digits(row.amount) > 0),
+    amount: !(parseAmount(row.amount) > 0),
     dueDate: !row.dueDate || (!!trip.startDate && row.dueDate > trip.startDate),
   };
 }
 
-export const walletSchema = (trip: Trip) =>
-  z
+export const walletSchema = (trip: Trip) => {
+  const min = minShare(trip.currency);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  return z
     .object({
       mode: z.enum(["same", "custom"]),
       perPerson: z.string(),
@@ -68,18 +92,16 @@ export const walletSchema = (trip: Trip) =>
           dueDate: z.string(),
         }),
       ),
-      autoCharge: z.boolean(),
-      autoRemind: z.boolean(),
     })
     .superRefine((values, ctx) => {
       const issue = (path: string, message: string) =>
         ctx.addIssue({ code: "custom", path: [path], message });
 
-      const perPerson = digits(values.perPerson);
+      const perPerson = parseAmount(values.perPerson);
       if (!values.perPerson)
         issue("perPerson", "Enter how much each person pays");
-      else if (!(perPerson >= MIN_SHARE)) {
-        issue("perPerson", `Enter at least ${formatNaira(MIN_SHARE)}`);
+      else if (!(perPerson >= min)) {
+        issue("perPerson", `Enter at least ${money(min)}`);
       }
 
       if (!values.required.length) {
@@ -90,12 +112,12 @@ export const walletSchema = (trip: Trip) =>
         const short = trip.members.find(
           (m) =>
             values.required.includes(m.id) &&
-            !(digits(values.shares[m.id] ?? "") >= MIN_SHARE),
+            !(parseAmount(values.shares[m.id] ?? "") >= min),
         );
         if (short) {
           issue(
             "shares",
-            `Give ${shortName(short.name)} an amount of at least ${formatNaira(MIN_SHARE)}`,
+            `Give ${shortName(short.name)} an amount of at least ${money(min)}`,
           );
         }
       }
@@ -122,36 +144,37 @@ export const walletSchema = (trip: Trip) =>
         }
       }
       const total = values.schedule.reduce(
-        (sum, row) => sum + digits(row.amount),
+        (sum, row) => sum + parseAmount(row.amount),
         0,
       );
-      if (perPerson >= MIN_SHARE && total !== perPerson) {
+      if (perPerson >= min && !sameAmount(total, perPerson)) {
         issue(
           "schedule",
-          `The installments add up to ${formatNaira(total)}. Make them ${formatNaira(perPerson)}.`,
+          `The installments add up to ${money(total)}. Make them ${money(perPerson)}.`,
         );
       }
     })
     .transform((values): WalletInput => ({
       mode: values.mode,
-      perPerson: digits(values.perPerson),
-      shares: Object.fromEntries(
-        Object.entries(values.shares)
-          .filter(([, v]) => /^\d+$/.test(v))
-          .map(([id, v]) => [id, Number(v)]),
-      ),
+      perPerson: parseAmount(values.perPerson),
+      shares:
+        values.mode === "custom"
+          ? trip.members.map((m) => ({
+              memberId: m.id,
+              // Excused people can have theirs left empty.
+              amount: customShare(m, values) || 0,
+            }))
+          : undefined,
       required: values.required,
       schedule: [...values.schedule]
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
         .map((row) => ({
-          id: row.id,
           label: row.label.trim(),
-          amount: digits(row.amount),
+          amount: parseAmount(row.amount),
           dueDate: row.dueDate,
         })),
-      autoCharge: values.autoCharge,
-      autoRemind: values.autoRemind,
     }));
+};
 
 /* ---------- New split ---------- */
 
@@ -159,29 +182,46 @@ export const WALLET_PAYER = "wallet";
 
 export interface SplitFormValues {
   title: string;
-  /** Digits only. */
   amount: string;
   /** A member id, or WALLET_PAYER. */
   paidBy: string;
-  date: string;
   method: "even" | "custom";
   memberIds: string[];
-  /** Digits only, by member id; used for custom splits. */
+  /** By member id; used for custom splits. */
   custom: Record<string, string>;
 }
 
 export interface SplitInput {
   title: string;
   amount: number;
-  paidBy: string;
-  date: string;
+  /** A member id; null when the group wallet paid. */
+  paidBy: string | null;
   method: "even" | "custom";
-  memberIds: string[];
-  custom: Record<string, number>;
+  /** Everyone in it. The backend works out the amounts of an even split. */
+  shares: MemberAmount[];
 }
 
-export const splitSchema = (trip: Trip) =>
-  z
+/** A custom split leaves out anyone whose part is nothing. */
+function splitShares(
+  amount: number,
+  { method, memberIds, custom }: Omit<SplitFormValues, "amount">,
+): MemberAmount[] {
+  if (method === "even") {
+    const amounts = evenShares(amount, memberIds.length);
+    return memberIds.map((memberId, i) => ({ memberId, amount: amounts[i] }));
+  }
+  return memberIds
+    .map((memberId) => ({
+      memberId,
+      amount: parseAmount(custom[memberId] ?? "") || 0,
+    }))
+    .filter((share) => share.amount > 0);
+}
+
+export const splitSchema = (trip: Trip) => {
+  const min = minSplit(trip.currency);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  return z
     .object({
       title: z
         .string()
@@ -191,11 +231,13 @@ export const splitSchema = (trip: Trip) =>
       amount: z
         .string()
         .min(1, "Enter what it cost")
-        .regex(/^\d+$/, "Enter numbers only")
-        .transform(Number)
-        .pipe(z.number().min(100, "Enter at least ₦100")),
+        .transform(parseAmount)
+        .pipe(
+          z
+            .number({ error: "Enter numbers only" })
+            .min(min, `Enter at least ${money(min)}`),
+        ),
       paidBy: z.string().min(1, "Choose who paid"),
-      date: z.iso.date({ error: "Choose a date" }),
       method: z.enum(["even", "custom"]),
       memberIds: z.array(z.string()).min(1, "Choose who's splitting it"),
       custom: z.record(z.string(), z.string()),
@@ -204,10 +246,11 @@ export const splitSchema = (trip: Trip) =>
       const issue = (path: string, message: string) =>
         ctx.addIssue({ code: "custom", path: [path], message });
 
+      const shares = splitShares(values.amount, values);
       if (
         values.paidBy !== WALLET_PAYER &&
-        values.memberIds.length === 1 &&
-        values.memberIds[0] === values.paidBy
+        shares.length === 1 &&
+        shares[0].memberId === values.paidBy
       ) {
         issue("memberIds", "Add someone besides the person who paid");
       }
@@ -216,34 +259,162 @@ export const splitSchema = (trip: Trip) =>
         else if (values.amount > trip.walletBalance) {
           issue(
             "paidBy",
-            `The wallet has ${formatNaira(trip.walletBalance)}. Choose who paid instead.`,
+            `The wallet has ${money(trip.walletBalance)}. Choose who paid instead.`,
           );
         }
       }
       if (values.method === "custom") {
-        const assigned = values.memberIds.reduce(
-          (sum, id) => sum + (digits(values.custom[id] ?? "") || 0),
-          0,
-        );
-        if (assigned !== values.amount) {
+        const assigned = shares.reduce((sum, s) => sum + s.amount, 0);
+        if (!sameAmount(assigned, values.amount)) {
           issue(
             "custom",
             assigned < values.amount
-              ? `${formatNaira(values.amount - assigned)} still to assign`
-              : `That's ${formatNaira(assigned - values.amount)} more than the total`,
+              ? `${money(values.amount - assigned)} still to assign`
+              : `That's ${money(assigned - values.amount)} more than the total`,
           );
         }
       }
     })
     .transform((values): SplitInput => ({
-      ...values,
-      custom: Object.fromEntries(
-        values.memberIds.map((id) => [
-          id,
-          digits(values.custom[id] ?? "") || 0,
-        ]),
-      ),
+      title: values.title,
+      amount: values.amount,
+      paidBy: values.paidBy === WALLET_PAYER ? null : values.paidBy,
+      method: values.method,
+      shares: splitShares(values.amount, values),
     }));
+};
+
+/* ---------- Paying from your BRDRS Wallet ---------- */
+
+/** Shown instead of a payment form to someone who hasn't set a PIN. */
+export const NO_PIN_MESSAGE =
+  "You need a transaction PIN to pay from your BRDRS Wallet. Set one in the BRDRS app, then sign in here again.";
+
+/** The PIN that payments from a BRDRS Wallet need. */
+export const pinSchema = z
+  .string()
+  .min(1, "Enter your transaction PIN")
+  .regex(/^\d{4,6}$/, "Your transaction PIN is 4 to 6 digits");
+
+export interface PayInFormValues {
+  amount: string;
+  /** Which of your BRDRS Wallets pays. */
+  currency: Currency;
+  pin: string;
+}
+
+export interface PayInInput {
+  /** In the trip's currency. */
+  amount: number;
+  currency: Currency;
+  pin: string;
+}
+
+/** `owes` is what's left of your share; paying in more isn't offered. */
+export const payInSchema = (trip: Trip, owes: number) => {
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  return z
+    .object({
+      amount: z
+        .string()
+        .min(1, "Enter how much to pay in")
+        .transform(parseAmount)
+        .pipe(
+          z
+            .number({ error: "Enter numbers only" })
+            .positive("Enter an amount above 0")
+            .refine((amount) => amount <= owes || sameAmount(amount, owes), {
+              message: `You have ${money(owes)} left to pay`,
+            }),
+        ),
+      currency: z
+        .enum(CURRENCIES)
+        .refine((currency) => trip.currencies.includes(currency), {
+          message: "This trip doesn't take that currency",
+        }),
+      pin: pinSchema,
+    })
+    .transform((values): PayInInput => values);
+};
+
+/* ---------- Spending from the group wallet ---------- */
+
+/** Receipts can be photos or PDFs. */
+export const RECEIPT_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic";
+export const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
+
+export interface SpendFormValues {
+  description: string;
+  amount: string;
+  receipt: File | null;
+}
+
+export interface SpendInput {
+  description: string;
+  amount: number;
+  /** A link to the receipt, once it's uploaded. */
+  receiptUrl?: string;
+}
+
+/**
+ * Why you can't take this much out of the wallet, or null when you can.
+ * The same rules as the backend's: co-organizers are held to the spending
+ * limit and the approval threshold, when they're set. 0 is set: it means
+ * they can't spend anything, or that the organizer approves everything.
+ */
+export function spendProblem(trip: Trip, amount: number) {
+  const money = (value: number) => formatMoney(value, trip.currency);
+  if (amount > trip.walletBalance && !sameAmount(amount, trip.walletBalance)) {
+    return `The wallet has ${money(trip.walletBalance)} available`;
+  }
+  if (trip.myRole === "organizer") return null;
+  const limit = trip.wallet?.coOrganizerSpendLimit ?? null;
+  if (limit !== null && amount > limit) {
+    return limit
+      ? `Co-organizers can spend up to ${money(limit)}. Ask the organizer to record this.`
+      : "Co-organizers can't spend from the wallet on this trip. Ask the organizer to record this.";
+  }
+  if (trip.approvalThreshold !== null && amount > trip.approvalThreshold) {
+    return trip.approvalThreshold
+      ? `Anything over ${money(trip.approvalThreshold)} needs the organizer. Ask them to record this.`
+      : "The organizer approves every spend on this trip. Ask them to record this.";
+  }
+  return null;
+}
+
+export const spendSchema = (trip: Trip) => {
+  const min = minSplit(trip.currency);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  return z
+    .object({
+      description: z
+        .string()
+        .trim()
+        .min(2, "Say what it was for, like “Eko Hotels deposit”")
+        .max(120, "Keep it under 120 characters"),
+      amount: z
+        .string()
+        .min(1, "Enter what it cost")
+        .transform(parseAmount)
+        .pipe(
+          z
+            .number({ error: "Enter numbers only" })
+            .min(min, `Enter at least ${money(min)}`),
+        ),
+      receipt: z
+        .instanceof(File)
+        .nullable()
+        .refine((file) => !file || file.size <= RECEIPT_MAX_BYTES, {
+          message: "Receipts must be 10 MB or less",
+        }),
+    })
+    .superRefine((values, ctx) => {
+      const problem = spendProblem(trip, values.amount);
+      if (problem) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: problem });
+      }
+    });
+};
 
 /* ---------- Announcement ---------- */
 

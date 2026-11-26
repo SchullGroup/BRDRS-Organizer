@@ -11,9 +11,9 @@ import {
 import { tripPath } from "@/config/navigation";
 import { formatDateRange } from "@/lib/format";
 import { useTrips } from "@/stores/trips-context";
-import type { Trip } from "@/types/trip";
+import type { TripBasics } from "@/types/trip";
 
-const Thumbnail = ({ trip }: { trip: Trip }) =>
+const Thumbnail = ({ trip }: { trip: TripBasics }) =>
   trip.coverImageUrl ? (
     <img
       src={trip.coverImageUrl}
@@ -24,10 +24,10 @@ const Thumbnail = ({ trip }: { trip: Trip }) =>
     <span aria-hidden className="size-9 shrink-0 rounded-lg bg-blue-50" />
   );
 
-const tripSummary = (trip: Trip) =>
+const tripSummary = (trip: TripBasics) =>
   `${trip.destination} · ${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`;
 
-export const TripSwitcher = ({ trip }: { trip: Trip | undefined }) => {
+export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
   const { trips, selectTrip } = useTrips();
   const navigate = useNavigate();
 
@@ -72,7 +72,7 @@ export const TripSwitcher = ({ trip }: { trip: Trip | undefined }) => {
         className="w-(--radix-dropdown-menu-trigger-width)"
       >
         <DropdownMenuLabel>Your trips</DropdownMenuLabel>
-        {trips.map((item) => (
+        {trips?.map((item) => (
           <DropdownMenuItem
             key={item.id}
             onSelect={() => {

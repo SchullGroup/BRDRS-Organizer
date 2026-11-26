@@ -4,14 +4,17 @@ import { Field, inputClass } from "@/components/form/Field";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
+import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
-  formatNaira,
-  groupDigits,
-  onlyDigits,
-  startOfToday,
-  toISODate,
+  cleanAmount,
+  CURRENCY_SYMBOLS,
+  formatMoney,
+  groupAmount,
+  parseAmount,
+  sameAmount,
 } from "@/lib/format";
 import { evenShares } from "@/lib/ledger";
 import {
@@ -53,6 +56,9 @@ export const NewSplitDialog = ({
 
 const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const { createSplit } = useTrips();
+  const { pending, error, run } = useAction();
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const symbol = CURRENCY_SYMBOLS[trip.currency];
   const going = trip.members.filter((m) => m.rsvp === "going");
   // You first, then everyone else going.
   const payers = [...going].sort(
@@ -62,39 +68,38 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     title: "",
     amount: "",
     paidBy: payers[0]?.id ?? (trip.wallet ? WALLET_PAYER : ""),
-    date: toISODate(startOfToday()),
     method: trip.ledger.defaultMethod === "custom" ? "custom" : "even",
     memberIds: going.map((m) => m.id),
     custom: {},
   });
 
-  const amount = Number(values.amount) || 0;
+  const amount = parseAmount(values.amount) || 0;
   const included = going.filter((m) => values.memberIds.includes(m.id));
-  const even = evenShares(
-    amount,
-    included.map((m) => m.id),
-  );
+  const even = evenShares(amount, included.length);
   const assigned = included.reduce(
-    (sum, m) => sum + (Number(values.custom[m.id]) || 0),
+    (sum, m) => sum + (parseAmount(values.custom[m.id] ?? "") || 0),
     0,
   );
 
   const summary =
     values.method === "even"
       ? included.length && amount
-        ? `${formatNaira(even[0])} each`
+        ? `${money(even[0])} each`
         : "Split evenly"
-      : amount - assigned === 0 && amount
+      : sameAmount(amount, assigned) && amount
         ? "All assigned"
-        : amount - assigned > 0
-          ? `${formatNaira(amount - assigned)} left to assign`
-          : `${formatNaira(assigned - amount)} over`;
+        : amount > assigned
+          ? `${money(amount - assigned)} left to assign`
+          : `${money(assigned - amount)} over`;
 
-  const submit = () => {
+  const submit = async () => {
     const data = validate(splitSchema(trip));
     if (!data) return;
-    createSplit(trip.id, data);
-    onDone();
+    const done = await run(
+      () => createSplit(trip.id, data),
+      "We couldn't create the split. Try again.",
+    );
+    if (done) onDone();
   };
 
   return (
@@ -102,10 +107,11 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        submit();
+        void submit();
       }}
       className="mt-5 flex flex-col gap-5"
     >
+      <FormAlert message={error} />
       <Field label="What was it for" error={errors.title}>
         {(control) => (
           <input
@@ -126,50 +132,40 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             <AffixInput
               {...control}
               data-field="amount"
-              prefix="₦"
-              inputMode="numeric"
+              prefix={symbol}
+              inputMode="decimal"
               placeholder="32,000"
-              value={groupDigits(values.amount)}
-              onChange={(v) => setValue("amount", onlyDigits(v))}
+              value={groupAmount(values.amount)}
+              onChange={(v) => setValue("amount", cleanAmount(v))}
             />
           )}
         </Field>
-        <Field label="Date" error={errors.date}>
+        <Field label="Paid by" error={errors.paidBy}>
           {(control) => (
-            <input
+            <select
               {...control}
-              type="date"
-              data-field="date"
-              value={values.date}
-              onChange={(e) => setValue("date", e.target.value)}
-              className={inputClass}
-            />
+              data-field="paidBy"
+              value={values.paidBy}
+              onChange={(e) => setValue("paidBy", e.target.value)}
+              className={cn(inputClass, "cursor-pointer")}
+            >
+              {payers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.isYou ? `${m.name} (you)` : m.name}
+                </option>
+              ))}
+              {trip.wallet && (
+                <option value={WALLET_PAYER} disabled={trip.walletFrozen}>
+                  Group wallet ·{" "}
+                  {trip.walletFrozen
+                    ? "frozen"
+                    : `${money(trip.walletBalance)} available`}
+                </option>
+              )}
+            </select>
           )}
         </Field>
       </div>
-
-      <Field label="Paid by" error={errors.paidBy}>
-        {(control) => (
-          <select
-            {...control}
-            data-field="paidBy"
-            value={values.paidBy}
-            onChange={(e) => setValue("paidBy", e.target.value)}
-            className={cn(inputClass, "cursor-pointer")}
-          >
-            {payers.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.isYou ? `${m.name} (you)` : m.name}
-              </option>
-            ))}
-            {trip.wallet && (
-              <option value={WALLET_PAYER}>
-                Group wallet · {formatNaira(trip.walletBalance)} available
-              </option>
-            )}
-          </select>
-        )}
-      </Field>
 
       <fieldset
         aria-labelledby="split-members-label"
@@ -222,22 +218,22 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
                     <AffixInput
                       aria-label={`${member.name}'s part`}
                       data-field={index === 0 ? "custom" : undefined}
-                      prefix="₦"
-                      inputMode="numeric"
+                      prefix={symbol}
+                      inputMode="decimal"
                       placeholder="0"
                       className="h-9"
-                      value={groupDigits(values.custom[member.id] ?? "")}
+                      value={groupAmount(values.custom[member.id] ?? "")}
                       onChange={(v) =>
                         setValue("custom", {
                           ...values.custom,
-                          [member.id]: onlyDigits(v),
+                          [member.id]: cleanAmount(v),
                         })
                       }
                     />
                   </div>
                 ) : (
                   <span className="shrink-0 text-sm tabular-nums text-slate-500">
-                    {checked && amount ? formatNaira(even[evenIndex]) : "—"}
+                    {checked && amount ? money(even[evenIndex]) : "—"}
                   </span>
                 )}
               </li>
@@ -253,10 +249,17 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
         <p className="mr-auto text-[15px] text-slate-600">{summary}</p>
-        <Button type="button" variant="outline" onClick={onDone}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={onDone}
+        >
           Cancel
         </Button>
-        <Button type="submit">Create split</Button>
+        <Button type="submit" isLoading={pending}>
+          Create split
+        </Button>
       </div>
     </form>
   );

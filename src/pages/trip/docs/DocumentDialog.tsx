@@ -1,9 +1,21 @@
 import { useState } from "react";
-import { FileText, Lock, TriangleAlert } from "lucide-react";
+import { ExternalLink, FileText, Lock, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { docStatus, pluralDoc, VISIBILITY } from "@/lib/documents";
-import { formatShortDate, shortName } from "@/lib/format";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { outlineLinkClass } from "@/components/ui/link-styles";
+import { useAction } from "@/hooks/useAction";
+import {
+  docLabel,
+  FILE_LABELS,
+  fileLink,
+  isProtected,
+  OTHER_DOC,
+  pluralDoc,
+  uploaderName,
+  VISIBILITY,
+} from "@/lib/documents";
+import { formatShortDate } from "@/lib/format";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip, TripDocument } from "@/types/trip";
 
@@ -26,7 +38,7 @@ export const DocumentDialog = ({
     onOpenChange={onOpenChange}
     icon={<FileText className="size-5" />}
     title={doc?.name ?? "Document"}
-    description={doc?.report ? "Reported by a member" : undefined}
+    description={doc?.reported ? "Reported by a member" : undefined}
   >
     {doc && (
       <DocumentDetails
@@ -49,41 +61,48 @@ const DocumentDetails = ({
   onDone: () => void;
 }) => {
   const { deleteDocument, dismissReport } = useTrips();
+  const { pending, error, run } = useAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const name = (id: string) =>
-    shortName(trip.members.find((m) => m.id === id)?.name ?? "Someone");
-  const status = docStatus(doc);
-  const size =
-    doc.sizeKb >= 1024
-      ? `${(doc.sizeKb / 1024).toFixed(1)} MB`
-      : `${doc.sizeKb} KB`;
+  const link = fileLink(doc);
 
   const rows = [
-    { label: "Uploaded by", value: name(doc.uploadedBy) },
+    { label: "Uploaded by", value: uploaderName(doc) },
     { label: "Added", value: formatShortDate(doc.addedAt) },
-    {
-      label: "File",
-      value: `${doc.fileType === "pdf" ? "PDF" : "Image"} · ${size}`,
-    },
+    ...(doc.docType === OTHER_DOC
+      ? []
+      : [{ label: "Type", value: docLabel(doc.docType) }]),
+    { label: "File", value: FILE_LABELS[doc.fileType].name },
     {
       label: "Visible to",
       value: VISIBILITY.find((v) => v.value === doc.visibleTo)?.label ?? "",
     },
   ];
 
-  const remove = () => {
-    deleteDocument(trip.id, doc.id);
-    onDone();
+  const remove = async () => {
+    const done = await run(
+      () => deleteDocument(trip.id, doc),
+      "We couldn't remove the document. Try again.",
+    );
+    if (done) onDone();
+  };
+
+  const keep = async () => {
+    const done = await run(
+      () => dismissReport(trip.id, doc.id),
+      "We couldn't clear the report. Try again.",
+    );
+    if (done) onDone();
   };
 
   return (
     <div className="mt-5 flex flex-col gap-5">
-      {doc.report && (
+      <FormAlert message={error} />
+      {doc.reported && (
         <div className="flex gap-3 rounded-lg bg-red-50 px-3.5 py-3 text-sm text-red-800">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
           <p>
-            <span className="font-semibold">{name(doc.report.by)}:</span> “
-            {doc.report.reason}”
+            Someone on the trip reported this document. Check it, then keep it
+            or remove it.
           </p>
         </div>
       )}
@@ -97,38 +116,65 @@ const DocumentDetails = ({
         ))}
       </dl>
 
-      {status === "encrypted" && doc.requirement && (
+      {isProtected(doc.docType) && (
         <p className="flex items-center gap-2 rounded-lg bg-violet-50 px-3.5 py-2.5 text-sm text-violet-800">
           <Lock aria-hidden className="size-4 shrink-0" />
-          {pluralDoc(doc.requirement)} are encrypted. Only organizers can open
-          them.
+          {pluralDoc(docLabel(doc.docType))} are listed for organizers only.
+        </p>
+      )}
+
+      {link ? (
+        <a
+          href={link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={outlineLinkClass}
+        >
+          <ExternalLink aria-hidden className="size-4" />
+          Open file
+          <span className="sr-only"> in a new tab</span>
+        </a>
+      ) : (
+        <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+          This file can't be opened: its link isn't a web address.
         </p>
       )}
 
       {confirmDelete ? (
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
           <p className="mr-auto text-sm text-slate-700">
-            Remove it for everyone?
+            Remove it for everyone? Anyone who saved its link can still open the
+            file.
           </p>
-          <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => setConfirmDelete(false)}
+          >
             Keep it
           </Button>
-          <Button variant="destructive" onClick={remove}>
+          <Button
+            variant="destructive"
+            isLoading={pending}
+            onClick={() => void remove()}
+          >
             Remove document
           </Button>
         </div>
-      ) : doc.report ? (
+      ) : doc.reported ? (
         <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
           <Button
             variant="outline"
-            onClick={() => {
-              dismissReport(trip.id, doc.id);
-              onDone();
-            }}
+            disabled={pending}
+            onClick={() => void keep()}
           >
             Keep and clear report
           </Button>
-          <Button variant="destructive" onClick={remove}>
+          <Button
+            variant="destructive"
+            disabled={pending}
+            onClick={() => setConfirmDelete(true)}
+          >
             Remove document
           </Button>
         </div>

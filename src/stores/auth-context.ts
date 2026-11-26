@@ -4,7 +4,7 @@ import type { AuthUser, LoginCredentials } from "@/services/auth";
 export interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
-  /** Throws an AuthError when the details are wrong. */
+  /** Throws an ApiError when the details are wrong or the server fails. */
   login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => void;
 }

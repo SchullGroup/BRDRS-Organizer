@@ -1,48 +1,120 @@
-import type { DocVisibility, Member, Trip, TripDocument } from "@/types/trip";
+import type {
+  DocVisibility,
+  FileType,
+  Member,
+  Requirement,
+  Trip,
+  TripDocument,
+} from "@/types/trip";
+import { shortName } from "./format";
+
+/** The type of any document no one is asked for. */
+export const OTHER_DOC = "OTHER";
+
+/** Types only organizers can ever see. */
+const PROTECTED_TYPES = ["PASSPORT", "VISA"];
+
+export const isProtected = (docType: string) =>
+  PROTECTED_TYPES.includes(docType);
 
 /** Offered as required documents before the organizer adds their own. */
-export const SUGGESTED_REQUIREMENTS = ["Passport", "Visa", "Yellow fever card"];
+export const SUGGESTED_REQUIREMENTS = ["PASSPORT", "VISA", "YELLOW_FEVER_CARD"];
+
+/** The most types of document a trip can require. */
+export const MAX_REQUIREMENTS = 20;
+
+/** "Yellow fever card" to "YELLOW_FEVER_CARD"; "" when nothing can be kept. */
+export const toDocType = (name: string) =>
+  name
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+
+/** "YELLOW_FEVER_CARD" to "Yellow fever card". */
+export function docLabel(docType: string) {
+  const words = docType.replace(/_+/g, " ").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Document";
+}
+
+/** "Passport" to "Passports". */
+export const pluralDoc = (label: string) =>
+  /s$/i.test(label) ? label : `${label}s`;
 
 export const VISIBILITY: { value: DocVisibility; label: string }[] = [
   { value: "everyone", label: "All members" },
   { value: "organizers", label: "Organizers" },
 ];
 
-export type DocStatus = "ok" | "encrypted" | "reported";
+export const FILE_LABELS: Record<FileType, { name: string; badge: string }> = {
+  pdf: { name: "PDF", badge: "PDF" },
+  img: { name: "Image", badge: "IMG" },
+  doc: { name: "Word document", badge: "DOC" },
+};
 
-/** Reports come first; required documents like passports are encrypted. */
+export type DocStatus = "ok" | "protected" | "reported";
+
 export function docStatus(doc: TripDocument): DocStatus {
-  if (doc.report) return "reported";
-  if (doc.requirement) return "encrypted";
+  if (doc.reported) return "reported";
+  if (isProtected(doc.docType)) return "protected";
   return "ok";
 }
 
-/** "Passport" → "Passports". */
-export const pluralDoc = (requirement: string) =>
-  /s$/i.test(requirement) ? requirement : `${requirement}s`;
+/**
+ * Where to open a document, or null when its link isn't a web address. The
+ * backend takes any link a member sends, including ones that run code.
+ */
+export function fileLink(doc: TripDocument) {
+  try {
+    const { protocol, href } = new URL(doc.url);
+    return protocol === "https:" || protocol === "http:" ? href : null;
+  } catch {
+    return null;
+  }
+}
 
-/** Who must upload required documents: everyone going. */
-export const docMembers = (trip: Trip) =>
-  trip.members.filter((m) => m.rsvp === "going");
+/** "Ada O.", or what to say when they're no longer on the trip. */
+export const uploaderName = (doc: TripDocument) =>
+  doc.uploadedBy === null ? "Someone who left" : shortName(doc.uploadedBy);
 
-export function requirementProgress(trip: Trip, requirement: string) {
-  const members = docMembers(trip);
-  const has = (m: Member) =>
-    trip.documents.some(
-      (d) => d.requirement === requirement && d.uploadedBy === m.id,
-    );
+export interface RequirementProgress {
+  docType: string;
+  label: string;
+  uploaded: Member[];
+  missing: Member[];
+  /** Those missing it who can be asked: not you, or anyone yet to join. */
+  canAsk: Member[];
+  total: number;
+}
+
+function progressOf(
+  trip: Trip,
+  { docType, uploaded, missing }: Requirement,
+): RequirementProgress {
+  const pick = (ids: string[]) =>
+    trip.members.filter((m) => ids.includes(m.id));
+  const missingMembers = pick(missing);
   return {
-    requirement,
-    uploaded: members.filter(has),
-    missing: members.filter((m) => !has(m)),
-    total: members.length,
+    docType,
+    label: docLabel(docType),
+    uploaded: pick(uploaded),
+    missing: missingMembers,
+    canAsk: missingMembers.filter((m) => m.hasAccount && !m.isYou),
+    total: uploaded.length + missing.length,
   };
 }
 
+/** Where each required document stands. */
+export const requirementProgress = (trip: Trip) =>
+  trip.requirements
+    .filter((r) => trip.docSettings.required.includes(r.docType))
+    .map((r) => progressOf(trip, r));
+
 /** The last time this member was asked to upload this document. */
-export const lastAsked = (trip: Trip, requirement: string, memberId: string) =>
+export const lastAsked = (trip: Trip, docType: string, memberId: string) =>
   trip.docRequests
-    .filter((r) => r.requirement === requirement && r.memberId === memberId)
+    .filter((r) => r.docType === docType && r.memberId === memberId)
     .map((r) => r.at)
     .sort()
     .at(-1);

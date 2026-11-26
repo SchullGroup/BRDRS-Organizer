@@ -1,42 +1,37 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
   Check,
   CircleCheck,
+  CloudOff,
   PartyPopper,
   ReceiptText,
 } from "lucide-react";
 import { RadioOption } from "@/components/form/RadioOption";
 import { PageHeader } from "@/components/PageHeader";
+import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { outlineLinkClass, textLinkClass } from "@/components/ui/link-styles";
 import { tripPath } from "@/config/navigation";
+import { useAction } from "@/hooks/useAction";
 import {
   firstName,
-  formatNaira,
+  formatMoney,
   formatWeekdayDate,
   plural,
   shortName,
   toISODate,
 } from "@/lib/format";
-import {
-  canSettle,
-  evenLeftover,
-  isClosed,
-  leftoverAmount,
-  leftoverShares,
-  openPaybacks,
-  receiptStats,
-  settlementPositions,
-  settlementTotals,
-  simplifyDebts,
-} from "@/lib/settlement";
+import { openPaybacks } from "@/lib/ledger";
+import { canClose, canSettle, isClosed, openDebts } from "@/lib/settlement";
 import { cn } from "@/lib/utils";
+import { errorMessage } from "@/services/api/client";
 import { useTrips } from "@/stores/trips-context";
-import type { Trip } from "@/types/trip";
+import type { Debt, Settlement, Trip } from "@/types/trip";
 import { useTripOutlet } from "../trip-outlet";
 import { CloseTripDialog } from "./CloseTripDialog";
 import { StatementDialog } from "./StatementDialog";
@@ -44,21 +39,74 @@ import { StatementDialog } from "./StatementDialog";
 export const SettlementPage = () => {
   const trip = useTripOutlet();
   return canSettle(trip) ? (
-    <Settlement trip={trip} />
+    <SettlementLoader key={trip.id} trip={trip} />
   ) : (
     <SettlementLocked trip={trip} />
   );
 };
 
+/** Figures loaded on an earlier visit show right away and update in place. */
+const SettlementLoader = ({ trip }: { trip: Trip }) => {
+  const { loadSettlement } = useTrips();
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const tripId = trip.id;
+
+  useEffect(() => {
+    let current = true;
+    loadSettlement(tripId).then(
+      () => current && setError(null),
+      (failure: unknown) => current && setError(failure),
+    );
+    return () => {
+      current = false;
+    };
+  }, [tripId, loadSettlement, attempt]);
+
+  if (trip.settlement) {
+    // The backend's day can end a little after it does here.
+    return trip.settlement.ready ? (
+      <SettlementView trip={trip} settlement={trip.settlement} />
+    ) : (
+      <SettlementLocked trip={trip} />
+    );
+  }
+  if (error) {
+    return (
+      <PageMessage
+        icon={CloudOff}
+        title="We couldn't load the settlement"
+        text={errorMessage(error, "Something went wrong on our side.")}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              setError(null);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </Button>
+        }
+      />
+    );
+  }
+  return <PageLoading label="Loading the settlement…" />;
+};
+
 /** The day the trip was closed, from its ISO timestamp. */
 const closedDay = (trip: Trip) =>
-  formatWeekdayDate(toISODate(new Date(trip.settlement.closedAt!)));
+  formatWeekdayDate(toISODate(new Date(trip.settledAt!)));
 
-const Settlement = ({ trip }: { trip: Trip }) => {
+interface SettlementProps {
+  trip: Trip;
+  settlement: Settlement;
+}
+
+const SettlementView = ({ trip, settlement }: SettlementProps) => {
   const [statementOpen, setStatementOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
   const closed = isClosed(trip);
-  const going = trip.members.filter((m) => m.rsvp === "going").length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -66,8 +114,8 @@ const Settlement = ({ trip }: { trip: Trip }) => {
         title="Final settlement"
         description={
           closed
-            ? `Closed ${closedDay(trip)} · statements sent to ${plural(going, "person", "people")}`
-            : `Trip ended ${formatWeekdayDate(trip.endDate!)} · close it out and send everyone their statement`
+            ? `Closed ${closedDay(trip)}`
+            : `Trip ended ${formatWeekdayDate(trip.endDate!)} · close it out and tell everyone it's settled`
         }
         actions={
           <>
@@ -75,7 +123,17 @@ const Settlement = ({ trip }: { trip: Trip }) => {
               {closed ? "View statement" : "Preview statement"}
             </Button>
             {!closed && (
-              <Button onClick={() => setCloseOpen(true)}>
+              <Button
+                disabled={!canClose(trip) || trip.walletFrozen}
+                title={
+                  trip.walletFrozen
+                    ? "The group wallet is frozen"
+                    : canClose(trip)
+                      ? undefined
+                      : "Only the organizer can close the trip"
+                }
+                onClick={() => setCloseOpen(true)}
+              >
                 Close trip & send
               </Button>
             )}
@@ -83,28 +141,37 @@ const Settlement = ({ trip }: { trip: Trip }) => {
         }
       />
 
+      {trip.walletFrozen && !closed && (
+        <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+          The group wallet is frozen while BRDRS support reviews it. You can
+          close the trip once they're done.
+        </p>
+      )}
+
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21.25rem]">
         <div className="flex min-w-0 flex-col gap-5">
           {closed ? (
             <ClosedNotice trip={trip} />
           ) : (
-            <BeforeYouClose trip={trip} />
+            <BeforeYouClose trip={trip} settlement={settlement} />
           )}
-          <WhoOwesWhom trip={trip} />
+          <WhoOwesWhom trip={trip} settlement={settlement} />
         </div>
         <div className="flex flex-col gap-5">
-          <LeftoverCard trip={trip} />
-          <TripTotals trip={trip} />
+          <LeftoverCard trip={trip} settlement={settlement} />
+          <TripTotals trip={trip} settlement={settlement} />
         </div>
       </div>
 
       <StatementDialog
         trip={trip}
+        settlement={settlement}
         open={statementOpen}
         onOpenChange={setStatementOpen}
       />
       <CloseTripDialog
         trip={trip}
+        settlement={settlement}
         open={closeOpen && !closed}
         onOpenChange={setCloseOpen}
       />
@@ -122,102 +189,122 @@ interface Check {
   action?: ReactNode;
 }
 
-function useChecks(trip: Trip): Check[] {
-  const { nudgePayback } = useTrips();
+function bookingsCheck({ trip, settlement }: SettlementProps): Check {
   const held = trip.plans.filter((p) => p.status === "held").length;
-  const locked = trip.plans.filter((p) => p.status === "locked").length;
-  const { spent } = settlementTotals(trip);
-  const paybacks = openPaybacks(trip);
-  const splitsOpen = new Set(paybacks.map((p) => p.split.id)).size;
-  const unnudged = paybacks.filter((p) => !p.nudged);
-  const receipts = receiptStats(trip);
-  const firstOf = (id: string) =>
-    firstName(trip.members.find((m) => m.id === id)?.name ?? "Someone");
-
-  const first = paybacks[0];
-  const firstLine =
-    first &&
-    [
-      `${firstOf(first.fromId)} owes ${firstOf(first.toId)} ${formatNaira(first.amount)}`,
-      first.split.title,
-      first.nudged ? "nudged" : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-
-  return [
-    held
-      ? {
-          id: "bookings",
-          done: false,
-          title: `${plural(held, "booking")} still on hold`,
-          detail: "Lock them or take them off the itinerary before you close",
-          action: (
-            <Link to={tripPath(trip.id, "itinerary")} className={textLinkClass}>
-              Review
-            </Link>
-          ),
-        }
-      : {
-          id: "bookings",
-          done: true,
-          title: "All bookings paid",
-          detail: `${plural(locked, "booking")} · ${formatNaira(spent)} from the wallet and splits`,
-        },
-    splitsOpen
-      ? {
-          id: "splits",
-          done: false,
-          title: `${plural(splitsOpen, "split")} still open`,
-          detail:
-            paybacks.length > 1
-              ? `${firstLine} · and ${paybacks.length - 1} more`
-              : firstLine,
-          action: unnudged.length ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                unnudged.forEach((p) =>
-                  nudgePayback(trip.id, p.split.id, p.fromId),
-                )
-              }
-            >
-              {unnudged.length > 1 ? "Nudge all" : "Nudge"}
-            </Button>
-          ) : undefined,
-        }
-      : {
-          id: "splits",
-          done: true,
-          title: "All splits paid back",
-          detail: "Nobody owes anyone for a split",
-        },
-    receipts.missing.length
-      ? {
-          id: "receipts",
-          done: false,
-          title: `${plural(receipts.missing.length, "charge")} missing a receipt`,
-          detail: receipts.missing.slice(0, 3).join(", "),
-          action: (
-            <Link to={tripPath(trip.id, "splits")} className={textLinkClass}>
-              View
-            </Link>
-          ),
-        }
-      : {
-          id: "receipts",
-          done: true,
-          title: "Receipts collected",
-          detail: receipts.total
-            ? `${receipts.withReceipt} of ${plural(receipts.total, "charge")} have a receipt`
-            : "No charges to cover",
-        },
-  ];
+  if (held) {
+    return {
+      id: "bookings",
+      done: false,
+      title: `${plural(held, "booking")} still on hold`,
+      detail: "Lock them or take them off the itinerary before you close",
+      action: (
+        <Link to={tripPath(trip.id, "itinerary")} className={textLinkClass}>
+          Review
+        </Link>
+      ),
+    };
+  }
+  const { count, spent } = settlement.bookings;
+  return {
+    id: "bookings",
+    done: true,
+    title: count ? "All bookings paid" : "No bookings to pay",
+    detail: count
+      ? `${plural(count, "booking")} · ${formatMoney(spent, trip.currency)} from the wallet`
+      : "Nothing was booked from the wallet",
+  };
 }
 
-const BeforeYouClose = ({ trip }: { trip: Trip }) => {
-  const checks = useChecks(trip);
+function splitsCheck(trip: Trip, nudge: ReactNode): Check {
+  const paybacks = openPaybacks(trip);
+  const first = paybacks[0];
+  if (!first) {
+    return {
+      id: "splits",
+      done: true,
+      title: "All splits paid back",
+      detail: "Nobody owes anyone for a split",
+    };
+  }
+  const name = (id: string | undefined) =>
+    firstName(trip.members.find((m) => m.id === id)?.name ?? "someone");
+  const line = [
+    `${name(first.fromId)} owes ${name(first.toId)} ${formatMoney(first.amount, trip.currency)}`,
+    first.split.title,
+    paybacks.length > 1 ? `and ${paybacks.length - 1} more` : null,
+  ];
+  return {
+    id: "splits",
+    done: false,
+    title: `${plural(new Set(paybacks.map((p) => p.split.id)).size, "split")} still open`,
+    detail: line.filter(Boolean).join(" · "),
+    action: (
+      <div className="flex items-center gap-3">
+        <Link
+          to={`${tripPath(trip.id, "splits")}?split=${first.split.id}`}
+          className={textLinkClass}
+        >
+          Review
+        </Link>
+        {nudge}
+      </div>
+    ),
+  };
+}
+
+function receiptsCheck({ settlement }: SettlementProps): Check {
+  const { attached, total } = settlement.receipts;
+  const missing = total - attached;
+  return missing
+    ? {
+        id: "receipts",
+        done: false,
+        title: `${plural(missing, "wallet payment")} without a receipt`,
+        detail: `${attached} of ${total} have one`,
+      }
+    : {
+        id: "receipts",
+        done: true,
+        title: "Receipts collected",
+        detail: total
+          ? `${plural(total, "wallet payment")}, all with a receipt`
+          : "No wallet payments to cover",
+      };
+}
+
+const BeforeYouClose = ({ trip, settlement }: SettlementProps) => {
+  const { nudge } = useTrips();
+  const { pending, error, run } = useAction();
+  const [nudged, setNudged] = useState(false);
+  const owing = new Set(openPaybacks(trip).map((p) => p.fromId));
+  const people = trip.members.filter((m) => owing.has(m.id) && !m.isYou);
+
+  const nudgeAll = async () => {
+    const done = await run(
+      () => nudge(trip, people),
+      "We couldn't nudge everyone. Try again.",
+    );
+    if (done) setNudged(true);
+  };
+
+  const checks = [
+    bookingsCheck({ trip, settlement }),
+    splitsCheck(
+      trip,
+      people.length > 0 && trip.ledger.allowNudges && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={nudged}
+          isLoading={pending}
+          onClick={() => void nudgeAll()}
+        >
+          {nudged ? "Nudged" : people.length > 1 ? "Nudge all" : "Nudge"}
+        </Button>
+      ),
+    ),
+    receiptsCheck({ trip, settlement }),
+  ];
   const open = checks.filter((c) => !c.done).length;
   return (
     <SectionCard
@@ -228,6 +315,7 @@ const BeforeYouClose = ({ trip }: { trip: Trip }) => {
         </Badge>
       }
     >
+      <FormAlert message={error} />
       <ul className="divide-y divide-slate-200">
         {checks.map((check) => (
           <li
@@ -277,10 +365,10 @@ const ClosedNotice = ({ trip }: { trip: Trip }) => {
           Trip closed on {closedDay(trip)}
         </h2>
         <p className="mt-0.5 text-sm text-slate-600">
-          Everyone got their statement.
+          Everyone with a BRDRS account was told it's settled.
           {open
-            ? ` ${plural(open, "split payback")} ${open === 1 ? "is still open and keeps" : "are still open and keep"} nudging until paid.`
-            : " Every balance is settled."}
+            ? ` ${plural(open, "split payback")} ${open === 1 ? "is" : "are"} still open.`
+            : " All splits are paid back."}
         </p>
       </div>
     </section>
@@ -298,60 +386,48 @@ interface Row {
   status: { label: string; tone: BadgeTone };
 }
 
-function owesRows(trip: Trip): Row[] {
-  const closed = isClosed(trip);
-  const name = (id: string) =>
-    shortName(trip.members.find((m) => m.id === id)?.name ?? "Someone");
-  const instant = trip.ledger.instantSettle;
+const DEBT_REASON: Record<Debt["reason"], string> = {
+  splits: "Splits between them",
+  share: "Rest of their wallet share",
+};
 
-  const balances = simplifyDebts(settlementPositions(trip)).map(
-    (t, i): Row => ({
-      key: `balance-${i}`,
-      from: name(t.fromId),
-      to: name(t.toId),
-      amount: formatNaira(t.amount),
-      forText: "Balance of their share",
-      status: closed
-        ? instant
-          ? { label: "Settled instantly", tone: "success" }
-          : { label: "Requested", tone: "warning" }
-        : instant
-          ? { label: "Charged at close", tone: "neutral" }
-          : { label: "Requested at close", tone: "neutral" },
-    }),
-  );
-
-  const paybacks = openPaybacks(trip).map((p): Row => ({
-    key: `payback-${p.split.id}-${p.fromId}`,
-    from: name(p.fromId),
-    to: name(p.toId),
-    amount: formatNaira(p.amount),
-    forText: p.split.title,
+function owesRows({ trip, settlement }: SettlementProps): Row[] {
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const rows = openDebts(trip, settlement).map((debt, i): Row => ({
+    key: `debt-${i}`,
+    from: shortName(debt.from),
+    to: shortName(debt.to),
+    amount: money(debt.amount),
+    forText: DEBT_REASON[debt.reason],
     status: { label: "Open", tone: "warning" },
   }));
-
-  const rows = [...balances, ...paybacks];
-  const leftover = leftoverAmount(trip);
-  if (leftover > 0) {
-    const keep = trip.settlement.leftover === "keep";
-    const each = evenLeftover(trip);
-    const people = leftoverShares(trip).length;
+  const { amount, perMember, recipients, choice } = settlement.leftover;
+  if (choice === "keep") {
     rows.push({
       key: "leftover",
       from: "Wallet",
-      to: keep ? "Squad wallet" : "Each member",
-      amount:
-        keep || each === null
-          ? formatNaira(leftover)
-          : `${formatNaira(each)} × ${people}`,
-      forText: keep
-        ? "Kept for the next trip"
-        : each === null
-          ? "Leftover refund, by share"
-          : "Leftover refund",
-      status: closed
-        ? { label: keep ? "Kept" : "Refunded", tone: "success" }
-        : { label: keep ? "Keep" : "Refund", tone: "info" },
+      to: "Next trip",
+      amount: money(amount),
+      forText: "Kept for the next trip",
+      status: { label: "Kept", tone: "success" },
+    });
+  } else if (choice === "refund" && trip.walletRefunded > 0) {
+    rows.push({
+      key: "leftover",
+      from: "Wallet",
+      to: "Everyone who paid in",
+      amount: money(trip.walletRefunded),
+      forText: "Leftover refund",
+      status: { label: "Refunded", tone: "success" },
+    });
+  } else if (!choice && amount > 0 && recipients > 0) {
+    rows.push({
+      key: "leftover",
+      from: "Wallet",
+      to: "Everyone who paid in",
+      amount: `${money(perMember)} × ${recipients}`,
+      forText: "Leftover refund",
+      status: { label: "Refund", tone: "info" },
     });
   }
   return rows;
@@ -360,9 +436,9 @@ function owesRows(trip: Trip): Row[] {
 const headCell =
   "whitespace-nowrap px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500";
 
-const WhoOwesWhom = ({ trip }: { trip: Trip }) => {
-  const rows = owesRows(trip);
-  const receipts = receiptStats(trip);
+const WhoOwesWhom = ({ trip, settlement }: SettlementProps) => {
+  const rows = owesRows({ trip, settlement });
+  const { attached } = settlement.receipts;
   return (
     <section
       aria-labelledby="owes-title"
@@ -373,7 +449,7 @@ const WhoOwesWhom = ({ trip }: { trip: Trip }) => {
           Who owes whom
         </h2>
         <p className="text-sm text-slate-500">
-          Simplified to the fewest payments
+          Splits between the same two people are netted
         </p>
       </div>
       {rows.length ? (
@@ -426,11 +502,10 @@ const WhoOwesWhom = ({ trip }: { trip: Trip }) => {
           Everyone's square. No payments needed.
         </p>
       )}
-      {receipts.withReceipt > 0 && (
+      {attached > 0 && (
         <p className="flex items-center gap-2.5 border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
           <ReceiptText aria-hidden className="size-4 shrink-0 text-slate-400" />
-          {plural(receipts.withReceipt, "receipt")} attached to the statement ·
-          every charge, who paid and how it was split
+          {plural(attached, "receipt")} on file for wallet payments
         </p>
       )}
     </section>
@@ -439,72 +514,90 @@ const WhoOwesWhom = ({ trip }: { trip: Trip }) => {
 
 /* ---------- Leftover and totals ---------- */
 
-const LeftoverCard = ({ trip }: { trip: Trip }) => {
-  const { setLeftoverChoice } = useTrips();
-  const leftover = leftoverAmount(trip);
-  const closed = isClosed(trip);
-  const each = evenLeftover(trip);
-  const choice = trip.settlement.leftover;
+const LeftoverCard = ({ trip, settlement }: SettlementProps) => {
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const { amount, perMember, recipients, choice } = settlement.leftover;
 
-  if (leftover <= 0) {
+  if (choice === "keep") {
     return (
-      <SectionCard title="Leftover in wallet · ₦0">
+      <SectionCard title={`Kept in wallet · ${money(amount)}`}>
         <p className="text-sm text-slate-500">
-          Every naira went on bookings, so there's nothing to refund.
+          The leftover was kept for the next trip.
         </p>
       </SectionCard>
     );
   }
 
+  if (choice === "refund") {
+    return (
+      <SectionCard title={`Leftover refunded · ${money(trip.walletRefunded)}`}>
+        <p className="text-sm text-slate-500">
+          {trip.walletRefunded > 0
+            ? "Sent to the BRDRS Wallets of people who paid in."
+            : "There was nothing to refund."}
+        </p>
+        {/* A few cents are always left over from dividing it evenly. */}
+        {amount >= 1 && (
+          <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+            {money(amount)} is still in the wallet because it couldn't be
+            refunded. Contact BRDRS support to get it to the right people.
+          </p>
+        )}
+      </SectionCard>
+    );
+  }
+
+  if (amount <= 0 || recipients === 0) {
+    return (
+      <SectionCard title={`Leftover in wallet · ${money(Math.max(0, amount))}`}>
+        <p className="text-sm text-slate-500">There's nothing to refund.</p>
+      </SectionCard>
+    );
+  }
+
   return (
-    <SectionCard title={`Leftover in wallet · ${formatNaira(leftover)}`}>
+    <SectionCard title={`Leftover in wallet · ${money(amount)}`}>
       <fieldset className="flex flex-col gap-3.5">
         <legend className="sr-only">What happens to the leftover</legend>
         <RadioOption
           name="leftover"
           value="refund"
-          checked={choice === "refund"}
-          disabled={closed && choice !== "refund"}
-          onChange={() => setLeftoverChoice(trip.id, "refund")}
-          label={
-            each === null
-              ? "Refund by share"
-              : `Refund evenly · ${formatNaira(each)} each`
-          }
-          description={
-            closed && choice === "refund"
-              ? "Refunded to each BRDRS Wallet"
-              : "Lands instantly in each BRDRS Wallet"
-          }
+          checked
+          onChange={() => {}}
+          label={`Refund evenly · ${money(perMember)} each`}
+          description={`To the BRDRS ${recipients === 1 ? "Wallet" : "Wallets"} of ${plural(recipients, "person", "people")} who paid in`}
         />
+        {/* The backend can close this way, but nothing can use the money
+            afterwards, so it would be stuck. */}
         <RadioOption
           name="leftover"
           value="keep"
-          checked={choice === "keep"}
-          disabled={closed && choice !== "keep"}
-          onChange={() => setLeftoverChoice(trip.id, "keep")}
+          checked={false}
+          disabled
+          onChange={() => {}}
           label="Keep for the next trip"
-          description="Stays in a squad wallet you can reuse"
+          description="Coming soon: stays in a squad wallet you can reuse"
         />
       </fieldset>
     </SectionCard>
   );
 };
 
-const TripTotals = ({ trip }: { trip: Trip }) => {
-  const totals = settlementTotals(trip);
+const TripTotals = ({ trip, settlement }: SettlementProps) => {
+  const { spent, perPerson, abroad } = settlement.totals;
   const rows = [
-    { label: "Group spent", value: formatNaira(totals.spent) },
-    { label: "Average per person", value: formatNaira(totals.perPerson) },
+    { label: "Spent from wallet", value: formatMoney(spent, trip.currency) },
     {
-      label: "Paid in from abroad",
-      value: totals.abroad.length ? totals.abroad.join(", ") : "None",
+      label: "Average per person",
+      value: formatMoney(perPerson, trip.currency),
     },
     {
-      label: "Settled through",
-      value: trip.ledger.instantSettle
-        ? "BRDRS Wallet & Card"
-        : "Bank transfer",
+      label: "Paid in from abroad",
+      value: abroad.length ? abroad.join(", ") : "None",
+    },
+    {
+      label: "Splits paid back by",
+      value: trip.ledger.instantSettle ? "BRDRS Wallet" : "Marked by hand",
     },
   ];
   return (
@@ -533,15 +626,15 @@ const TripTotals = ({ trip }: { trip: Trip }) => {
 const CLOSE_STEPS = [
   {
     title: "Final balances are worked out",
-    text: "Every contribution, booking and split, per person",
+    text: "Every contribution, booking and split",
   },
   {
     title: "Leftover money is refunded",
-    text: "Instantly to BRDRS Wallets, or kept for the next trip",
+    text: "Evenly, to the BRDRS Wallets of people who paid in",
   },
   {
-    title: "Everyone gets a statement",
-    text: "Who owes whom, with receipts attached",
+    title: "Everyone is told it's settled",
+    text: "With a notification in the BRDRS app",
   },
   {
     title: "Trip safety contacts end",
@@ -553,7 +646,7 @@ const SettlementLocked = ({ trip }: { trip: Trip }) => (
   <div className="flex flex-col gap-6">
     <PageHeader
       title="Final settlement"
-      description="Close the trip and send everyone a who-owes-whom statement"
+      description="Close the trip and see who owes whom"
       actions={
         <Button disabled title="Opens once the trip has ended">
           Close trip & send

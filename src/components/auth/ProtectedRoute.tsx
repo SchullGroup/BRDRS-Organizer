@@ -1,22 +1,30 @@
 import { Navigate, Outlet, useLocation, type Location } from "react-router-dom";
 import { useAuth } from "@/stores/auth-context";
+import { TripsProvider } from "@/stores/TripsProvider";
 
 export interface AuthLocationState {
   /** The page someone was sent to log in from. */
   from?: Location;
   /** A message for the login page, like "Password changed". */
   notice?: string;
+  /** Fills in the login page's email. */
+  email?: string;
 }
 
 /** Pages for signed-in organizers; anyone else goes to the login page. */
 export const ProtectedRoute = () => {
-  const { isAuthenticated } = useAuth();
+  const { user } = useAuth();
   const location = useLocation();
-  if (!isAuthenticated) {
+  if (!user) {
     const state: AuthLocationState = { from: location };
     return <Navigate to="/login" replace state={state} />;
   }
-  return <Outlet />;
+  // Keyed, so nothing one organizer loaded is left for the next.
+  return (
+    <TripsProvider key={user.id} userId={user.id}>
+      <Outlet />
+    </TripsProvider>
+  );
 };
 
 /**

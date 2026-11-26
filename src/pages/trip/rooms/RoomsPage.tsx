@@ -6,11 +6,13 @@ import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { useAction } from "@/hooks/useAction";
 import { downloadCsv } from "@/lib/csv";
 import {
   firstName,
   formatDateRange,
-  formatNaira,
+  formatMoney,
   plural,
   shortName,
 } from "@/lib/format";
@@ -28,11 +30,15 @@ import type { Member, Room, Trip } from "@/types/trip";
 import { useTripOutlet } from "../trip-outlet";
 import { RoomDialog } from "./RoomDialog";
 
+/** The most open spots a room draws; the rest are counted. */
+const SPOTS_SHOWN = 4;
+
 /** Which dialog is open: a new room, or the room being edited. */
 type Editing = { room?: Room } | null;
 
 function memberStatus(member: Member) {
   if (member.rsvp === "going") return "Going";
+  if (member.rsvp === "declined") return "Not coming";
   if (member.rsvp === "pending") {
     return member.lastActiveAt ? "Hasn't replied" : "Invite pending";
   }
@@ -40,21 +46,24 @@ function memberStatus(member: Member) {
 }
 
 function exportRoomingList(trip: Trip) {
+  const { currency } = trip;
   const name = (id: string) =>
     trip.members.find((m) => m.id === id)?.name ?? "";
   downloadCsv(`${trip.id}-rooming-list.csv`, [
     [
       "Room",
       "Type",
-      "Price per night (NGN)",
+      "Booking reference",
+      `Price per night (${currency})`,
       "Nights",
-      "Total (NGN)",
+      `Total (${currency})`,
       "Guests",
-      "Each (NGN)",
+      `Each (${currency})`,
     ],
     ...trip.rooms.map((room) => [
       room.name,
       room.type,
+      room.bookingRef ?? "",
       room.pricePerNight,
       tripNights(trip),
       roomTotal(trip, room),
@@ -68,7 +77,6 @@ export const RoomsPage = () => {
   const trip = useTripOutlet();
   const [editing, setEditing] = useState<Editing>(null);
   const hasRooms = trip.rooms.length > 0;
-  const nights = tripNights(trip);
 
   return (
     <div className="flex flex-col gap-6">
@@ -77,14 +85,11 @@ export const RoomsPage = () => {
         description={
           hasRooms
             ? [
-                trip.stay?.name,
                 formatDateRange(trip.startDate, trip.endDate, {
                   withYear: false,
                 }),
-                nights ? plural(nights, "night") : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")
+                plural(tripNights(trip), "night"),
+              ].join(" · ")
             : "Assign who sleeps where"
         }
         actions={
@@ -102,7 +107,7 @@ export const RoomsPage = () => {
       {hasRooms ? (
         <RoomBoard trip={trip} onEdit={(room) => setEditing({ room })} />
       ) : (
-        <NoRooms trip={trip} onAdd={() => setEditing({})} />
+        <NoRooms onAdd={() => setEditing({})} />
       )}
 
       <RoomDialog
@@ -123,6 +128,7 @@ const RoomBoard = ({
   onEdit: (room: Room) => void;
 }) => {
   const { assignRoom } = useTrips();
+  const { error, run } = useAction();
   const [params] = useSearchParams();
   const rawQuery = (params.get("q") ?? "").trim();
   const query = rawQuery.toLowerCase();
@@ -153,16 +159,20 @@ const RoomBoard = ({
     );
   };
 
-  const place = (roomId: string | null) => {
+  const place = async (roomId: string | null) => {
     if (!selected) return;
-    assignRoom(trip.id, selected.id, roomId);
     const room = trip.rooms.find((r) => r.id === roomId);
+    setSelectedId(null);
     setAnnouncement(
       room
         ? `${selected.name} moved to ${room.name}`
         : `${selected.name} is no longer in a room`,
     );
-    setSelectedId(null);
+    const done = await run(
+      () => assignRoom(trip, selected.id, roomId),
+      `We couldn't move ${firstName(selected.name)}. Try again.`,
+    );
+    if (!done) setAnnouncement("");
   };
 
   const matches = (member: Member | undefined) =>
@@ -177,46 +187,49 @@ const RoomBoard = ({
   );
 
   return (
-    <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-      <p role="status" className="sr-only">
-        {announcement}
-      </p>
+    <>
+      <FormAlert message={error} />
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
 
-      <Pool
-        trip={trip}
-        pool={pool}
-        selected={selected}
-        selectedRoom={selectedRoom}
-        onPick={pick}
-        onUnassign={() => place(null)}
-      />
+        <Pool
+          trip={trip}
+          pool={pool}
+          selected={selected}
+          selectedRoom={selectedRoom}
+          onPick={pick}
+          onUnassign={() => void place(null)}
+        />
 
-      {rooms.length ? (
-        <ul className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-5">
-          {rooms.map((room) => (
-            <RoomCard
-              key={room.id}
-              trip={trip}
-              room={room}
-              members={members}
-              selected={selected}
-              canPlace={!!selected && selectedRoom?.id !== room.id}
-              onPick={pick}
-              onPlace={() => place(room.id)}
-              onEdit={() => onEdit(room)}
-            />
-          ))}
-        </ul>
-      ) : (
-        <div className="flex flex-1 flex-col items-center gap-2 rounded-xl border border-slate-200 py-16 text-center">
-          <SearchX className="size-5 text-slate-400" />
-          <p className="text-sm font-medium text-slate-900">
-            No rooms match “{rawQuery}”
-          </p>
-          <p className="text-sm text-slate-500">Try a room or a name.</p>
-        </div>
-      )}
-    </div>
+        {rooms.length ? (
+          <ul className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-5">
+            {rooms.map((room) => (
+              <RoomCard
+                key={room.id}
+                trip={trip}
+                room={room}
+                members={members}
+                selected={selected}
+                canPlace={!!selected && selectedRoom?.id !== room.id}
+                onPick={pick}
+                onPlace={() => void place(room.id)}
+                onEdit={() => onEdit(room)}
+              />
+            ))}
+          </ul>
+        ) : (
+          <div className="flex flex-1 flex-col items-center gap-2 rounded-xl border border-slate-200 py-16 text-center">
+            <SearchX className="size-5 text-slate-400" />
+            <p className="text-sm font-medium text-slate-900">
+              No rooms match “{rawQuery}”
+            </p>
+            <p className="text-sm text-slate-500">Try a room or a name.</p>
+          </div>
+        )}
+      </div>
+    </>
   );
 };
 
@@ -236,6 +249,7 @@ const Pool = ({
   onUnassign: () => void;
 }) => {
   const { setRoomSplit } = useTrips();
+  const { error, run } = useAction();
   return (
     <section
       aria-labelledby="pool-title"
@@ -300,11 +314,17 @@ const Pool = ({
 
       <ToggleRow
         label="Split room cost by occupants"
-        description="Updates each person's share in the ledger"
+        description="Each person pays for the room they're in. Balances don't include rooms yet."
         checked={trip.roomSplit}
-        onChange={(on) => setRoomSplit(trip.id, on)}
+        onChange={(on) =>
+          void run(
+            () => setRoomSplit(trip.id, on),
+            "We couldn't save that. Try again.",
+          )
+        }
         className="border-t border-slate-200 pt-3"
       />
+      <FormAlert message={error} />
     </section>
   );
 };
@@ -329,6 +349,7 @@ const RoomCard = ({
   onEdit: () => void;
 }) => {
   const spots = openSpots(room);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
   const occupants = room.occupantIds
     .map((id) => members.get(id))
     .filter((m): m is Member => !!m);
@@ -351,9 +372,13 @@ const RoomCard = ({
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="font-semibold text-slate-900">{room.name}</h3>
+            <h3 className="truncate font-semibold text-slate-900">
+              {room.name}
+            </h3>
             <p className="truncate text-xs text-slate-500">
-              {room.type} · {formatNaira(room.pricePerNight)}/night
+              {[room.type, `${money(room.pricePerNight)}/night`]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           <button
@@ -379,8 +404,15 @@ const RoomCard = ({
                 )}
               >
                 <Avatar name={member.name} single />
-                <span className="min-w-0 flex-1 truncate text-[15px] text-slate-900">
-                  {shortName(member.name)}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] text-slate-900">
+                    {shortName(member.name)}
+                  </span>
+                  {member.rsvp === "declined" && (
+                    <span className="block text-xs text-red-600">
+                      {memberStatus(member)}
+                    </span>
+                  )}
                 </span>
                 <Button
                   variant="outline"
@@ -394,7 +426,7 @@ const RoomCard = ({
               </li>
             );
           })}
-          {Array.from({ length: spots }, (_, i) =>
+          {Array.from({ length: Math.min(spots, SPOTS_SHOWN) }, (_, i) =>
             canPlace && selected ? (
               <li key={`spot-${i}`}>
                 <button
@@ -415,17 +447,22 @@ const RoomCard = ({
               </li>
             ),
           )}
+          {spots > SPOTS_SHOWN && (
+            <li className="text-center text-xs text-slate-500">
+              and {plural(spots - SPOTS_SHOWN, "more spot")}
+            </li>
+          )}
         </ul>
 
         <div className="mt-auto flex items-baseline justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
           <span className="text-slate-500 tabular-nums">
-            {formatNaira(roomTotal(trip, room))} total
+            {money(roomTotal(trip, room))} total
           </span>
           <span className="font-semibold tabular-nums text-slate-900">
             {!trip.roomSplit
-              ? "From the wallet"
+              ? "Shared by everyone"
               : occupants.length
-                ? `${formatNaira(roomCostEach(trip, room))} each`
+                ? `${money(roomCostEach(trip, room))} each`
                 : "No one yet"}
           </span>
         </div>
@@ -434,27 +471,18 @@ const RoomCard = ({
   );
 };
 
-const NoRooms = ({ trip, onAdd }: { trip: Trip; onAdd: () => void }) => {
-  const { importRooms } = useTrips();
-  const booked = trip.stay?.booking.length ?? 0;
-  return (
-    <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-20 text-center sm:py-36">
-      <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-        <BedDouble className="size-5" />
-      </span>
-      <h2 className="mt-4 font-semibold text-slate-900">No rooms yet</h2>
-      <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
-        Add the rooms you've booked, then assign who sleeps where. Each room's
-        cost splits automatically between the people in it.
-      </p>
-      <div className="mt-5 flex flex-wrap justify-center gap-3">
-        <Button onClick={onAdd}>Add room</Button>
-        {trip.stay && booked > 0 && (
-          <Button variant="outline" onClick={() => importRooms(trip.id)}>
-            Import from {trip.stay.name} booking
-          </Button>
-        )}
-      </div>
-    </section>
-  );
-};
+const NoRooms = ({ onAdd }: { onAdd: () => void }) => (
+  <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-20 text-center sm:py-36">
+    <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
+      <BedDouble className="size-5" />
+    </span>
+    <h2 className="mt-4 font-semibold text-slate-900">No rooms yet</h2>
+    <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
+      Add the rooms you've booked, then assign who sleeps where. You'll see what
+      each person's part of their room comes to.
+    </p>
+    <Button className="mt-5" onClick={onAdd}>
+      Add room
+    </Button>
+  </section>
+);

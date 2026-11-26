@@ -1,29 +1,83 @@
+import type { Currency } from "@/types/trip";
+
 const DAY_MS = 86_400_000;
 
-const naira = new Intl.NumberFormat("en-NG", {
-  style: "currency",
-  currency: "NGN",
+export const CURRENCY_SYMBOLS: Record<Currency, string> = {
+  NGN: "₦",
+  USD: "$",
+  GBP: "£",
+  EUR: "€",
+};
+
+const wholeNumber = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 0,
 });
+const twoDecimals = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** ₦580,000, $1,200, $12.50: decimals only when there are some. */
+export function formatMoney(amount: number, currency: Currency) {
+  const size = Math.round(Math.abs(amount) * 100) / 100;
+  const format = Number.isInteger(size) ? wholeNumber : twoDecimals;
+  return `${amount < 0 && size ? "-" : ""}${CURRENCY_SYMBOLS[currency]}${format.format(size)}`;
+}
+
+/** "+₦24,000", "−₦24,000" or "₦0" */
+export function formatSignedMoney(amount: number, currency: Currency) {
+  const size = formatMoney(Math.abs(amount), currency);
+  if (size === formatMoney(0, currency)) return size;
+  return `${amount > 0 ? "+" : "−"}${size}`;
+}
 
 /** ₦580,000 */
-export const formatNaira = (amount: number) => naira.format(amount);
+export const formatNaira = (amount: number) => formatMoney(amount, "NGN");
 
 const trimDecimal = (value: number) =>
   Number.isInteger(value) ? String(value) : value.toFixed(1);
 
-/** ₦580k, ₦1.2m */
-export function formatNairaShort(amount: number) {
-  if (amount >= 1_000_000) return `₦${trimDecimal(amount / 1_000_000)}m`;
-  if (amount >= 1_000) return `₦${trimDecimal(amount / 1_000)}k`;
-  return `₦${amount}`;
+/** ₦580k, $1.2m */
+export function formatMoneyShort(amount: number, currency: Currency) {
+  const symbol = CURRENCY_SYMBOLS[currency];
+  if (amount >= 1_000_000) {
+    return `${symbol}${trimDecimal(amount / 1_000_000)}m`;
+  }
+  if (amount >= 1_000) return `${symbol}${trimDecimal(amount / 1_000)}k`;
+  return `${symbol}${wholeNumber.format(amount)}`;
 }
+
+/** ₦580k, ₦1.2m */
+export const formatNairaShort = (amount: number) =>
+  formatMoneyShort(amount, "NGN");
 
 /** "200000" → "200,000"; anything that isn't digits is dropped. */
 export const groupDigits = (digits: string) =>
   digits ? Number(digits).toLocaleString("en-US") : "";
 
 export const onlyDigits = (value: string) => value.replace(/\D/g, "");
+
+/** What's typed into an amount field: "₦1,250.505" → "1250.50" */
+export function cleanAmount(value: string) {
+  const [whole, ...decimals] = value.replace(/[^\d.]/g, "").split(".");
+  return decimals.length ? `${whole}.${decimals.join("").slice(0, 2)}` : whole;
+}
+
+/** "1250.5" → "1,250.5", to show an amount as it's typed. */
+export function groupAmount(amount: string) {
+  const [whole, decimals] = amount.split(".");
+  return decimals === undefined
+    ? groupDigits(whole)
+    : `${groupDigits(whole)}.${decimals}`;
+}
+
+/** The number in an amount field; NaN when it's empty or not a number. */
+export const parseAmount = (amount: string) =>
+  /^(\d+\.?\d*|\.\d+)$/.test(amount) ? Number(amount) : NaN;
+
+/** Amounts have two decimals at most, so that's how closely they compare. */
+export const sameAmount = (a: number, b: number) =>
+  Math.round(a * 100) === Math.round(b * 100);
 
 /** Reads YYYY-MM-DD as a local date, so it never shifts a day by timezone. */
 export function parseISODate(value: string) {
@@ -35,6 +89,9 @@ export function toISODate(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+/** The local day a timestamp falls on, YYYY-MM-DD. */
+export const localDay = (iso: string) => toISODate(new Date(iso));
 
 export function startOfToday() {
   const now = new Date();

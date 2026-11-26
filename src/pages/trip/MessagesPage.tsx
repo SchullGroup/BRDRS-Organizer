@@ -29,7 +29,8 @@ import { useZodForm } from "@/hooks/useZodForm";
 import {
   formatClock,
   formatDayLabel,
-  formatNaira,
+  CURRENCY_SYMBOLS,
+  formatMoney,
   plural,
   shortName,
 } from "@/lib/format";
@@ -394,21 +395,22 @@ const SplitCard = ({ trip, splitId }: { trip: Trip; splitId: string }) => {
   const progress = splitProgress(split);
   return (
     <Link
-      to={tripPath(trip.id, "splits")}
+      to={`${tripPath(trip.id, "splits")}?split=${split.id}`}
       className="flex w-full max-w-86 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
     >
       <span
         aria-hidden
         className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-green-50 font-bold text-green-700"
       >
-        ₦
+        {CURRENCY_SYMBOLS[trip.currency]}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-slate-900">
           Split · {split.title}
         </span>
         <span className="block truncate text-xs text-slate-500">
-          {formatNaira(split.amount)} · {METHOD_LABEL[split.method]} ·{" "}
+          {formatMoney(split.amount, trip.currency)} ·{" "}
+          {METHOD_LABEL[split.method]} ·{" "}
           {plural(split.shares.length, "person", "people")}
         </span>
       </span>

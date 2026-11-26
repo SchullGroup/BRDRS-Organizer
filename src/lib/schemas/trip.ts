@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CURRENCIES, type Currency } from "@/types/trip";
-import { startOfToday, toISODate } from "@/lib/format";
+import { formatMoney, startOfToday, toISODate } from "@/lib/format";
 
 export const MAX_COVER_BYTES = 5 * 1024 * 1024;
 export const COVER_TYPES = ["image/png", "image/jpeg"];
@@ -49,9 +49,7 @@ const tripFields = z.object({
     .refine((file) => file.size <= MAX_COVER_BYTES, "Choose an image under 5MB")
     .nullable(),
   note: z.string().trim().max(1000, "Keep the note under 1,000 characters"),
-  budgetPerPerson: wholeNumber("Enter a budget per person").pipe(
-    z.number().min(1_000, "Enter at least ₦1,000"),
-  ),
+  budgetPerPerson: wholeNumber("Enter a budget per person"),
   maxGroupSize: wholeNumber("Enter a group size").pipe(
     z
       .number()
@@ -70,38 +68,79 @@ const tripFields = z.object({
   trustedContacts: z.boolean(),
 });
 
-export const tripFormSchema = tripFields.superRefine((trip, ctx) => {
-  const today = toISODate(startOfToday());
-  if (trip.startDate < today) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["startDate"],
-      message: "Choose today or a later date",
-    });
-  }
-  if (trip.endDate < trip.startDate) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["endDate"],
-      message: "The trip can't end before it starts",
-    });
-  }
-  if (trip.rsvpDeadline < today) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["rsvpDeadline"],
-      message: "Choose today or a later date",
-    });
-  } else if (trip.rsvpDeadline > trip.startDate) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["rsvpDeadline"],
-      message: "Set the deadline on or before the start date",
-    });
-  }
-});
+const datesInOrder = {
+  path: ["endDate"],
+  message: "The trip can't end before it starts",
+};
 
-export type TripFormOutput = z.output<typeof tripFormSchema>;
+/** What a trip needs to go live, with its amounts in `currency`. */
+export const tripFormSchema = (currency: Currency) => {
+  const minBudget = currency === "NGN" ? 1_000 : 1;
+  return tripFields.superRefine((trip, ctx) => {
+    if (trip.budgetPerPerson < minBudget) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["budgetPerPerson"],
+        message: `Enter at least ${formatMoney(minBudget, currency)}`,
+      });
+    }
+    const today = toISODate(startOfToday());
+    if (trip.startDate < today) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["startDate"],
+        message: "Choose today or a later date",
+      });
+    }
+    if (trip.endDate < trip.startDate) {
+      ctx.addIssue({ code: "custom", ...datesInOrder });
+    }
+    if (trip.rsvpDeadline < today) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rsvpDeadline"],
+        message: "Choose today or a later date",
+      });
+    } else if (trip.rsvpDeadline > trip.startDate) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["rsvpDeadline"],
+        message: "Set the deadline on or before the start date",
+      });
+    }
+  });
+};
 
-/** A draft only needs a name; everything else can come later. */
-export const tripDraftSchema = z.object({ name: tripName });
+export type TripFormOutput = z.output<ReturnType<typeof tripFormSchema>>;
+
+/** A whole number, or null when it's left empty. */
+const optionalNumber = z
+  .string()
+  .trim()
+  .regex(/^\d*$/, "Enter numbers only")
+  .transform((value) => (value ? Number(value) : null));
+
+/**
+ * A draft needs the name, destination and dates, as the backend can't save it
+ * without them. The rest can come later, but has to be valid if it's there.
+ */
+export const tripDraftSchema = tripFields
+  .extend({
+    budgetPerPerson: optionalNumber,
+    maxGroupSize: optionalNumber.pipe(
+      z
+        .number()
+        .min(2, "A group trip needs at least 2 people")
+        .max(100, "Groups can have up to 100 people")
+        .nullable(),
+    ),
+    rsvpDeadline: z
+      .union([z.literal(""), z.iso.date()], {
+        error: "Choose an RSVP deadline",
+      })
+      .transform((value) => value || null),
+    approvalThreshold: optionalNumber,
+  })
+  .refine((trip) => trip.endDate >= trip.startDate, datesInOrder);
+
+export type TripDraftOutput = z.output<typeof tripDraftSchema>;

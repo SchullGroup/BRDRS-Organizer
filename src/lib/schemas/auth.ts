@@ -31,3 +31,11 @@ export const resetPasswordSchema = z
     path: ["confirmPassword"],
     message: "The passwords don't match",
   });
+
+export const verifyEmailSchema = z.object({
+  email,
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Enter the 6-digit code from the email"),
+});

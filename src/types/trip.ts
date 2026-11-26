@@ -1,8 +1,14 @@
-export const CURRENCIES = ["NGN", "GHS", "GBP", "USD"] as const;
+/** The currencies BRDRS-BACKEND takes. */
+export const CURRENCIES = ["NGN", "USD", "GBP", "EUR"] as const;
 export type Currency = (typeof CURRENCIES)[number];
 
-export type TripStatus = "draft" | "collecting" | "settled";
+export type TripStatus =
+  "draft" | "collecting" | "locked" | "settled" | "cancelled";
 export type MemberRole = "organizer" | "co-organizer" | "member" | "invitee";
+/** Roles that manage a trip; only they can use this app for it. */
+export type ManagerRole = Extract<MemberRole, "organizer" | "co-organizer">;
+/** Roles an organizer can give someone; there is one organizer. */
+export type AssignableRole = Extract<MemberRole, "co-organizer" | "member">;
 export type Rsvp = "going" | "maybe" | "pending" | "declined";
 
 export interface Member {
@@ -10,29 +16,27 @@ export interface Member {
   name: string;
   email?: string;
   phone?: string;
-  /** Currency the member pays in, when it isn't naira. */
+  /** Currency the member pays in, when it isn't the trip's. */
   payCurrency?: Currency;
   role: MemberRole;
   rsvp: Rsvp;
-  /** Naira paid into the group wallet so far. */
+  /** Paid into the group wallet so far, in the trip's currency. */
   paid: number;
   /** Excused from paying a share. */
   exempt?: boolean;
-  /** Naira this member pays when contributions are custom per person. */
+  /** What this member pays, when it isn't the trip's budgetPerPerson. */
   share?: number;
-  remindersSent: number;
-  /** Payment reminders repeat until they've paid. */
-  autoRemind?: boolean;
-  invitedAt: string;
   lastActiveAt: string | null;
+  /** They've joined with a BRDRS account, so they can be notified. */
+  hasAccount: boolean;
   isYou?: boolean;
 }
 
 export interface JoinRequest {
   id: string;
   name: string;
-  /** How they found the trip, e.g. "Friend of Yusuf". */
-  source: string;
+  /** What they wrote when they asked to join. */
+  message?: string;
   requestedAt: string;
 }
 
@@ -48,7 +52,7 @@ export interface Installment {
   /** ISO date, YYYY-MM-DD. */
   dueDate: string;
   label: string;
-  /** Naira per person. */
+  /** For the standard share; other shares pay it scaled to their size. */
   amount: number;
 }
 
@@ -68,21 +72,54 @@ export interface ActivityItem {
   at: string;
 }
 
-export interface Trip {
+/** What every view of a trip has, from list cards to full pages. */
+export interface TripBasics {
   id: string;
   name: string;
   destination: string;
-  /** ISO dates, YYYY-MM-DD. Drafts may not have them yet. */
+  /** ISO dates, YYYY-MM-DD. */
   startDate: string | null;
   endDate: string | null;
-  rsvpDeadline: string | null;
   status: TripStatus;
   coverImageUrl?: string;
+  /** What the trip's amounts are in. */
+  currency: Currency;
+}
+
+/** A trip in the list, with totals instead of its members. */
+export interface TripSummary extends TripBasics {
+  memberCount: number;
+  going: number;
+  collected: number;
+  target: number;
+}
+
+/** Totals across every trip you organize. */
+export interface TripsStats {
+  upcomingTrips: number;
+  nextTripInDays: number | null;
+  travelersInvited: number;
+  travelersInvitedThisWeek: number;
+  joinRequests: number;
+}
+
+/**
+ * A whole trip. Except for `settlement`, the parts in TripLocalPart aren't
+ * read from BRDRS-BACKEND yet: they start empty and last until the page
+ * reloads.
+ */
+export interface Trip extends TripBasics {
+  /** Your role on it. */
+  myRole: ManagerRole;
+  rsvpDeadline: string | null;
   note: string;
+  /** 0 when there's no budget yet. */
   budgetPerPerson: number;
-  maxGroupSize: number;
-  /** Bookings above this naira amount need the organizer's approval. */
-  approvalThreshold: number;
+  maxGroupSize: number | null;
+  /** Places on the trip, besides its destination. */
+  cities: string[];
+  /** Bookings above this need the organizer's approval; null if not set. */
+  approvalThreshold: number | null;
   currencies: Currency[];
   approveJoinRequests: boolean;
   coOrganizersEditMoney: boolean;
@@ -91,36 +128,88 @@ export interface Trip {
   inviteOpens: number;
   members: Member[];
   joinRequests: JoinRequest[];
-  readiness: ReadinessItem[];
+  /** When the trip was closed out, if it has been. */
+  settledAt: string | null;
   paymentSchedule: Installment[];
   /** Null until the organizer sets up the group wallet. */
   wallet: WalletSettings | null;
-  /** Naira in the group wallet not yet spent on locked bookings. */
+  /** What's in the group wallet now. */
   walletBalance: number;
+  /** Spent from the wallet, on bookings and on splits. */
+  walletSpent: number;
+  /** How many bookings the wallet has paid for. */
+  walletBookings: number;
+  /** Paid back out to members when the trip closed. */
+  walletRefunded: number;
+  /** Support has stopped money going in or out while they look into it. */
+  walletFrozen: boolean;
   plans: Plan[];
   polls: Poll[];
+  /** Newest first. */
   splits: Split[];
   ledger: LedgerSettings;
+  /** One for each member. */
+  balances: MemberBalance[];
   /** Oldest first. */
   messages: ChatMessage[];
   pinnedMessageId: string | null;
   /** The organizer turned off chat notifications for themselves. */
   chatMuted: boolean;
-  /** Where the group is staying, once it's booked. */
-  stay?: Stay;
+  /** Oldest first. */
   rooms: Room[];
   /** Each person pays their own room's cost instead of an even share. */
   roomSplit: boolean;
+  /** Newest first. */
   documents: TripDocument[];
   docSettings: DocSettings;
-  /** Who was last asked to upload which required document. */
+  /** Who has uploaded each required document. */
+  requirements: Requirement[];
+  /** Who was asked to upload which required document. */
   docRequests: DocRequest[];
   checklist: ChecklistItem[];
-  settlement: SettlementState;
-  /** Open items that aren't derived from members, polls or join requests. */
-  actionItems: ActionItem[];
+  /** Null until the settlement page has loaded it. */
+  settlement: Settlement | null;
   activity: ActivityItem[];
 }
+
+/** The parts of a trip about its group wallet, splits and balances. */
+export type TripMoneyPart = Pick<
+  Trip,
+  | "paymentSchedule"
+  | "wallet"
+  | "walletBalance"
+  | "walletSpent"
+  | "walletBookings"
+  | "walletRefunded"
+  | "splits"
+  | "ledger"
+  | "balances"
+>;
+
+/** The parts of a trip that also load, and change, on their own. */
+export interface TripLogisticsParts {
+  rooms: Pick<Trip, "rooms" | "roomSplit">;
+  documents: Pick<Trip, "documents" | "docSettings" | "requirements">;
+  checklist: Pick<Trip, "checklist">;
+}
+
+export type TripLogisticsPart = TripLogisticsParts["rooms"] &
+  TripLogisticsParts["documents"] &
+  TripLogisticsParts["checklist"];
+
+export type TripLocalPart = Pick<
+  Trip,
+  | "plans"
+  | "polls"
+  | "messages"
+  | "pinnedMessageId"
+  | "chatMuted"
+  | "docRequests"
+  | "settlement"
+  | "activity"
+>;
+
+export type TripRemotePart = Omit<Trip, keyof TripLocalPart>;
 
 /**
  * "same": everyone pays budgetPerPerson. "custom": each member pays their
@@ -130,104 +219,111 @@ export type ContributionMode = "same" | "custom";
 
 export interface WalletSettings {
   mode: ContributionMode;
-  /** Charge each member's BRDRS Wallet, then Card, on due dates. */
-  autoCharge: boolean;
-  /** 3 days before, on the due date, then every 3 days until paid. */
-  autoRemind: boolean;
-  /** Naira a co-organizer can spend from the wallet; 0 means they can't. */
-  coOrganizerSpendLimit: number;
+  /** The most a co-organizer can spend from it at once; null for no limit. */
+  coOrganizerSpendLimit: number | null;
 }
 
 export type SplitMethod = "even" | "custom" | "by-room";
 
 export interface SplitShare {
+  id: string;
   memberId: string;
-  /** Naira this member owes of the split. */
+  /** This member's part of the split. */
   amount: number;
   /** Paid back to whoever paid, or covered by the wallet. */
   settled: boolean;
-  /** The organizer nudged them to pay it back. */
-  nudged?: boolean;
 }
 
 export interface Split {
   id: string;
   title: string;
-  /** Naira. */
   amount: number;
-  /** The member who paid. Absent when the wallet paid on its own. */
+  /** The member who paid. Absent when the wallet paid, or they've left. */
   paidBy?: string;
   /** Paid out of the group wallet rather than someone's own pocket. */
   fromWallet: boolean;
   method: SplitMethod;
   shares: SplitShare[];
-  /** ISO date, YYYY-MM-DD: when the cost was for. */
-  date: string;
   createdAt: string;
-  /** A receipt is attached, for the final statement. */
-  receipt?: boolean;
 }
+
+/** Where a member stands across the wallet and splits. */
+export interface MemberBalance {
+  memberId: string;
+  /** Paid into the wallet. */
+  paidIn: number;
+  /** What they pay into the wallet in all. */
+  share: number;
+  /** Their parts of splits other people paid for, not paid back yet. */
+  splitOwed: number;
+  /** Other people's parts of splits they paid for, not paid back yet. */
+  owedToThem: number;
+  /** Below zero when they owe. */
+  balance: number;
+  nextDue: NextDue;
+}
+
+export type NextDue =
+  | { status: "paid-up" }
+  /** `date` is the earliest unpaid installment's, if the schedule has one. */
+  | { status: "due" | "overdue"; amount: number; date?: string };
 
 /* ---------- Rooms ---------- */
-
-/** A room type on the stay's booking, used to import rooms. */
-export interface BookedRoom {
-  type: string;
-  /** Naira per night for the whole room. */
-  pricePerNight: number;
-  beds: number;
-}
-
-export interface Stay {
-  name: string;
-  booking: BookedRoom[];
-}
 
 export interface Room {
   id: string;
   name: string;
+  /** Like "Deluxe Twin"; empty when there isn't one. */
   type: string;
-  /** Naira per night for the whole room. */
+  /** For the whole room, in the trip's currency. */
   pricePerNight: number;
   /** How many people it sleeps. */
   beds: number;
+  bookingRef?: string;
   occupantIds: string[];
 }
 
 /* ---------- Documents & checklist ---------- */
 
 export type DocVisibility = "everyone" | "organizers";
+export type FileType = "pdf" | "img" | "doc";
 
 export interface TripDocument {
   id: string;
   name: string;
-  fileType: "pdf" | "img";
-  sizeKb: number;
-  /** Member who uploaded it. */
-  uploadedBy: string;
-  /** ISO date, YYYY-MM-DD. */
+  fileType: FileType;
+  /** Any link a member chose to send: open it with fileLink. */
+  url: string;
+  /** The backend's code for what it is, like "PASSPORT". */
+  docType: string;
+  /** The name of who uploaded it; null if they've left. */
+  uploadedBy: string | null;
+  /** The day it was added, YYYY-MM-DD. */
   addedAt: string;
   visibleTo: DocVisibility;
-  /**
-   * The required document this is, like "Passport". Required documents are
-   * encrypted and only organizers can open them.
-   */
-  requirement?: string;
-  /** Set while a member's report is waiting for review. */
-  report?: { by: string; reason: string };
+  /** A member reported it, and that hasn't been reviewed yet. */
+  reported: boolean;
 }
 
 export interface DocSettings {
   /** Members can upload their own passports and tickets. */
   membersCanUpload: boolean;
-  /** Who sees a new upload unless the uploader picks otherwise. */
+  /** Who sees a new upload unless an organizer picks otherwise. */
   defaultVisibility: DocVisibility;
-  /** Documents every member going must upload, like "Passport". */
+  /** Types of document every member must upload, like "PASSPORT". */
   required: string[];
 }
 
+/** Who has uploaded a required document, of everyone who hasn't declined. */
+export interface Requirement {
+  docType: string;
+  /** Member ids. */
+  uploaded: string[];
+  missing: string[];
+}
+
 export interface DocRequest {
-  requirement: string;
+  docType: string;
   memberId: string;
   at: string;
 }
@@ -235,36 +331,65 @@ export interface DocRequest {
 export interface ChecklistItem {
   id: string;
   text: string;
-  /** "everyone" packs their own; "shared" is one person bringing it for all. */
-  kind: "everyone" | "shared";
-  /** Shared items: who's bringing it. */
+  /** Who's bringing it; without one, anyone can tick it off. */
   assigneeId?: string;
-  /** Shared items: it's packed. */
-  done?: boolean;
-  /** Everyone items: members who've ticked it off in the app. */
-  packedBy: string[];
+  done: boolean;
+}
+
+/** A list from BRDRS that can be added to a trip's checklist. */
+export interface ChecklistTemplate {
+  id: string;
+  title: string;
+  description?: string;
+  /** How many items it has. */
+  items: number;
 }
 
 /* ---------- Settlement ---------- */
 
 export type LeftoverChoice = "refund" | "keep";
 
-export interface SettlementState {
-  /** What happens to money left in the wallet when the trip closes. */
-  leftover: LeftoverChoice;
-  /** Set once the trip is closed and statements are sent. */
-  closedAt: string | null;
-  /** Naira that was left in the wallet at close. */
-  leftoverAtClose?: number;
+export interface Debt {
+  /** Names: the backend doesn't say which members they are. */
+  from: string;
+  to: string;
+  amount: number;
+  /** Splits between the two of them, or the rest of their wallet share. */
+  reason: "splits" | "share";
+}
+
+/** The backend's figures for closing a trip. */
+export interface Settlement {
+  /** The trip has ended, by the backend's clock, or is already closed. */
+  ready: boolean;
+  bookings: { count: number; spent: number };
+  /** Payments out of the wallet, and how many have a receipt. */
+  receipts: { attached: number; total: number };
+  debts: Debt[];
+  leftover: {
+    /** What's still in the wallet. */
+    amount: number;
+    /** What each person who paid in gets back. */
+    perMember: number;
+    recipients: number;
+    /** What happened to it; null until the trip is closed. */
+    choice: LeftoverChoice | null;
+  };
+  totals: {
+    spent: number;
+    perPerson: number;
+    /** Other currencies people paid in. */
+    abroad: Currency[];
+  };
 }
 
 export interface LedgerSettings {
   defaultMethod: SplitMethod;
   /** How long people have to pay back a split. */
   payBackHours: number;
-  /** Remind people who owe every 3 days. */
-  autoNudge: boolean;
-  /** Pay back from the BRDRS Wallet or Card in one tap. */
+  /** Organizers can nudge people who owe. */
+  allowNudges: boolean;
+  /** Pay back from the BRDRS Wallet; otherwise the payer confirms it. */
   instantSettle: boolean;
 }
 
@@ -343,4 +468,3 @@ export interface Poll {
 }
 
 export type ReminderChannel = "push" | "sms" | "email";
-export type ReminderCadence = "once" | "until-paid";

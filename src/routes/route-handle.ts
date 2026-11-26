@@ -1,6 +1,6 @@
 import { useMatches } from "react-router-dom";
 import { SECTION_LABELS, tripPath } from "@/config/navigation";
-import type { Trip } from "@/types/trip";
+import type { TripBasics } from "@/types/trip";
 
 export interface Crumb {
   label: string;
@@ -9,11 +9,11 @@ export interface Crumb {
 
 /** Per-route data the top bar reads: breadcrumbs and what search looks in. */
 export interface RouteHandle {
-  crumbs: (trip: Trip | undefined, section?: string) => Crumb[];
+  crumbs: (trip: TripBasics | undefined, section?: string) => Crumb[];
   search: {
     placeholder: string;
     /** Page that filters by `?q=`. Elsewhere, Enter goes there. */
-    path: (trip: Trip | undefined) => string;
+    path: (trip: TripBasics | undefined) => string;
   };
 }
 
@@ -33,7 +33,7 @@ const searchLedger: RouteHandle["search"] = {
   path: (trip) => (trip ? tripPath(trip.id, "splits") : "/trips"),
 };
 
-const tripCrumbs = (trip: Trip | undefined, label: string): Crumb[] => [
+const tripCrumbs = (trip: TripBasics | undefined, label: string): Crumb[] => [
   { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
   { label },
 ];
@@ -50,6 +50,10 @@ export const handles = {
   overview: {
     crumbs: (trip) => [{ label: trip?.name ?? "Trip" }],
     search: { ...searchMembers, placeholder: "Search members, bookings…" },
+  },
+  editDraft: {
+    crumbs: (trip) => tripCrumbs(trip, "Edit draft"),
+    search: searchTrips,
   },
   members: {
     crumbs: (trip) => [

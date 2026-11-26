@@ -6,20 +6,21 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { Bell, Menu, Search } from "lucide-react";
-import { CURRENT_USER } from "@/data/mockTrips";
 import { initials } from "@/lib/format";
 import type { RouteHandle } from "@/routes/route-handle";
-import type { Trip } from "@/types/trip";
+import { useAuth } from "@/stores/auth-context";
+import type { TripBasics } from "@/types/trip";
 
 interface TopbarProps {
   handle: RouteHandle | undefined;
-  trip: Trip | undefined;
+  trip: TripBasics | undefined;
   section: string | undefined;
   onOpenMenu: () => void;
 }
 
 export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
   const crumbs = handle?.crumbs(trip, section) ?? [];
+  const name = useAuth().user?.name ?? "";
   return (
     <header className="flex items-center gap-3 border-b border-slate-200 py-4 sm:py-5">
       <button
@@ -71,11 +72,11 @@ export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
       </button>
       <span aria-hidden className="hidden h-6 w-px bg-slate-200 sm:block" />
       <span
-        aria-label={CURRENT_USER.name}
+        aria-label={name}
         role="img"
         className="flex size-10 shrink-0 items-center justify-center rounded-full bg-violet-50 text-sm font-semibold text-violet-600"
       >
-        {initials(CURRENT_USER.name)}
+        {initials(name)}
       </span>
     </header>
   );
@@ -90,7 +91,7 @@ const SearchBox = ({
   trip,
 }: {
   handle: RouteHandle;
-  trip: Trip | undefined;
+  trip: TripBasics | undefined;
 }) => {
   const { pathname } = useLocation();
   const navigate = useNavigate();

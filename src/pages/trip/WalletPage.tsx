@@ -5,37 +5,50 @@ import { Field, inputClass } from "@/components/form/Field";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { StatGroup, type Stat } from "@/components/ui/StatGroup";
 import { Switch } from "@/components/ui/Switch";
+import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
+  cleanAmount,
+  CURRENCY_SYMBOLS,
   daysUntil,
-  formatNaira,
-  groupDigits,
-  onlyDigits,
+  formatMoney,
+  groupAmount,
+  parseAmount,
   parseISODate,
   plural,
+  sameAmount,
   startOfToday,
   toISODate,
 } from "@/lib/format";
 import {
+  customShare,
   installmentProblems,
+  NO_PIN_MESSAGE,
   walletSchema,
   type InstallmentDraft,
   type WalletFormValues,
 } from "@/lib/schemas/money";
 import {
+  canChangeMoney,
   memberOverdue,
   memberOwes,
-  requiredMembers,
+  memberShare,
   tripStats,
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
+import type { AuthUser } from "@/services/session";
+import { useAuth } from "@/stores/auth-context";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
+import { PayInDialog } from "./PayInDialog";
+import { SpendDialog } from "./SpendDialog";
 import { useTripOutlet } from "./trip-outlet";
 
 const MODES = [
@@ -82,7 +95,7 @@ function suggestedSchedule(trip: Trip, perPerson: number): InstallmentDraft[] {
     {
       id: newRowId(),
       label: "Final payment",
-      amount: String(perPerson - half),
+      amount: String(Math.round((perPerson - half) * 100) / 100),
       dueDate: toISODate(final),
     },
   ];
@@ -115,8 +128,6 @@ function initialValues(trip: Trip, start?: SetupStart): WalletFormValues {
         amount: String(i.amount),
         dueDate: i.dueDate,
       })),
-      autoCharge: trip.wallet.autoCharge,
-      autoRemind: trip.wallet.autoRemind,
     };
   }
 
@@ -127,66 +138,125 @@ function initialValues(trip: Trip, start?: SetupStart): WalletFormValues {
     shares: shares(perPerson),
     required,
     schedule: perPerson ? suggestedSchedule(trip, perPerson) : [blankRow()],
-    autoCharge: true,
-    autoRemind: true,
   };
 }
 
-const digits = (value: string) => Number(value) || 0;
+/** Whether the form would save the same thing. Row ids aren't part of it. */
+function sameValues(a: WalletFormValues, b: WalletFormValues) {
+  const comparable = (values: WalletFormValues) =>
+    JSON.stringify({
+      ...values,
+      required: [...values.required].sort(),
+      shares: Object.entries(values.shares).sort(),
+      schedule: values.schedule.map((row) => [
+        row.label,
+        row.amount,
+        row.dueDate,
+      ]),
+    });
+  return comparable(a) === comparable(b);
+}
+
+const amountOf = (value: string) => parseAmount(value) || 0;
+
+/** Why the wallet's plan can't be changed, or null when it can. */
+function lockedReason(trip: Trip) {
+  if (!["draft", "collecting"].includes(trip.status)) {
+    return `This trip is ${trip.status}, so its wallet can't be changed.`;
+  }
+  if (!canChangeMoney(trip)) {
+    return "Only the organizer can change the group wallet.";
+  }
+  return null;
+}
 
 /** Stats from the saved trip, not the draft. */
 function walletStats(trip: Trip): Stat[] {
   const stats = tripStats(trip);
-  if (!trip.wallet) {
-    return [
-      { label: "Collected", value: formatNaira(stats.collected), hint: "—" },
-      { label: "Target", value: "Not set", hint: "—" },
-      { label: "Spent on bookings", value: formatNaira(0), hint: "—" },
-      { label: "Available", value: formatNaira(trip.walletBalance), hint: "—" },
-    ];
-  }
-  const required = requiredMembers(trip).length;
-  const spent = Math.max(0, stats.collected - trip.walletBalance);
-  const bookings =
-    trip.plans.filter((p) => p.status === "locked").length +
-    trip.splits.filter((s) => s.fromWallet).length;
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const splits = trip.splits.filter((s) => s.fromWallet).length;
+  const spentOn = [
+    trip.walletBookings ? plural(trip.walletBookings, "booking") : null,
+    splits ? plural(splits, "split") : null,
+  ].filter(Boolean);
   return [
     {
       label: "Collected",
-      value: formatNaira(stats.collected),
-      hint: `${stats.collectedPercent}% of target`,
+      value: money(stats.collected),
+      hint: trip.wallet ? `${stats.collectedPercent}% of target` : "—",
     },
     {
       label: "Target",
-      value: formatNaira(stats.target),
-      hint: plural(required, "person", "people"),
+      value: trip.wallet ? money(stats.target) : "Not set",
+      hint: trip.wallet
+        ? plural(
+            trip.members.filter((m) => !m.exempt).length,
+            "person",
+            "people",
+          )
+        : "—",
     },
     {
-      label: "Spent on bookings",
-      value: formatNaira(spent),
-      hint: plural(bookings, "booking"),
+      label: "Spent",
+      value: money(trip.walletSpent),
+      hint: spentOn.join(", ") || "Nothing yet",
     },
     {
       label: "Available",
-      value: formatNaira(trip.walletBalance),
-      hint: trip.walletBalance > 0 ? "Ready to spend" : "Nothing to spend",
-      hintTone: trip.walletBalance > 0 ? "positive" : "muted",
+      value: money(trip.walletBalance),
+      hint: trip.walletFrozen
+        ? "Frozen"
+        : trip.walletBalance > 0
+          ? "Ready to spend"
+          : "Nothing to spend",
+      hintTone: trip.walletFrozen
+        ? "danger"
+        : trip.walletBalance > 0
+          ? "positive"
+          : "muted",
     },
   ];
 }
 
+const FrozenNotice = ({ trip }: { trip: Trip }) =>
+  trip.walletFrozen ? (
+    <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+      This wallet is frozen while BRDRS support reviews it. No money can go in
+      or out until they're done.
+    </p>
+  ) : null;
+
 export const WalletPage = () => {
   const trip = useTripOutlet();
   const [start, setStart] = useState<SetupStart | null>(null);
+  const [saved, setSaved] = useState<{ text: string; count: number }>({
+    text: "",
+    count: 0,
+  });
+
+  useEffect(() => {
+    if (!saved.text) return;
+    const timer = setTimeout(
+      () => setSaved((current) => ({ ...current, text: "" })),
+      3000,
+    );
+    return () => clearTimeout(timer);
+  }, [saved]);
 
   if (!trip.wallet && !start) {
     return <WalletEmpty trip={trip} onStart={setStart} />;
   }
   return (
     <WalletForm
-      key={`${trip.id}-${start}`}
+      // A new form after each save, filled in from what was saved.
+      key={`${trip.id}-${saved.count}`}
       trip={trip}
       start={start ?? undefined}
+      notice={saved.text}
+      onSaved={(text) => {
+        setStart(null);
+        setSaved(({ count }) => ({ text, count: count + 1 }));
+      }}
       onCancel={() => setStart(null)}
     />
   );
@@ -195,35 +265,45 @@ export const WalletPage = () => {
 const WalletForm = ({
   trip,
   start,
+  notice,
+  onSaved,
   onCancel,
 }: {
   trip: Trip;
   start?: SetupStart;
+  /** Says the last save worked. */
+  notice: string;
+  onSaved: (notice: string) => void;
   onCancel: () => void;
 }) => {
-  const { saveWallet, setAutoCharge } = useTrips();
-  const { values, errors, setValue, validate } = useZodForm<WalletFormValues>(
-    initialValues(trip, start),
-  );
-  const [saved, setSaved] = useState<string | null>(null);
+  const { saveWallet } = useTrips();
+  const { pending, error, run } = useAction();
+  const latest = initialValues(trip, start);
+  const [base, setBase] = useState(latest);
+  const { values, errors, setValue, setValues, validate } =
+    useZodForm<WalletFormValues>(latest);
+
+  // Follow changes made elsewhere, unless there are edits here to lose.
+  if (!sameValues(base, latest)) {
+    if (sameValues(values, base)) setValues(latest);
+    setBase(latest);
+  }
+
   const settingUp = !trip.wallet;
-  const dirty =
-    settingUp || JSON.stringify(values) !== JSON.stringify(initialValues(trip));
+  const locked = lockedReason(trip);
+  const dirty = settingUp || !sameValues(values, latest);
 
-  useEffect(() => {
-    if (!saved) return;
-    const timer = setTimeout(() => setSaved(null), 3000);
-    return () => clearTimeout(timer);
-  }, [saved]);
-
-  const submit = () => {
+  const submit = async () => {
     const data = validate(walletSchema(trip));
     if (!data) return;
-    saveWallet(trip.id, data);
-    setSaved(settingUp ? "Wallet set up" : "Changes saved");
+    const done = await run(
+      () => saveWallet(trip, data),
+      settingUp
+        ? "We couldn't set up the wallet. Try again."
+        : "We couldn't save every change. Check them and try again.",
+    );
+    if (done) onSaved(settingUp ? "Wallet set up" : "Changes saved");
   };
-
-  const autoChargeOn = trip.wallet?.autoCharge ?? false;
 
   return (
     <div className="flex flex-col gap-6">
@@ -232,55 +312,65 @@ const WalletForm = ({
         description="Contribution amounts, deadlines and who pays in"
         actions={
           <>
-            <span role="status" className="text-sm text-green-700">
-              {saved ?? ""}
+            <span
+              role="status"
+              className={notice ? "text-sm text-green-700" : "sr-only"}
+            >
+              {notice}
             </span>
-            {settingUp ? (
-              <Button variant="outline" onClick={onCancel}>
+            {settingUp && (
+              <Button variant="outline" disabled={pending} onClick={onCancel}>
                 Cancel
               </Button>
-            ) : (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setAutoCharge(trip.id, !autoChargeOn);
-                  setValue("autoCharge", !autoChargeOn);
-                }}
-              >
-                {autoChargeOn ? "Pause auto-charge" : "Resume auto-charge"}
-              </Button>
             )}
-            <Button type="submit" form="wallet-form" disabled={!dirty}>
+            <Button
+              type="submit"
+              form="wallet-form"
+              disabled={!dirty || !!locked}
+              isLoading={pending}
+            >
               {settingUp ? "Save wallet" : "Save changes"}
             </Button>
           </>
         }
       />
 
+      <FrozenNotice trip={trip} />
+      {locked && (
+        <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
+          {locked}
+        </p>
+      )}
+      <FormAlert message={error} />
+
       <StatGroup stats={walletStats(trip)} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         <form
           id="wallet-form"
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            submit();
+            void submit();
           }}
         >
-          <ContributionsCard
-            trip={trip}
-            values={values}
-            errors={errors}
-            setValue={setValue}
-          />
+          <fieldset disabled={!!locked || pending} className="min-w-0">
+            <ContributionsCard
+              trip={trip}
+              values={values}
+              errors={errors}
+              setValue={setValue}
+            />
+          </fieldset>
         </form>
 
         <div className="flex flex-col gap-5">
+          {trip.wallet && <YourShareCard trip={trip} />}
           <WhoPaysCard
             trip={trip}
             required={values.required}
             error={errors.required}
+            disabled={!!locked || pending}
             onChange={(ids) => setValue("required", ids)}
           />
           {trip.wallet && <SpendingRules trip={trip} />}
@@ -307,21 +397,25 @@ const ContributionsCard = ({
   setValue: SetValue;
 }) => {
   const custom = values.mode === "custom";
-  const perPerson = digits(values.perPerson);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const symbol = CURRENCY_SYMBOLS[trip.currency];
+  const perPerson = amountOf(values.perPerson);
   const requiredPeople = trip.members.filter((m) =>
     values.required.includes(m.id),
   );
-  const target = custom
-    ? requiredPeople.reduce(
-        (sum, m) => sum + digits(values.shares[m.id] ?? ""),
-        0,
-      )
-    : perPerson * requiredPeople.length;
-  const scheduleTotal = values.schedule.reduce(
-    (sum, row) => sum + digits(row.amount),
+  // The target counts everyone who'd have to pay if they came.
+  const undecided = trip.members.filter((m) => m.rsvp !== "going" && !m.exempt);
+  const target = [...requiredPeople, ...undecided].reduce(
+    (sum, m) => sum + (custom ? customShare(m, values) || 0 : perPerson),
     0,
   );
-  const adds = scheduleTotal === perPerson && perPerson > 0;
+  const scheduleTotal = values.schedule.reduce(
+    (sum, row) => sum + amountOf(row.amount),
+    0,
+  );
+  const adds = sameAmount(scheduleTotal, perPerson) && perPerson > 0;
+  // With custom shares it's saved as a trip setting, which is the organizer's.
+  const fixedShare = custom && trip.myRole !== "organizer";
 
   const setRow = (id: string, patch: Partial<InstallmentDraft>) =>
     setValue(
@@ -351,7 +445,9 @@ const ContributionsCard = ({
             label={custom ? "Standard share" : "Per person"}
             hint={
               custom
-                ? "The schedule is written for this amount and scales to each share"
+                ? fixedShare
+                  ? "Only the organizer can change this"
+                  : "The schedule is written for this amount and scales to each share"
                 : undefined
             }
             error={errors.perPerson}
@@ -360,20 +456,28 @@ const ContributionsCard = ({
               <AffixInput
                 {...control}
                 data-field="perPerson"
-                prefix="₦"
-                inputMode="numeric"
+                prefix={symbol}
+                inputMode="decimal"
                 placeholder="200,000"
-                value={groupDigits(values.perPerson)}
-                onChange={(v) => setValue("perPerson", onlyDigits(v))}
+                readOnly={fixedShare}
+                value={groupAmount(values.perPerson)}
+                onChange={(v) => setValue("perPerson", cleanAmount(v))}
               />
             )}
           </Field>
-          <Field label="Wallet target">
+          <Field
+            label="Wallet target"
+            hint={
+              undecided.length
+                ? `Includes ${plural(undecided.length, "person", "people")} who ${undecided.length === 1 ? "hasn't" : "haven't"} said they're going`
+                : undefined
+            }
+          >
             {(control) => (
               <input
                 {...control}
                 readOnly
-                value={`${formatNaira(target)} · ${requiredPeople.length} required`}
+                value={`${money(target)} · ${plural(requiredPeople.length + undecided.length, "person", "people")}`}
                 className={cn(inputClass, "bg-slate-50 text-slate-700")}
               />
             )}
@@ -399,14 +503,14 @@ const ContributionsCard = ({
                     <AffixInput
                       id={`share-${member.id}`}
                       data-field={index === 0 ? "shares" : undefined}
-                      prefix="₦"
-                      inputMode="numeric"
+                      prefix={symbol}
+                      inputMode="decimal"
                       placeholder="200,000"
-                      value={groupDigits(values.shares[member.id] ?? "")}
+                      value={groupAmount(values.shares[member.id] ?? "")}
                       onChange={(v) =>
                         setValue("shares", {
                           ...values.shares,
-                          [member.id]: onlyDigits(v),
+                          [member.id]: cleanAmount(v),
                         })
                       }
                     />
@@ -440,11 +544,9 @@ const ContributionsCard = ({
                 adds ? "text-green-700" : "text-amber-700",
               )}
             >
-              {adds
-                ? `Adds up to ${formatNaira(scheduleTotal)}`
-                : perPerson
-                  ? `Adds up to ${formatNaira(scheduleTotal)} of ${formatNaira(perPerson)}`
-                  : `Adds up to ${formatNaira(scheduleTotal)}`}
+              {adds || !perPerson
+                ? `Adds up to ${money(scheduleTotal)}`
+                : `Adds up to ${money(scheduleTotal)} of ${money(perPerson)}`}
             </p>
           </div>
 
@@ -482,12 +584,12 @@ const ContributionsCard = ({
                     <AffixInput
                       aria-label={`Installment ${n} amount`}
                       aria-invalid={problems?.amount || undefined}
-                      prefix="₦"
-                      inputMode="numeric"
+                      prefix={symbol}
+                      inputMode="decimal"
                       placeholder="100,000"
-                      value={groupDigits(row.amount)}
+                      value={groupAmount(row.amount)}
                       onChange={(v) =>
-                        setRow(row.id, { amount: onlyDigits(v) })
+                        setRow(row.id, { amount: cleanAmount(v) })
                       }
                     />
                   </div>
@@ -541,18 +643,19 @@ const ContributionsCard = ({
           </div>
         </fieldset>
 
+        {/* The backend saves these settings but doesn't act on them yet. */}
         <div className="flex flex-col gap-4 border-t border-slate-200 pt-5">
           <ToggleRow
             label="Auto-charge on due dates"
-            description="From each member's BRDRS Wallet, then Card. Failed charges retry for 3 days."
-            checked={values.autoCharge}
-            onChange={(v) => setValue("autoCharge", v)}
+            description="Coming soon: charges each member's BRDRS Wallet, then Card"
+            checked={false}
+            disabled
           />
           <ToggleRow
             label="Automatic reminders"
-            description="3 days before, on the due date, then every 3 days until paid"
-            checked={values.autoRemind}
-            onChange={(v) => setValue("autoRemind", v)}
+            description="Coming soon: 3 days before, on the due date, then until paid"
+            checked={false}
+            disabled
           />
         </div>
       </div>
@@ -578,7 +681,9 @@ function paySubtitle(trip: Trip, member: Member, required: boolean) {
     return { text: [role, "not required to pay"].filter(Boolean).join(" · ") };
   }
   const left = memberOwes(trip, member);
-  const status = left ? `${formatNaira(left)} left` : "paid in full";
+  const status = left
+    ? `${formatMoney(left, trip.currency)} left`
+    : "paid in full";
   return {
     text: [role, status].filter(Boolean).join(" · "),
     overdue: memberOverdue(trip, member) > 0,
@@ -589,11 +694,13 @@ const WhoPaysCard = ({
   trip,
   required,
   error,
+  disabled,
   onChange,
 }: {
   trip: Trip;
   required: string[];
   error?: string;
+  disabled: boolean;
   onChange: (ids: string[]) => void;
 }) => (
   <SectionCard
@@ -609,6 +716,11 @@ const WhoPaysCard = ({
           const on = going && required.includes(member.id);
           const subtitle = paySubtitle(trip, member, on);
           const name = member.isYou ? `${member.name} (you)` : member.name;
+          const fixed = !going
+            ? "Only people going can be asked to pay"
+            : member.role === "organizer"
+              ? "The organizer always pays in"
+              : undefined;
           return (
             <li key={member.id} className="flex items-center gap-3">
               <Avatar
@@ -628,10 +740,8 @@ const WhoPaysCard = ({
               <Switch
                 data-field={index === 0 ? "required" : undefined}
                 checked={on}
-                disabled={!going}
-                title={
-                  going ? undefined : "Only people going can be asked to pay"
-                }
+                disabled={disabled || !!fixed}
+                title={fixed}
                 aria-label={`${member.name} must pay in`}
                 onCheckedChange={(next) =>
                   onChange(
@@ -661,23 +771,160 @@ const WhoPaysCard = ({
   </SectionCard>
 );
 
+/** Says what was just done, until something else is. */
+const Notice = ({ text }: { text: string }) => (
+  <p role="status" className={text ? "mt-3 text-sm text-green-700" : "sr-only"}>
+    {text}
+  </p>
+);
+
+/** Why you can't pay in right now, or null when you can. */
+function payInBlocked(trip: Trip, you: Member, user: AuthUser | null) {
+  if (you.rsvp === "declined") return "You've said you're not going.";
+  if (!memberOwes(trip, you)) {
+    return you.rsvp === "going" && !you.exempt
+      ? null
+      : "You don't have a share to pay.";
+  }
+  if (trip.walletFrozen)
+    return "The wallet is frozen, so it can't take payments.";
+  if (trip.status === "draft") {
+    return "Payments open once the trip is published.";
+  }
+  if (trip.status !== "collecting") {
+    return `This trip is ${trip.status}, so it isn't taking payments.`;
+  }
+  if (user?.hasTransactionPin === false) return NO_PIN_MESSAGE;
+  return null;
+}
+
+/** What you owe the wallet yourself, and where you pay it. */
+const YourShareCard = ({ trip }: { trip: Trip }) => {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const you = trip.members.find((m) => m.isYou);
+  if (!you) return null;
+
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const owes = memberOwes(trip, you);
+  const overdue = memberOverdue(trip, you);
+  const blocked = payInBlocked(trip, you, user);
+  const paidUp = !owes && !blocked;
+  const rows = [
+    { label: "Your share", value: money(memberShare(trip, you)) },
+    { label: "Paid in", value: money(you.paid) },
+    {
+      label: overdue ? "Left to pay · overdue" : "Left to pay",
+      value: money(owes),
+      danger: overdue > 0,
+    },
+  ];
+
+  return (
+    <SectionCard
+      title="Your share"
+      action={
+        paidUp ? (
+          <Badge tone="success">Paid in full</Badge>
+        ) : (
+          <Button
+            size="sm"
+            disabled={!!blocked}
+            onClick={() => {
+              setNotice("");
+              setOpen(true);
+            }}
+          >
+            Pay in
+          </Button>
+        )
+      }
+    >
+      <dl className="flex flex-col gap-2.5 text-sm">
+        {rows.map((row) => (
+          <div key={row.label} className="flex justify-between gap-3">
+            <dt className={row.danger ? "text-red-600" : "text-slate-500"}>
+              {row.label}
+            </dt>
+            <dd className="text-right tabular-nums text-slate-900">
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {blocked && (
+        <p className="mt-3 text-xs text-pretty text-slate-500">{blocked}</p>
+      )}
+      <Notice text={notice} />
+      <PayInDialog
+        trip={trip}
+        you={you}
+        open={open}
+        onOpenChange={setOpen}
+        onPaid={setNotice}
+      />
+    </SectionCard>
+  );
+};
+
+/** Why you can't spend from the wallet right now, or null when you can. */
+function spendBlocked(trip: Trip) {
+  if (trip.walletFrozen) return "The wallet is frozen";
+  if (trip.status === "settled" || trip.status === "cancelled") {
+    return `This trip is ${trip.status}`;
+  }
+  if (trip.walletBalance <= 0) return "There's nothing in the wallet yet";
+  return null;
+}
+
 const SpendingRules = ({ trip }: { trip: Trip }) => {
-  const limit = trip.wallet?.coOrganizerSpendLimit ?? 0;
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
+  const blocked = spendBlocked(trip);
+  const limit = trip.wallet?.coOrganizerSpendLimit ?? null;
   const rows = [
     {
-      label: "You approve bookings above",
-      value: trip.approvalThreshold
-        ? formatNaira(trip.approvalThreshold)
-        : "Every booking",
+      label:
+        trip.myRole === "organizer"
+          ? "You approve bookings above"
+          : "The organizer approves bookings above",
+      value:
+        trip.approvalThreshold === null
+          ? "Not set"
+          : trip.approvalThreshold
+            ? formatMoney(trip.approvalThreshold, trip.currency)
+            : "Every booking",
     },
     {
       label: "Co-organizers can spend up to",
-      value: limit ? formatNaira(limit) : "Nothing",
+      value:
+        limit === null
+          ? "No limit"
+          : limit
+            ? formatMoney(limit, trip.currency)
+            : "Nothing",
     },
     { label: "Currencies accepted", value: trip.currencies.join(", ") },
   ];
   return (
-    <SectionCard title="Spending rules">
+    <SectionCard
+      title="Spending rules"
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!!blocked}
+          title={blocked ?? undefined}
+          onClick={() => {
+            setNotice("");
+            setOpen(true);
+          }}
+        >
+          Record a spend
+        </Button>
+      }
+    >
       <dl className="flex flex-col gap-2.5 text-sm">
         {rows.map((row) => (
           <div key={row.label} className="flex justify-between gap-3">
@@ -688,22 +935,34 @@ const SpendingRules = ({ trip }: { trip: Trip }) => {
           </div>
         ))}
       </dl>
+      {blocked && (
+        <p className="mt-3 text-xs text-slate-500">
+          {blocked}, so nothing can be spent from it.
+        </p>
+      )}
+      <Notice text={notice} />
+      <SpendDialog
+        trip={trip}
+        open={open}
+        onOpenChange={setOpen}
+        onRecorded={setNotice}
+      />
     </SectionCard>
   );
 };
 
-const INFO_CARDS = [
+const infoCards = (trip: Trip) => [
   {
     title: "One shared pot",
     text: "Everyone pays into the trip wallet. You book from it, so nobody fronts money.",
   },
   {
     title: "Pay on a schedule",
-    text: "Split the share into a deposit and installments. Auto-charge from BRDRS Wallet or Card.",
+    text: "Split the share into a deposit and installments, each with its own due date.",
   },
   {
     title: "Any currency",
-    text: "Members abroad pay in GHS, GBP or USD. It converts to NGN instantly.",
+    text: `Members pay from their wallet in any currency you accept. It converts to ${trip.currency} instantly.`,
   },
 ];
 
@@ -714,13 +973,16 @@ const WalletEmpty = ({
   trip: Trip;
   onStart: (start: SetupStart) => void;
 }) => {
+  const locked = lockedReason(trip);
   const tooLate = !!trip.startDate && daysUntil(trip.startDate) <= 0;
+  const blocked = !!locked || tooLate;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Group wallet"
         description="Pool money for bookings and shared costs"
       />
+      <FrozenNotice trip={trip} />
       <StatGroup stats={walletStats(trip)} />
 
       <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-16 text-center sm:py-20">
@@ -731,28 +993,30 @@ const WalletEmpty = ({
           Set up the group wallet
         </h2>
         <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
-          {tooLate
-            ? "This trip has already started, so there's no time left for a payment schedule."
-            : "Choose how much each person pays and when. Members pay from their BRDRS Wallet or Card, in their own currency."}
+          {locked ??
+            (tooLate
+              ? "This trip has already started, so there's no time left for a payment schedule."
+              : "Choose how much each person pays and when. Members pay from their BRDRS Wallet, in their own currency.")}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Button disabled={tooLate} onClick={() => onStart("blank")}>
+          <Button disabled={blocked} onClick={() => onStart("blank")}>
             Set up wallet
           </Button>
           {trip.budgetPerPerson > 0 && (
             <Button
               variant="outline"
-              disabled={tooLate}
+              disabled={blocked}
               onClick={() => onStart("budget")}
             >
-              Use trip budget · {formatNaira(trip.budgetPerPerson)} each
+              Use trip budget ·{" "}
+              {formatMoney(trip.budgetPerPerson, trip.currency)} each
             </Button>
           )}
         </div>
       </section>
 
       <ul className="grid gap-5 md:grid-cols-3">
-        {INFO_CARDS.map((card) => (
+        {infoCards(trip).map((card) => (
           <li
             key={card.title}
             className="rounded-xl border border-slate-200 p-5"

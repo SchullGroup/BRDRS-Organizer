@@ -7,11 +7,13 @@ import {
 } from "react-router-dom";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/Input";
 import { useZodForm } from "@/hooks/useZodForm";
 import { MIN_PASSWORD, resetPasswordSchema } from "@/lib/schemas/auth";
-import { AuthError, authService } from "@/services/auth";
-import { AuthCard, FormAlert, PasswordInput } from "./AuthCard";
+import { errorMessage } from "@/services/api/client";
+import { authService } from "@/services/auth";
+import { AuthCard, PasswordInput } from "./AuthCard";
 import type { ResetLocationState } from "./ForgotPasswordPage";
 
 export const ResetPasswordPage = () => {
@@ -35,14 +37,17 @@ export const ResetPasswordPage = () => {
     setFailure("");
     setIsSubmitting(true);
     try {
-      const response = await authService.resetPasswordWithOtp(data);
-      const state: AuthLocationState = { notice: response.message };
+      await authService.resetPasswordWithOtp(data);
+      const state: AuthLocationState = {
+        notice: "Password changed. Sign in with your new password.",
+      };
       navigate("/login", { replace: true, state });
     } catch (error) {
       setFailure(
-        error instanceof AuthError
-          ? error.message
-          : "We couldn't reset your password. Try again in a moment.",
+        errorMessage(
+          error,
+          "We couldn't reset your password. Try again in a moment.",
+        ),
       );
       setIsSubmitting(false);
     }

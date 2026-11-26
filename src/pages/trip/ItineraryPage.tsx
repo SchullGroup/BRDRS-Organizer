@@ -78,7 +78,7 @@ function bookingLabel(trip: Trip, plan: Plan) {
       : "Poll";
   }
   if (status === "needs-approval") {
-    return `Over ${formatNairaShort(trip.approvalThreshold)} limit`;
+    return `Over ${formatNairaShort(trip.approvalThreshold ?? 0)} limit`;
   }
   return plan.bookingRef ?? "—";
 }

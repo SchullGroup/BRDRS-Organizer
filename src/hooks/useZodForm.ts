@@ -38,7 +38,7 @@ export function useZodForm<V extends object>(initial: V) {
     return null;
   };
 
-  return { values, errors, setValue, validate };
+  return { values, errors, setValue, setValues, validate };
 }
 
 /** Moves focus to the first field, in page order, that has an error. */

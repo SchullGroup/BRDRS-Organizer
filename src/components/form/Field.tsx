@@ -73,6 +73,8 @@ interface ChipProps {
   selected: boolean;
   onClick: () => void;
   children: ReactNode;
+  disabled?: boolean;
+  title?: string;
   "data-field"?: string;
 }
 
@@ -82,7 +84,7 @@ export const Chip = ({ selected, children, ...props }: ChipProps) => (
     type="button"
     aria-pressed={selected}
     className={cn(
-      "h-9 cursor-pointer rounded-lg border px-3.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
+      "h-9 cursor-pointer rounded-lg border px-3.5 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50",
       selected
         ? "border-blue-500 bg-blue-50 text-blue-600"
         : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",

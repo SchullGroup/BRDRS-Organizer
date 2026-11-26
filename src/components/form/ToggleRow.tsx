@@ -6,7 +6,8 @@ interface ToggleRowProps {
   label: string;
   description: string;
   checked: boolean;
-  onChange: (checked: boolean) => void;
+  onChange?: (checked: boolean) => void;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -16,6 +17,7 @@ export const ToggleRow = ({
   description,
   checked,
   onChange,
+  disabled,
   className,
 }: ToggleRowProps) => {
   const id = useId();
@@ -31,7 +33,8 @@ export const ToggleRow = ({
       </div>
       <Switch
         checked={checked}
-        onCheckedChange={onChange}
+        disabled={disabled}
+        onCheckedChange={(next) => onChange?.(next)}
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-desc`}
       />

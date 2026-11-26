@@ -247,8 +247,8 @@ const LockForm = ({
               </span>
               {planNeedsApproval(trip, plan) && (
                 <Badge tone="danger" className="hidden sm:inline-flex">
-                  Over {formatNairaShort(trip.approvalThreshold)} limit · you
-                  approve
+                  Over {formatNairaShort(trip.approvalThreshold ?? 0)} limit ·
+                  you approve
                 </Badge>
               )}
               <span className="shrink-0 text-[15px] font-semibold tabular-nums text-slate-900">

@@ -1,20 +1,25 @@
 import { useState, type FormEvent } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/Input";
 import { useZodForm } from "@/hooks/useZodForm";
 import { loginSchema } from "@/lib/schemas/auth";
-import { AuthError } from "@/services/auth";
+import { errorMessage } from "@/services/api/client";
+import { isUnverifiedEmailError } from "@/services/auth";
 import { useAuth } from "@/stores/auth-context";
-import { AuthCard, FormAlert, PasswordInput } from "./AuthCard";
+import { AuthCard, PasswordInput } from "./AuthCard";
+import type { VerifyLocationState } from "./VerifyEmailPage";
 
 export const LoginPage = () => {
   const { login } = useAuth();
   const location = useLocation();
-  const notice = (location.state as AuthLocationState | null)?.notice;
+  const navigate = useNavigate();
+  const state = location.state as AuthLocationState | null;
+  const notice = state?.notice;
   const { values, errors, setValue, validate } = useZodForm({
-    email: "",
+    email: state?.email ?? "",
     password: "",
   });
   const [isLoading, setIsLoading] = useState(false);
@@ -30,10 +35,18 @@ export const LoginPage = () => {
       // Once signed in, GuestRoute sends them on to where they were going.
       await login(data);
     } catch (error) {
+      if (isUnverifiedEmailError(error)) {
+        const next: VerifyLocationState = {
+          message: `Verify your email to sign in. We've sent a new 6-digit code to ${data.email}.`,
+          from: state?.from,
+        };
+        navigate(`/verify-email?email=${encodeURIComponent(data.email)}`, {
+          state: next,
+        });
+        return;
+      }
       setFailure(
-        error instanceof AuthError
-          ? error.message
-          : "We couldn't sign you in. Check your connection and try again.",
+        errorMessage(error, "We couldn't sign you in. Try again in a moment."),
       );
       setIsLoading(false);
     }

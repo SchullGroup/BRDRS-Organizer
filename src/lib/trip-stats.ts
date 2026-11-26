@@ -4,20 +4,26 @@ import type {
   Member,
   Plan,
   PlanStatus,
+  ReadinessItem,
   Trip,
+  TripBasics,
 } from "@/types/trip";
 import {
   daysUntil,
-  formatNaira,
+  formatMoney,
   formatShortDate,
+  formatWeekdayDate,
   plural,
   shortName,
 } from "./format";
 
-export type TripPhase = "draft" | "upcoming" | "ongoing" | "past";
+export type TripPhase = "draft" | "upcoming" | "ongoing" | "past" | "cancelled";
 
-export function tripPhase(trip: Trip): TripPhase {
+type Dated = Pick<TripBasics, "status" | "startDate" | "endDate">;
+
+export function tripPhase(trip: Dated): TripPhase {
   if (trip.status === "draft") return "draft";
+  if (trip.status === "cancelled") return "cancelled";
   if (trip.status === "settled") return "past";
   if (trip.endDate && daysUntil(trip.endDate) < 0) return "past";
   if (trip.startDate && daysUntil(trip.startDate) <= 0) return "ongoing";
@@ -25,29 +31,44 @@ export function tripPhase(trip: Trip): TripPhase {
 }
 
 /** Not over yet: drafts, upcoming and ongoing trips. */
-export const isActiveTrip = (trip: Trip) => tripPhase(trip) !== "past";
+export function isActiveTrip(trip: Dated) {
+  const phase = tripPhase(trip);
+  return phase !== "past" && phase !== "cancelled";
+}
 
-export type InstallmentState = "collected" | "next" | "scheduled";
+export type InstallmentState = "collected" | "overdue" | "next" | "scheduled";
 
-/** Installments due on or before today count as collected. */
-export function installmentStates(schedule: Installment[]) {
-  const sorted = [...schedule].sort((a, b) =>
+/** An installment is collected once everyone going has paid that far. */
+export function installmentStates(trip: Trip) {
+  const payers = requiredMembers(trip).filter((m) => memberShare(trip, m) > 0);
+  const sorted = [...trip.paymentSchedule].sort((a, b) =>
     a.dueDate.localeCompare(b.dueDate),
   );
+  let soFar = 0;
   let nextFound = false;
   return sorted.map((installment) => {
+    soFar += installment.amount;
+    const collected =
+      payers.length > 0 &&
+      payers.every((m) => m.paid >= scaleToShare(trip, m, soFar));
     let state: InstallmentState = "collected";
-    if (daysUntil(installment.dueDate) > 0) {
-      state = nextFound ? "scheduled" : "next";
-      nextFound = true;
+    if (!collected) {
+      if (daysUntil(installment.dueDate) < 0) state = "overdue";
+      else {
+        state = nextFound ? "scheduled" : "next";
+        nextFound = true;
+      }
     }
     return { installment, state };
   });
 }
 
-/** What each member should have paid by today, and the date it fell due. */
+/**
+ * What each member should have paid by now, and the date it fell due. People
+ * have until the end of the due date.
+ */
 function amountDueSoFar(schedule: Installment[]) {
-  const due = schedule.filter((item) => daysUntil(item.dueDate) <= 0);
+  const due = schedule.filter((item) => daysUntil(item.dueDate) < 0);
   const latest = due
     .map((item) => item.dueDate)
     .sort()
@@ -60,10 +81,7 @@ function amountDueSoFar(schedule: Installment[]) {
 
 export function memberShare(trip: Trip, member: Member) {
   if (member.exempt) return 0;
-  if (trip.wallet?.mode === "custom" && member.share !== undefined) {
-    return member.share;
-  }
-  return trip.budgetPerPerson;
+  return member.share ?? trip.budgetPerPerson;
 }
 
 /**
@@ -72,14 +90,9 @@ export function memberShare(trip: Trip, member: Member) {
  */
 function scaleToShare(trip: Trip, member: Member, amount: number) {
   if (!trip.budgetPerPerson) return amount;
-  return Math.round(
-    (amount * memberShare(trip, member)) / trip.budgetPerPerson,
-  );
+  const scaled = (amount * memberShare(trip, member)) / trip.budgetPerPerson;
+  return Math.round(scaled * 100) / 100;
 }
-
-/** When the last installment fell due, if one has. */
-export const lastDueDate = (trip: Trip) =>
-  amountDueSoFar(trip.paymentSchedule).dueDate;
 
 export function memberOverdue(trip: Trip, member: Member) {
   if (member.rsvp !== "going" || member.exempt) return 0;
@@ -87,35 +100,19 @@ export function memberOverdue(trip: Trip, member: Member) {
   return Math.max(0, scaleToShare(trip, member, amount) - member.paid);
 }
 
-/** The next upcoming installment this member still owes money toward. */
-export function memberNextDue(trip: Trip, member: Member) {
-  if (member.rsvp !== "going" || member.exempt) return null;
-  const sorted = [...trip.paymentSchedule].sort((a, b) =>
-    a.dueDate.localeCompare(b.dueDate),
-  );
-  let cumulative = 0;
-  for (const item of sorted) {
-    cumulative += item.amount;
-    const owed = scaleToShare(trip, member, cumulative) - member.paid;
-    if (owed > 0 && daysUntil(item.dueDate) > 0) {
-      return {
-        amount: Math.min(owed, scaleToShare(trip, member, item.amount)),
-        dueDate: item.dueDate,
-      };
-    }
-  }
-  return null;
-}
-
 /** Members the wallet expects money from: going and not excused. */
 export const requiredMembers = (trip: Trip) =>
   trip.members.filter((m) => m.rsvp === "going" && !m.exempt);
+
+export const canChangeMoney = (trip: Trip) =>
+  trip.myRole === "organizer" || trip.coOrganizersEditMoney;
 
 export function tripStats(trip: Trip) {
   const going = trip.members.filter((m) => m.rsvp === "going");
   const count = (rsvp: Member["rsvp"]) =>
     trip.members.filter((m) => m.rsvp === rsvp).length;
-  const target = going.reduce((sum, m) => sum + memberShare(trip, m), 0);
+  // Everyone's share, whatever their RSVP: how the backend counts it too.
+  const target = trip.members.reduce((sum, m) => sum + memberShare(trip, m), 0);
   const collected = trip.members.reduce((sum, m) => sum + m.paid, 0);
   const overdueMembers = trip.members.filter((m) => memberOverdue(trip, m) > 0);
 
@@ -141,24 +138,23 @@ export function tripActionItems(trip: Trip): ActionItem[] {
   const requests = trip.joinRequests;
   const ended = tripPhase(trip) === "past";
 
-  if (ended && !trip.settlement.closedAt && trip.status !== "draft") {
+  if (ended && !trip.settledAt && trip.status !== "draft") {
     items.push({
       id: "settle",
       title: "Trip ended · close it out",
-      detail: "Settle balances and send everyone their statement",
+      detail: "Refund what's left and tell everyone it's settled",
       tone: "warning",
       to: "settlement",
     });
   }
 
   const reported = trip.documents.flatMap((doc): ActionItem[] => {
-    if (!doc.report) return [];
-    const by = trip.members.find((m) => m.id === doc.report?.by);
+    if (!doc.reported) return [];
     return [
       {
         id: `doc-reported-${doc.id}`,
         title: "Document reported",
-        detail: `${doc.name}${by ? ` · by ${shortName(by.name)}` : ""}`,
+        detail: doc.name,
         tone: "danger",
         to: "docs",
       },
@@ -185,9 +181,8 @@ export function tripActionItems(trip: Trip): ActionItem[] {
   for (const member of ended ? [] : trip.members) {
     const overdue = memberOverdue(trip, member);
     if (!overdue) continue;
-    const parts = [formatNaira(overdue)];
+    const parts = [formatMoney(overdue, trip.currency)];
     if (dueDate) parts.push(`due ${formatShortDate(dueDate)}`);
-    parts.push(`${plural(member.remindersSent, "reminder")} sent`);
     items.push({
       id: `overdue-${member.id}`,
       title: `${shortName(member.name)} is overdue`,
@@ -210,7 +205,53 @@ export function tripActionItems(trip: Trip): ActionItem[] {
     });
   }
 
-  return [...items, ...reported, ...trip.actionItems];
+  return [...items, ...reported];
+}
+
+/** Checks before locking bookings; none until someone else is on the trip. */
+export function tripReadiness(trip: Trip): ReadinessItem[] {
+  if (trip.members.length <= 1) return [];
+  const stats = tripStats(trip);
+  const rsvps = [
+    `${stats.going} going`,
+    `${stats.maybe} maybe`,
+    `${stats.pending} pending`,
+  ].join(" · ");
+  const deadline = trip.rsvpDeadline
+    ? ` — ${daysUntil(trip.rsvpDeadline) < 0 ? "closed" : "closes"} ${formatWeekdayDate(trip.rsvpDeadline)}`
+    : "";
+
+  const payers = requiredMembers(trip).filter((m) => memberShare(trip, m) > 0);
+  const paid = payers.filter((m) => memberOwes(trip, m) === 0).length;
+  const overdue = stats.overdueMembers;
+  let contributions = "Nobody going has to pay in yet";
+  if (payers.length) {
+    contributions = `${paid} of ${plural(payers.length, "going member")} fully paid`;
+    if (overdue.length === 1) {
+      contributions += ` · ${shortName(overdue[0].name)} is overdue`;
+    } else if (overdue.length) {
+      contributions += ` · ${overdue.length} are overdue`;
+    }
+  }
+
+  return [
+    {
+      id: "rsvps",
+      label: "RSVPs confirmed",
+      detail: rsvps + deadline,
+      state: stats.maybe || stats.pending ? "attention" : "done",
+    },
+    {
+      id: "contributions",
+      label: "Contributions paid",
+      detail: contributions,
+      state: overdue.length
+        ? "blocked"
+        : payers.length && paid === payers.length
+          ? "done"
+          : "attention",
+    },
+  ];
 }
 
 /** What a going member still has to pay of their share. */
@@ -243,7 +284,7 @@ export function planTitle(trip: Trip, plan: Plan) {
 
 export const planNeedsApproval = (trip: Trip, plan: Plan) =>
   plan.status === "held" &&
-  trip.approvalThreshold > 0 &&
+  !!trip.approvalThreshold &&
   plan.pricePerPerson > trip.approvalThreshold;
 
 export const planDisplayStatus = (trip: Trip, plan: Plan): PlanDisplayStatus =>
@@ -265,9 +306,7 @@ export function bookingStats(trip: Trip) {
  * RSVP deadline if no payment is still to come.
  */
 export function autoLockDate(trip: Trip) {
-  const next = installmentStates(trip.paymentSchedule).find(
-    (s) => s.state === "next",
-  );
+  const next = installmentStates(trip).find((s) => s.state === "next");
   if (next) return next.installment.dueDate;
   if (trip.rsvpDeadline && daysUntil(trip.rsvpDeadline) >= 0) {
     return trip.rsvpDeadline;

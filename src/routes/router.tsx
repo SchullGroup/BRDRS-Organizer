@@ -8,9 +8,12 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
+import { VerifyEmailPage } from "@/pages/auth/VerifyEmailPage";
 import { ComingSoonPage } from "@/pages/ComingSoonPage";
+import { JoinTripPage } from "@/pages/join/JoinTripPage";
 import { NotFound } from "@/pages/NotFoundPage";
 import { DocsPage } from "@/pages/trip/docs/DocsPage";
+import { EditDraftPage } from "@/pages/trip/EditDraftPage";
 import { ItineraryPage } from "@/pages/trip/ItineraryPage";
 import { MembersPage } from "@/pages/trip/MembersPage";
 import { MessagesPage } from "@/pages/trip/MessagesPage";
@@ -31,6 +34,7 @@ const router = createBrowserRouter([
       { path: "/login", element: <LoginPage /> },
       { path: "/forgot-password", element: <ForgotPasswordPage /> },
       { path: "/reset-password", element: <ResetPasswordPage /> },
+      { path: "/verify-email", element: <VerifyEmailPage /> },
     ],
   },
   {
@@ -54,6 +58,11 @@ const router = createBrowserRouter([
                 index: true,
                 element: <TripOverviewPage />,
                 handle: handles.overview,
+              },
+              {
+                path: "edit",
+                element: <EditDraftPage />,
+                handle: handles.editDraft,
               },
               {
                 path: "members",
@@ -111,6 +120,8 @@ const router = createBrowserRouter([
       },
     ],
   },
+  // Invite links work whether or not you're signed in.
+  { path: "/join/:code", element: <JoinTripPage /> },
   { path: "*", element: <NotFound /> },
 ]);
 

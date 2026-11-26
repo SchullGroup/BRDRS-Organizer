@@ -5,9 +5,15 @@ const cell = (value: Cell) => {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
+export const toCsv = (rows: Cell[][]) =>
+  rows.map((row) => row.map(cell).join(",")).join("\n");
+
 /** Builds a CSV file from rows and starts the download. */
-export function downloadCsv(filename: string, rows: Cell[][]) {
-  const csv = rows.map((row) => row.map(cell).join(",")).join("\n");
+export const downloadCsv = (filename: string, rows: Cell[][]) =>
+  downloadCsvText(filename, toCsv(rows));
+
+/** Starts the download of a CSV file. */
+export function downloadCsvText(filename: string, csv: string) {
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;

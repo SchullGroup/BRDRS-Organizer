@@ -7,7 +7,6 @@ export interface PaymentReminderValues {
   memberIds: string[];
   channels: ("push" | "sms" | "email")[];
   message: string;
-  cadence: "once" | "until-paid";
 }
 
 export const paymentReminderSchema = z.object({
@@ -20,7 +19,6 @@ export const paymentReminderSchema = z.object({
     .trim()
     .min(20, "Write a message of at least 20 characters")
     .max(480, "Keep the message under 480 characters"),
-  cadence: z.enum(["once", "until-paid"]),
 });
 
 export interface LockBookingsValues {

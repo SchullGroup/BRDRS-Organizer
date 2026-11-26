@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ChevronDown, EllipsisVertical, Users } from "lucide-react";
@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { FormAlert } from "@/components/ui/FormAlert";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,15 +18,18 @@ import { ProgressBar, type ProgressTone } from "@/components/ui/ProgressBar";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { tripPath } from "@/config/navigation";
+import { useAction } from "@/hooks/useAction";
 import { useCopy } from "@/hooks/useCopy";
 import {
   daysUntil,
-  formatNaira,
+  formatMoney,
   formatTimeAgo,
   formatWeekdayDate,
   plural,
 } from "@/lib/format";
+import { hasOpenSplits } from "@/lib/ledger";
 import {
+  canChangeMoney,
   memberOverdue,
   memberOwes,
   memberShare,
@@ -33,8 +37,15 @@ import {
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
-import type { Member, MemberRole, Rsvp, Trip } from "@/types/trip";
+import type {
+  AssignableRole,
+  Member,
+  MemberRole,
+  Rsvp,
+  Trip,
+} from "@/types/trip";
 import { INVITE_HOST, inviteUrl } from "./invite";
+import { InviteDialog } from "./InviteDialog";
 import { PaymentReminderDialog } from "./PaymentReminderDialog";
 import { useTripOutlet } from "./trip-outlet";
 
@@ -52,8 +63,14 @@ const ROLE_LABELS: Record<MemberRole, string> = {
   member: "Member",
   invitee: "Invitee",
 };
-/** Roles an organizer can hand out; there is one organizer. */
-const ASSIGNABLE_ROLES: MemberRole[] = ["co-organizer", "member", "invitee"];
+const ASSIGNABLE_ROLES: AssignableRole[] = ["co-organizer", "member"];
+
+/** Nobody can change the organizer, and you can't change yourself. */
+const isFixed = (member: Member) => member.isYou || member.role === "organizer";
+
+const canChangeRoles = (trip: Trip) => trip.myRole === "organizer";
+
+type RunAction = ReturnType<typeof useAction>["run"];
 
 const RSVP_BADGE: Record<Rsvp, { label: string; tone: BadgeTone }> = {
   going: { label: "Going", tone: "success" },
@@ -72,12 +89,12 @@ function matchesTab(trip: Trip, member: Member, tab: Tab) {
   return true;
 }
 
-function memberSubtitle(member: Member) {
-  if (member.payCurrency && member.payCurrency !== "NGN") {
+function memberSubtitle(trip: Trip, member: Member) {
+  if (member.payCurrency && member.payCurrency !== trip.currency) {
     return `Pays in ${member.payCurrency}`;
   }
   if (member.email) return member.email;
-  if (member.phone) return "Invited by SMS";
+  if (member.phone) return member.phone;
   return "Joined with the invite link";
 }
 
@@ -88,7 +105,17 @@ export const MembersPage = () => {
   const [selected, setSelected] = useState<string[]>([]);
   /** Who the reminder dialog starts with; null while it's closed. */
   const [reminderFor, setReminderFor] = useState<string[] | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const { pending, error, run } = useAction();
+  /** What just happened, like "Invited 3 people"; shown for a few seconds. */
+  const [notice, setNotice] = useState("");
   const invited = trip.members.filter((m) => !m.isYou);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const tab = (TABS.find((t) => t.value === params.get("tab"))?.value ??
     "all") as Tab;
@@ -125,6 +152,12 @@ export const MembersPage = () => {
         description="Invite people, approve requests, manage roles and chase confirmations"
         actions={
           <>
+            <span
+              role="status"
+              className={notice ? "text-sm text-green-700" : "sr-only"}
+            >
+              {notice}
+            </span>
             <Button
               variant="outline"
               disabled={!owing.length && !selectedIds.length}
@@ -141,22 +174,34 @@ export const MembersPage = () => {
             >
               Send reminder
             </Button>
-            <Button>Invite people</Button>
+            <Button onClick={() => setInviting(true)}>Invite people</Button>
           </>
         }
       />
 
-      <div className="grid items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
-        <InviteLinkCard trip={trip} />
+      <FormAlert message={error} />
+
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
+        <InviteLinkCard trip={trip} onInvite={() => setInviting(true)} />
         <RsvpCard trip={trip} />
         <JoinRequestsCard trip={trip} />
       </div>
+
+      <InviteDialog
+        trip={trip}
+        open={inviting}
+        onOpenChange={setInviting}
+        onInvited={setNotice}
+      />
 
       <PaymentReminderDialog
         trip={trip}
         open={reminderFor !== null}
         onOpenChange={(open) => !open && setReminderFor(null)}
         memberIds={reminderFor ?? []}
+        onSent={(sentTo) =>
+          setNotice(`Reminder sent to ${plural(sentTo, "member")}`)
+        }
       />
 
       {invited.length === 0 ? (
@@ -190,8 +235,20 @@ export const MembersPage = () => {
                 Send reminder
               </Button>
               <DropdownMenu>
-                <DropdownMenuTrigger asChild disabled={!selectedIds.length}>
-                  <Button variant="outline">
+                <DropdownMenuTrigger
+                  asChild
+                  disabled={
+                    !selectedIds.length || !canChangeRoles(trip) || pending
+                  }
+                >
+                  <Button
+                    variant="outline"
+                    title={
+                      canChangeRoles(trip)
+                        ? undefined
+                        : "Only the organizer can change roles"
+                    }
+                  >
                     Change role <ChevronDown className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -199,9 +256,12 @@ export const MembersPage = () => {
                   {ASSIGNABLE_ROLES.map((role) => (
                     <DropdownMenuItem
                       key={role}
-                      onSelect={() => {
-                        setMemberRole(trip.id, selectedIds, role);
-                        setSelected([]);
+                      onSelect={async () => {
+                        const changed = await run(
+                          () => setMemberRole(trip.id, selectedIds, role),
+                          "We couldn't change every role. Try again.",
+                        );
+                        if (changed) setSelected([]);
                       }}
                     >
                       {ROLE_LABELS[role]}
@@ -218,6 +278,8 @@ export const MembersPage = () => {
             selected={selectedIds}
             onSelectedChange={setSelected}
             onRemind={(id) => setReminderFor([id])}
+            busy={pending}
+            run={run}
           />
         </section>
       )}
@@ -249,7 +311,13 @@ const NoOneInvited = ({ trip }: { trip: Trip }) => {
   );
 };
 
-const InviteLinkCard = ({ trip }: { trip: Trip }) => {
+const InviteLinkCard = ({
+  trip,
+  onInvite,
+}: {
+  trip: Trip;
+  onInvite: () => void;
+}) => {
   const { copied, copy } = useCopy();
   const waiting = trip.joinRequests.length;
   return (
@@ -294,8 +362,12 @@ const InviteLinkCard = ({ trip }: { trip: Trip }) => {
         <Button variant="outline" className="flex-1 whitespace-nowrap">
           Add from contacts
         </Button>
-        <Button variant="outline" className="flex-1 whitespace-nowrap">
-          Invite by email or SMS
+        <Button
+          variant="outline"
+          className="flex-1 whitespace-nowrap"
+          onClick={onInvite}
+        >
+          Invite by email
         </Button>
       </div>
     </SectionCard>
@@ -380,6 +452,7 @@ const RsvpCard = ({ trip }: { trip: Trip }) => {
 
 const JoinRequestsCard = ({ trip }: { trip: Trip }) => {
   const { approveJoinRequest, denyJoinRequest } = useTrips();
+  const { pending, error, run } = useAction();
   const requests = trip.joinRequests;
   return (
     <SectionCard
@@ -393,6 +466,11 @@ const JoinRequestsCard = ({ trip }: { trip: Trip }) => {
         )
       }
     >
+      {error && (
+        <div className="mb-3">
+          <FormAlert message={error} />
+        </div>
+      )}
       {requests.length ? (
         <ul className="flex flex-col gap-3">
           {requests.map((request) => (
@@ -403,20 +481,33 @@ const JoinRequestsCard = ({ trip }: { trip: Trip }) => {
                   {request.name}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {request.source} · asked {formatTimeAgo(request.requestedAt)}
+                  Asked {formatTimeAgo(request.requestedAt).toLowerCase()}
+                  {request.message && ` · “${request.message}”`}
                 </p>
               </div>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => denyJoinRequest(trip.id, request.id)}
+                disabled={pending}
+                onClick={() =>
+                  void run(
+                    () => denyJoinRequest(trip.id, request.id),
+                    `We couldn't deny ${request.name}'s request. Try again.`,
+                  )
+                }
                 aria-label={`Deny ${request.name}`}
               >
                 Deny
               </Button>
               <Button
                 size="sm"
-                onClick={() => approveJoinRequest(trip.id, request.id)}
+                disabled={pending}
+                onClick={() =>
+                  void run(
+                    () => approveJoinRequest(trip.id, request.id),
+                    `We couldn't approve ${request.name}. Try again.`,
+                  )
+                }
                 aria-label={`Approve ${request.name}`}
               >
                 Approve
@@ -445,14 +536,19 @@ const MembersTable = ({
   selected,
   onSelectedChange,
   onRemind,
+  busy,
+  run,
 }: {
   trip: Trip;
   members: Member[];
   selected: string[];
   onSelectedChange: (ids: string[]) => void;
   onRemind: (memberId: string) => void;
+  /** A change is being saved. */
+  busy: boolean;
+  run: RunAction;
 }) => {
-  const selectable = members.filter((m) => !m.isYou);
+  const selectable = members.filter((m) => !isFixed(m));
   const allSelected =
     selectable.length > 0 && selectable.every((m) => selected.includes(m.id));
   const someSelected = selectable.some((m) => selected.includes(m.id));
@@ -520,6 +616,8 @@ const MembersTable = ({
               member={member}
               selected={selected.includes(member.id)}
               onRemind={() => onRemind(member.id)}
+              busy={busy}
+              run={run}
               onToggle={() =>
                 onSelectedChange(
                   selected.includes(member.id)
@@ -541,14 +639,19 @@ const MemberRow = ({
   selected,
   onToggle,
   onRemind,
+  busy,
+  run,
 }: {
   trip: Trip;
   member: Member;
   selected: boolean;
   onToggle: () => void;
   onRemind: () => void;
+  busy: boolean;
+  run: RunAction;
 }) => {
   const { setMemberRole } = useTrips();
+  const fixed = isFixed(member);
   const share = memberShare(trip, member);
   const overdue = memberOverdue(trip, member) > 0;
   const rsvp = RSVP_BADGE[member.rsvp];
@@ -559,7 +662,7 @@ const MemberRow = ({
   return (
     <tr className={cn(selected && "bg-blue-50/40")}>
       <td className="py-3 pl-4">
-        {!member.isYou && (
+        {!fixed && (
           <input
             type="checkbox"
             aria-label={`Select ${member.name}`}
@@ -579,7 +682,7 @@ const MemberRow = ({
           <div className="min-w-0">
             <p className="truncate text-[15px] text-slate-900">{name}</p>
             <p className="truncate text-xs text-slate-500">
-              {memberSubtitle(member)}
+              {memberSubtitle(trip, member)}
             </p>
           </div>
         </div>
@@ -589,21 +692,36 @@ const MemberRow = ({
           <select
             aria-label={`Role for ${member.name}`}
             value={member.role}
-            disabled={member.isYou}
+            disabled={fixed || busy || !canChangeRoles(trip)}
+            title={
+              canChangeRoles(trip)
+                ? undefined
+                : "Only the organizer can change roles"
+            }
             onChange={(e) =>
-              setMemberRole(trip.id, [member.id], e.target.value as MemberRole)
+              void run(
+                () =>
+                  setMemberRole(
+                    trip.id,
+                    [member.id],
+                    e.target.value as AssignableRole,
+                  ),
+                `We couldn't change ${member.name}'s role. Try again.`,
+              )
             }
             className="h-10 cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-9 text-sm text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-default"
           >
-            {member.isYou ? (
-              <option value="organizer">{ROLE_LABELS.organizer}</option>
-            ) : (
-              ASSIGNABLE_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {ROLE_LABELS[role]}
-                </option>
-              ))
+            {/* Shown while it's theirs, but can't be picked. */}
+            {(member.role === "organizer" || member.role === "invitee") && (
+              <option value={member.role} disabled>
+                {ROLE_LABELS[member.role]}
+              </option>
             )}
+            {ASSIGNABLE_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {ROLE_LABELS[role]}
+              </option>
+            ))}
           </select>
           <ChevronDown
             aria-hidden
@@ -621,9 +739,9 @@ const MemberRow = ({
           <div className="flex w-45 flex-col gap-1.5">
             <p className="text-sm tabular-nums text-slate-500">
               <span className="font-semibold text-slate-900">
-                {formatNaira(member.paid)}
+                {formatMoney(member.paid, trip.currency)}
               </span>{" "}
-              / {formatNaira(share)}
+              / {formatMoney(share, trip.currency)}
             </p>
             <ProgressBar
               value={share ? member.paid / share : 0}
@@ -637,8 +755,14 @@ const MemberRow = ({
         {formatTimeAgo(member.lastActiveAt)}
       </td>
       <td className="py-3 pr-3">
-        {!member.isYou && (
-          <MemberMenu trip={trip} member={member} onRemind={onRemind} />
+        {!fixed && (
+          <MemberMenu
+            trip={trip}
+            member={member}
+            onRemind={onRemind}
+            busy={busy}
+            run={run}
+          />
         )}
       </td>
     </tr>
@@ -649,14 +773,21 @@ const MemberMenu = ({
   trip,
   member,
   onRemind,
+  busy,
+  run,
 }: {
   trip: Trip;
   member: Member;
   onRemind: () => void;
+  busy: boolean;
+  run: RunAction;
 }) => {
   const { setMemberRole, setMemberExempt, removeMember } = useTrips();
   const navigate = useNavigate();
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const hasPaid = member.paid > 0;
+  // Removing them would erase what they owe, or are owed, for splits.
+  const hasSplits = hasOpenSplits(trip, member.id);
   const promoted = member.role === "co-organizer";
 
   return (
@@ -668,11 +799,16 @@ const MemberMenu = ({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
           <DropdownMenuItem
+            disabled={busy || !canChangeRoles(trip)}
             onSelect={() =>
-              setMemberRole(
-                trip.id,
-                [member.id],
-                promoted ? "member" : "co-organizer",
+              void run(
+                () =>
+                  setMemberRole(
+                    trip.id,
+                    [member.id],
+                    promoted ? "member" : "co-organizer",
+                  ),
+                `We couldn't change ${member.name}'s role. Try again.`,
               )
             }
           >
@@ -690,7 +826,13 @@ const MemberMenu = ({
             Assign room
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => setMemberExempt(trip.id, member.id, !member.exempt)}
+            disabled={busy || !canChangeMoney(trip)}
+            onSelect={() =>
+              void run(
+                () => setMemberExempt(trip.id, member.id, !member.exempt),
+                `We couldn't change what ${member.name} pays. Try again.`,
+              )
+            }
           >
             {member.exempt ? "Require payment" : "Mark as not required to pay"}
           </DropdownMenuItem>
@@ -715,9 +857,11 @@ const MemberMenu = ({
               Remove {member.name}?
             </DialogPrimitive.Title>
             <DialogPrimitive.Description className="mt-2 text-sm text-slate-500">
-              They'll lose access to {trip.name}.
-              {member.paid > 0 &&
-                ` The ${formatNaira(member.paid)} they've paid stays in the group wallet until you settle up.`}
+              {hasPaid
+                ? `They've paid ${formatMoney(member.paid, trip.currency)} into the group wallet. Settle their balance before you remove them.`
+                : hasSplits
+                  ? "They're in splits that haven't been paid back yet. Settle those before you remove them."
+                  : `They'll lose access to ${trip.name}.`}
             </DialogPrimitive.Description>
             <div className="mt-6 flex justify-end gap-3">
               <DialogPrimitive.Close asChild>
@@ -725,8 +869,14 @@ const MemberMenu = ({
               </DialogPrimitive.Close>
               <Button
                 variant="destructive"
-                onClick={() => {
-                  removeMember(trip.id, member.id);
+                disabled={hasPaid || hasSplits}
+                isLoading={busy}
+                onClick={async () => {
+                  await run(
+                    () => removeMember(trip.id, member.id),
+                    `We couldn't remove ${member.name}. Try again.`,
+                  );
+                  // If it failed, the page says why.
                   setConfirmRemove(false);
                 }}
               >

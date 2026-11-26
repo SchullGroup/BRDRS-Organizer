@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Map as MapIcon, SearchX } from "lucide-react";
+import { CloudOff, Map as MapIcon, SearchX } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
+import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -9,15 +10,19 @@ import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { StatGroup, type Stat } from "@/components/ui/StatGroup";
 import { tripPath } from "@/config/navigation";
 import {
-  daysUntil,
   formatDateRange,
-  formatNaira,
-  formatNairaShort,
+  formatMoney,
+  formatMoneyShort,
   plural,
 } from "@/lib/format";
-import { isActiveTrip, tripPhase, tripStats } from "@/lib/trip-stats";
+import { tripPhase } from "@/lib/trip-stats";
 import { useTrips } from "@/stores/trips-context";
-import type { Trip, TripStatus } from "@/types/trip";
+import type {
+  Currency,
+  TripsStats,
+  TripStatus,
+  TripSummary,
+} from "@/types/trip";
 
 const TABS = [
   { value: "all", label: "All" },
@@ -30,76 +35,103 @@ type Tab = (typeof TABS)[number]["value"];
 const STATUS_BADGE: Record<TripStatus, { label: string; tone: BadgeTone }> = {
   collecting: { label: "Collecting", tone: "info" },
   draft: { label: "Draft", tone: "neutral" },
+  locked: { label: "Locked", tone: "success" },
   settled: { label: "Settled", tone: "success" },
+  cancelled: { label: "Cancelled", tone: "danger" },
 };
 
-const WEEK_MS = 7 * 86_400_000;
-
-function matchesTab(trip: Trip, tab: Tab) {
+function matchesTab(trip: TripSummary, tab: Tab) {
   const phase = tripPhase(trip);
   if (tab === "upcoming") return phase === "upcoming" || phase === "ongoing";
   if (tab === "drafts") return phase === "draft";
-  if (tab === "past") return phase === "past";
+  if (tab === "past") return phase === "past" || phase === "cancelled";
   return true;
 }
 
-function overviewStats(trips: Trip[]): Stat[] {
-  const active = trips.filter(isActiveTrip);
-  const starts = active
-    .map((t) => t.startDate)
-    .filter((d): d is string => !!d && daysUntil(d) >= 0)
-    .map(daysUntil);
-  const nextIn = starts.length ? Math.min(...starts) : null;
-
-  const members = active.flatMap((t) => t.members.filter((m) => !m.isYou));
-  const newThisWeek = members.filter(
-    (m) => Date.now() - new Date(m.invitedAt).getTime() < WEEK_MS,
-  ).length;
-
-  const totals = active.map(tripStats);
-  const collected = totals.reduce((sum, s) => sum + s.collected, 0);
-  const target = totals.reduce((sum, s) => sum + s.target, 0);
-  const requests = active.reduce((sum, t) => sum + t.joinRequests.length, 0);
-
-  return [
-    {
-      label: "Upcoming trips",
-      value: active.length,
-      hint:
-        nextIn === null
-          ? undefined
-          : nextIn === 0
-            ? "Starts today"
-            : `Next in ${plural(nextIn, "day")}`,
-    },
-    {
-      label: "Travelers invited",
-      value: members.length,
-      hint: newThisWeek ? `+${newThisWeek} this week` : undefined,
-      hintTone: "positive",
-    },
-    {
-      label: "Collected",
-      value: formatNaira(collected),
+/** Trips can be in different currencies, so each one is added up alone. */
+function collectedStat(trips: TripSummary[]): Pick<Stat, "value" | "hint"> {
+  const totals = new Map<Currency, { collected: number; target: number }>();
+  for (const { currency, collected, target } of trips) {
+    const sum = totals.get(currency) ?? { collected: 0, target: 0 };
+    totals.set(currency, {
+      collected: sum.collected + collected,
+      target: sum.target + target,
+    });
+  }
+  const all = [...totals];
+  if (all.length === 1) {
+    const [[currency, { collected, target }]] = all;
+    return {
+      value: formatMoney(collected, currency),
       hint: target
         ? `${Math.round((collected / target) * 100)}% of target`
         : undefined,
+    };
+  }
+  return {
+    value: all
+      .map(([currency, { collected }]) => formatMoneyShort(collected, currency))
+      .join(" + "),
+  };
+}
+
+function overviewStats(trips: TripSummary[], stats: TripsStats): Stat[] {
+  const { nextTripInDays, travelersInvitedThisWeek, joinRequests } = stats;
+  return [
+    {
+      label: "Upcoming trips",
+      value: stats.upcomingTrips,
+      hint:
+        nextTripInDays === null
+          ? undefined
+          : `Next in ${plural(nextTripInDays, "day")}`,
     },
     {
+      label: "Travelers invited",
+      value: stats.travelersInvited,
+      hint: travelersInvitedThisWeek
+        ? `+${travelersInvitedThisWeek} this week`
+        : undefined,
+      hintTone: "positive",
+    },
+    { label: "Collected", ...collectedStat(trips) },
+    {
       label: "Join requests",
-      value: requests,
-      hint: requests ? "Needs review" : "All clear",
-      hintTone: requests ? "warning" : "muted",
+      value: joinRequests,
+      hint: joinRequests ? "Needs review" : "All clear",
+      hintTone: joinRequests ? "warning" : "muted",
     },
   ];
 }
 
 export const MyTripsPage = () => {
-  const { trips } = useTrips();
+  const { trips, stats, tripsError, reloadTrips } = useTrips();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>("all");
   const query = (params.get("q") ?? "").trim().toLowerCase();
+
+  // Totals change as people join and pay, so get them fresh each visit.
+  useEffect(() => {
+    void reloadTrips();
+  }, [reloadTrips]);
+
+  if (!trips || !stats) {
+    return tripsError ? (
+      <PageMessage
+        icon={CloudOff}
+        title="We couldn't load your trips"
+        text={tripsError}
+        action={
+          <Button variant="outline" onClick={() => void reloadTrips()}>
+            Try again
+          </Button>
+        }
+      />
+    ) : (
+      <PageLoading label="Loading your trips…" />
+    );
+  }
 
   const visible = trips.filter(
     (trip) =>
@@ -123,7 +155,7 @@ export const MyTripsPage = () => {
         <EmptyState />
       ) : (
         <>
-          <StatGroup stats={overviewStats(trips)} />
+          <StatGroup stats={overviewStats(trips, stats)} />
           <SegmentedTabs
             label="Filter trips"
             options={TABS}
@@ -158,8 +190,7 @@ export const MyTripsPage = () => {
   );
 };
 
-const TripCard = ({ trip }: { trip: Trip }) => {
-  const stats = tripStats(trip);
+const TripCard = ({ trip }: { trip: TripSummary }) => {
   const badge = STATUS_BADGE[trip.status];
   const settled = trip.status === "settled";
 
@@ -167,8 +198,8 @@ const TripCard = ({ trip }: { trip: Trip }) => {
     trip.status === "draft"
       ? "Draft"
       : settled
-        ? plural(stats.total, "member")
-        : `${stats.total} invited`;
+        ? plural(trip.memberCount, "member")
+        : `${trip.memberCount} invited`;
 
   return (
     <Link
@@ -202,18 +233,18 @@ const TripCard = ({ trip }: { trip: Trip }) => {
         </div>
         <Meter
           label={settled ? "Went" : "Going"}
-          value={`${stats.going} of ${stats.total}`}
-          ratio={stats.total ? stats.going / stats.total : 0}
+          value={`${trip.going} of ${trip.memberCount}`}
+          ratio={trip.memberCount ? trip.going / trip.memberCount : 0}
           tone="green"
         />
         <Meter
           label={settled ? "Settled" : "Group wallet"}
           value={
-            stats.target
-              ? `${formatNairaShort(stats.collected)} / ${formatNairaShort(stats.target)}`
+            trip.target
+              ? `${formatMoneyShort(trip.collected, trip.currency)} / ${formatMoneyShort(trip.target, trip.currency)}`
               : "Not set up"
           }
-          ratio={stats.target ? stats.collected / stats.target : 0}
+          ratio={trip.target ? trip.collected / trip.target : 0}
           tone="blue"
         />
       </div>
