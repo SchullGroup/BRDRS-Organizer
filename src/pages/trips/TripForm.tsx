@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { ArrowRight, Plus, X } from "lucide-react";
+import type { z } from "zod";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/format";
 import {
   COVER_TYPES,
+  tripDetailsSchema,
   tripDraftSchema,
   tripFormSchema,
   type TripDraftOutput,
@@ -27,12 +29,19 @@ import { cn } from "@/lib/utils";
 import type { TripInput } from "@/services/trips";
 import { uploadFile } from "@/services/upload";
 import { CURRENCIES, type Currency } from "@/types/trip";
+import { TripStepper } from "./TripStepper";
 
 const DEFAULT_CITIES = ["Lagos", "Accra", "Abuja", "Caribbean"];
 
-const STEPS = ["Trip details", "Budget & rules", "Invite people"];
-/** Steps 1 and 2 share this page; step 3 is the members page. */
-const CURRENT_STEP = 2;
+/** The fields on the first step; everything else is on the second. */
+const DETAILS_FIELDS: PropertyKey[] = [
+  "name",
+  "destination",
+  "startDate",
+  "endDate",
+  "coverImage",
+  "note",
+] satisfies (keyof TripFormValues)[];
 
 /** Folder for cover images on the shared bucket. */
 const COVER_FOLDER = "groupTripCovers";
@@ -55,7 +64,10 @@ interface TripFormProps {
   onCancel: () => void;
 }
 
-/** A trip's details and rules, for creating one and for finishing a draft. */
+/**
+ * Steps 1 and 2 of setting up a trip: its details, then its budget and rules.
+ * Step 3, inviting people, is its own page once the trip is saved.
+ */
 export const TripForm = ({
   title,
   description,
@@ -69,6 +81,9 @@ export const TripForm = ({
 }: TripFormProps) => {
   const { values, errors, setValue, validate } =
     useZodForm<TripFormValues>(initial);
+  const [step, setStep] = useState<1 | 2>(1);
+  /** The heading of the step on show, to move focus to when it changes. */
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const [savedCoverUrl, setSavedCoverUrl] = useState(initialCoverUrl);
   /** Preview of a newly chosen cover. */
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
@@ -101,6 +116,27 @@ export const TripForm = ({
     return uploadedCover.current?.url;
   };
 
+  const goTo = (next: 1 | 2) => {
+    setStep(next);
+    requestAnimationFrame(() => stepHeading.current?.focus());
+  };
+
+  /**
+   * Checks the whole form. If what's wrong is on the other step, goes there,
+   * and the first field with an error gets focus.
+   */
+  const check = <O,>(schema: z.ZodType<O, unknown>) => {
+    const data = validate(schema);
+    if (!data) {
+      const issues = schema.safeParse(values).error?.issues ?? [];
+      const onDetails = issues.some((issue) =>
+        DETAILS_FIELDS.includes(issue.path[0] as PropertyKey),
+      );
+      setStep(onDetails ? 1 : 2);
+    }
+    return data;
+  };
+
   const save = async (
     data: TripFormOutput | TripDraftOutput | null,
     kind: SaveKind,
@@ -121,7 +157,11 @@ export const TripForm = ({
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        void save(validate(tripFormSchema(currency)), "trip");
+        if (step === 1) {
+          if (validate(tripDetailsSchema)) goTo(2);
+        } else {
+          void save(check(tripFormSchema(currency)), "trip");
+        }
       }}
       className="flex flex-col gap-6"
     >
@@ -134,22 +174,24 @@ export const TripForm = ({
             variant="outline"
             isLoading={saving === "draft"}
             disabled={saving !== null}
-            onClick={() => void save(validate(tripDraftSchema), "draft")}
+            onClick={() => void save(check(tripDraftSchema), "draft")}
           >
             Save draft
           </Button>
         }
       />
 
-      <Stepper />
+      <TripStepper current={step} />
       <FormAlert message={error} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-2">
-        <section
-          aria-labelledby="trip-details-title"
-          className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:p-5"
-        >
-          <h2 id="trip-details-title" className="font-semibold text-slate-900">
+      {step === 1 ? (
+        <section aria-labelledby="trip-details-title" className={stepClass}>
+          <h2
+            ref={stepHeading}
+            id="trip-details-title"
+            tabIndex={-1}
+            className="font-semibold text-slate-900 focus:outline-none"
+          >
             Trip details
           </h2>
 
@@ -223,13 +265,15 @@ export const TripForm = ({
             )}
           </Field>
         </section>
-
-        <section
-          aria-labelledby="budget-title"
-          className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:p-5"
-        >
-          <h2 id="budget-title" className="font-semibold text-slate-900">
-            Budget guardrails & rules
+      ) : (
+        <section aria-labelledby="budget-title" className={stepClass}>
+          <h2
+            ref={stepHeading}
+            id="budget-title"
+            tabIndex={-1}
+            className="font-semibold text-slate-900 focus:outline-none"
+          >
+            Budget & guardrails
           </h2>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -265,7 +309,11 @@ export const TripForm = ({
                 />
               )}
             </Field>
-            <Field label="RSVP deadline" error={errors.rsvpDeadline}>
+            <Field
+              label="RSVP deadline"
+              hint="The last day invitees can say if they're going"
+              error={errors.rsvpDeadline}
+            >
               {(control) => (
                 <input
                   {...control}
@@ -351,75 +399,44 @@ export const TripForm = ({
             />
           </div>
         </section>
-      </div>
+      )}
 
-      <div className="flex flex-wrap justify-end gap-3">
-        <Button
-          type="button"
-          variant="outline"
-
-          onClick={onCancel}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          isLoading={saving === "trip"}
-          disabled={saving !== null}
-        >
-          {submitLabel}
-        </Button>
+      <div className="flex w-full max-w-3xl flex-wrap justify-end gap-3">
+        {step === 1 ? (
+          <>
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit">
+              Next <ArrowRight aria-hidden className="size-4" />
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving !== null}
+              onClick={() => goTo(1)}
+            >
+              Back
+            </Button>
+            <Button
+              type="submit"
+              isLoading={saving === "trip"}
+              disabled={saving !== null}
+            >
+              {submitLabel}
+            </Button>
+          </>
+        )}
       </div>
     </form>
   );
 };
 
-const Stepper = () => (
-  <ol className="flex flex-wrap items-center gap-x-4 gap-y-2">
-    {STEPS.map((label, index) => {
-      const step = index + 1;
-      const reached = step <= CURRENT_STEP;
-      return (
-        <li
-          key={label}
-          aria-current={step === CURRENT_STEP ? "step" : undefined}
-          className={cn(
-            "flex items-center gap-3",
-            step < STEPS.length && "sm:flex-1",
-          )}
-        >
-          <span
-            className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
-              reached
-                ? "bg-blue-500 text-white"
-                : "border border-slate-300 text-slate-500",
-            )}
-          >
-            {step}
-          </span>
-          <span
-            className={cn(
-              "whitespace-nowrap text-sm",
-              reached ? "text-slate-900" : "text-slate-500",
-            )}
-          >
-            {label}
-          </span>
-          {step < STEPS.length && (
-            <span
-              aria-hidden
-              className={cn(
-                "hidden h-0.5 flex-1 rounded-full sm:block",
-                step < CURRENT_STEP ? "bg-blue-500" : "bg-slate-200",
-              )}
-            />
-          )}
-        </li>
-      );
-    })}
-  </ol>
-);
+const stepClass =
+  "flex w-full max-w-3xl flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:p-5";
 
 const DestinationPicker = ({
   value,

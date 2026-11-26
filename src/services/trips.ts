@@ -242,10 +242,11 @@ const toTripBody = (
   trustedContacts: input.trustedContacts,
 });
 
-export interface Invitee {
-  name: string;
-  email: string;
-}
+/** How people are invited: by email, or by phone number for SMS. */
+export type InviteBy = "email" | "phone";
+
+export type Invitee =
+  { name: string; email: string } | { name: string; phoneNumber: string };
 
 export interface InviteResult {
   invited: number;
@@ -365,10 +366,14 @@ export const tripsService = {
     });
   },
 
-  invite: (tripId: string, invitees: Invitee[]) =>
+  /**
+   * The backend sends email invites, but has no SMS provider yet: people
+   * invited by phone are added to the trip and sent nothing.
+   */
+  invite: (tripId: string, invitees: Invitee[], by: InviteBy) =>
     api.post<InviteResult>(tripUrl(tripId, "/members"), {
       invitees,
-      channel: "EMAIL",
+      channel: by === "phone" ? "SMS" : "EMAIL",
     }),
 
   /** Only the organizer can change roles. */

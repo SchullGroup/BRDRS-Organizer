@@ -48,6 +48,23 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
 
   const renderItem = (item: NavItem) => {
     const Icon = item.icon;
+    if (item.path) {
+      const active =
+        pathname === item.path ||
+        new RegExp(`^/trips/[^/]+/${item.section}$`).test(pathname);
+      return (
+        <li key={item.label}>
+          <Link
+            to={item.path}
+            aria-current={active ? "page" : undefined}
+            className={cn(itemClass, active ? activeClass : idleClass)}
+          >
+            <Icon className="size-5 shrink-0" strokeWidth={1.75} />
+            {item.label}
+          </Link>
+        </li>
+      );
+    }
     if (!trip) {
       return (
         <li key={item.label}>

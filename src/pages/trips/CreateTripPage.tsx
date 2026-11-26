@@ -31,12 +31,12 @@ export const CreateTripPage = () => {
       description="You'll be the organizer. Everything can be changed later."
       initial={INITIAL_VALUES}
       currency="NGN"
-      submitLabel="Continue to invites"
+      submitLabel="Create trip"
       submitError="We couldn't create the trip. Try again."
       onSave={async (input, kind) => {
         const draft = kind === "draft";
         const id = await createTrip(input, draft);
-        navigate(tripPath(id, draft ? "" : "members"));
+        navigate(tripPath(id, draft ? "" : "invite"));
       }}
       onCancel={() => navigate("/trips")}
     />

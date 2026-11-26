@@ -35,7 +35,7 @@ export const EditDraftPage = () => {
 const EditDraft = ({ trip }: { trip: Trip }) => {
   const navigate = useNavigate();
   const { saveDraft } = useTrips();
-  // Checked once: publishing from here goes on to the members page instead.
+  // Checked once: publishing from here goes on to the invite step instead.
   const [editable] = useState(
     trip.status === "draft" && trip.myRole === "organizer",
   );
@@ -53,7 +53,7 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
       onSave={async (input, kind) => {
         const publish = kind === "trip";
         await saveDraft(trip, input, publish);
-        navigate(tripPath(trip.id, publish ? "members" : ""));
+        navigate(tripPath(trip.id, publish ? "invite" : ""));
       }}
       onCancel={() => navigate(tripPath(trip.id))}
     />

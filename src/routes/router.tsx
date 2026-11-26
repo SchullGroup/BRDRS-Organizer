@@ -5,6 +5,7 @@ import {
 } from "react-router-dom";
 import { GuestRoute, ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { MEMBERS_PATH } from "@/config/navigation";
 import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
@@ -14,6 +15,7 @@ import { JoinTripPage } from "@/pages/join/JoinTripPage";
 import { NotFound } from "@/pages/NotFoundPage";
 import { DocsPage } from "@/pages/trip/docs/DocsPage";
 import { EditDraftPage } from "@/pages/trip/EditDraftPage";
+import { InviteStepPage } from "@/pages/trip/InviteStepPage";
 import { ItineraryPage } from "@/pages/trip/ItineraryPage";
 import { MembersPage } from "@/pages/trip/MembersPage";
 import { MessagesPage } from "@/pages/trip/MessagesPage";
@@ -24,6 +26,7 @@ import { WalletPage } from "@/pages/trip/WalletPage";
 import { TripLayout } from "@/pages/trip/TripLayout";
 import { TripOverviewPage } from "@/pages/trip/TripOverviewPage";
 import { CreateTripPage } from "@/pages/trips/CreateTripPage";
+import { MembersTripsPage } from "@/pages/trips/MembersTripsPage";
 import { MyTripsPage } from "@/pages/trips/MyTripsPage";
 import { handles } from "./route-handle";
 
@@ -51,6 +54,11 @@ const router = createBrowserRouter([
             handle: handles.newTrip,
           },
           {
+            path: MEMBERS_PATH,
+            element: <MembersTripsPage />,
+            handle: handles.membersTrips,
+          },
+          {
             path: "/trips/:tripId",
             element: <TripLayout />,
             children: [
@@ -63,6 +71,11 @@ const router = createBrowserRouter([
                 path: "edit",
                 element: <EditDraftPage />,
                 handle: handles.editDraft,
+              },
+              {
+                path: "invite",
+                element: <InviteStepPage />,
+                handle: handles.inviteStep,
               },
               {
                 path: "members",

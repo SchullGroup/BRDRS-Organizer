@@ -1,5 +1,5 @@
 import { useMatches } from "react-router-dom";
-import { SECTION_LABELS, tripPath } from "@/config/navigation";
+import { MEMBERS_PATH, SECTION_LABELS, tripPath } from "@/config/navigation";
 import type { TripBasics } from "@/types/trip";
 
 export interface Crumb {
@@ -24,7 +24,7 @@ const searchTrips: RouteHandle["search"] = {
 
 const searchMembers: RouteHandle["search"] = {
   placeholder: "Search members…",
-  path: (trip) => (trip ? tripPath(trip.id, "members") : "/trips"),
+  path: (trip) => (trip ? tripPath(trip.id, "members") : MEMBERS_PATH),
 };
 
 /** Payments live in the ledger, so wallet search lands there too. */
@@ -55,10 +55,18 @@ export const handles = {
     crumbs: (trip) => tripCrumbs(trip, "Edit draft"),
     search: searchTrips,
   },
+  inviteStep: {
+    crumbs: (trip) => tripCrumbs(trip, "Invite people"),
+    search: searchTrips,
+  },
+  membersTrips: {
+    crumbs: () => [{ label: "Members & RSVP" }],
+    search: { placeholder: "Search trips…", path: () => MEMBERS_PATH },
+  },
   members: {
     crumbs: (trip) => [
-      { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },
-      { label: "Members" },
+      { label: "Members & RSVP", to: MEMBERS_PATH },
+      { label: trip?.name ?? "Trip" },
     ],
     search: searchMembers,
   },

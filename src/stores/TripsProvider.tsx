@@ -227,8 +227,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         await refresh(trip.id, publish ? "published the trip" : undefined);
       },
 
-      inviteMembers: async (tripId, invitees) => {
-        const result = await tripsService.invite(tripId, invitees);
+      inviteMembers: async (tripId, invitees, by) => {
+        const result = await tripsService.invite(tripId, invitees, by);
         await refresh(
           tripId,
           result.invited

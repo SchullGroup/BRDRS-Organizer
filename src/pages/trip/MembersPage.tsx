@@ -36,6 +36,7 @@ import {
   tripStats,
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
+import type { InviteBy } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type {
   AssignableRole,
@@ -105,7 +106,8 @@ export const MembersPage = () => {
   const [selected, setSelected] = useState<string[]>([]);
   /** Who the reminder dialog starts with; null while it's closed. */
   const [reminderFor, setReminderFor] = useState<string[] | null>(null);
-  const [inviting, setInviting] = useState(false);
+  /** How the invite dialog asks for people; null while it's closed. */
+  const [inviting, setInviting] = useState<InviteBy | null>(null);
   const { pending, error, run } = useAction();
   /** What just happened, like "Invited 3 people"; shown for a few seconds. */
   const [notice, setNotice] = useState("");
@@ -174,7 +176,7 @@ export const MembersPage = () => {
             >
               Send reminder
             </Button>
-            <Button onClick={() => setInviting(true)}>Invite people</Button>
+            <Button onClick={() => setInviting("email")}>Invite people</Button>
           </>
         }
       />
@@ -182,15 +184,15 @@ export const MembersPage = () => {
       <FormAlert message={error} />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
-        <InviteLinkCard trip={trip} onInvite={() => setInviting(true)} />
+        <InviteLinkCard trip={trip} onInvite={setInviting} />
         <RsvpCard trip={trip} />
         <JoinRequestsCard trip={trip} />
       </div>
 
       <InviteDialog
         trip={trip}
-        open={inviting}
-        onOpenChange={setInviting}
+        by={inviting}
+        onClose={() => setInviting(null)}
         onInvited={setNotice}
       />
 
@@ -205,7 +207,7 @@ export const MembersPage = () => {
       />
 
       {invited.length === 0 ? (
-        <NoOneInvited trip={trip} />
+        <NoOneInvited trip={trip} onInvite={setInviting} />
       ) : (
         <section
           aria-label="Members"
@@ -287,7 +289,13 @@ export const MembersPage = () => {
   );
 };
 
-const NoOneInvited = ({ trip }: { trip: Trip }) => {
+const NoOneInvited = ({
+  trip,
+  onInvite,
+}: {
+  trip: Trip;
+  onInvite: (by: InviteBy) => void;
+}) => {
   const { copied, copy } = useCopy();
   return (
     <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-20 text-center">
@@ -305,7 +313,9 @@ const NoOneInvited = ({ trip }: { trip: Trip }) => {
         <Button onClick={() => copy(inviteUrl(trip))}>
           {copied ? "Link copied" : "Copy invite link"}
         </Button>
-        <Button variant="outline">Add from contacts</Button>
+        <Button variant="outline" onClick={() => onInvite("phone")}>
+          Add from contacts
+        </Button>
       </div>
     </section>
   );
@@ -316,7 +326,7 @@ const InviteLinkCard = ({
   onInvite,
 }: {
   trip: Trip;
-  onInvite: () => void;
+  onInvite: (by: InviteBy) => void;
 }) => {
   const { copied, copy } = useCopy();
   const waiting = trip.joinRequests.length;
@@ -359,13 +369,17 @@ const InviteLinkCard = ({
         )}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="outline" className="flex-1 whitespace-nowrap">
+        <Button
+          variant="outline"
+          className="flex-1 whitespace-nowrap"
+          onClick={() => onInvite("phone")}
+        >
           Add from contacts
         </Button>
         <Button
           variant="outline"
           className="flex-1 whitespace-nowrap"
-          onClick={onInvite}
+          onClick={() => onInvite("email")}
         >
           Invite by email
         </Button>

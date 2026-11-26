@@ -10,55 +10,100 @@ import { plural } from "@/lib/format";
 import {
   inviteSchema,
   MAX_INVITEES,
+  MAX_PHONE_LENGTH,
+  normalizePhone,
   type InviteeDraft,
   type InviteFormValues,
 } from "@/lib/schemas/members";
+import type { InviteBy } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
 
 interface InviteDialogProps {
   trip: Trip;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** Null while it's closed. */
+  by: InviteBy | null;
+  onClose: () => void;
   /** Called with a line saying what happened. */
   onInvited: (notice: string) => void;
 }
 
+const INVITE_COPY = {
+  email: {
+    title: "Invite people",
+    description: (trip: Trip) =>
+      `They'll get an invite to ${trip.name} and can RSVP from it`,
+    field: "Email",
+    placeholder: "name@example.com",
+    type: "email",
+    inputMode: "email",
+    submit: "Send invites",
+    done: "Invited",
+  },
+  phone: {
+    title: "Add from contacts",
+    // The backend can't send texts yet, so nobody hears about it from us.
+    description: (trip: Trip) =>
+      `They'll be added to ${trip.name}. Send them the invite link so they can RSVP.`,
+    field: "Phone number",
+    placeholder: "+2348012345678",
+    type: "tel",
+    inputMode: "tel",
+    submit: "Add people",
+    done: "Added",
+  },
+} as const;
+
 export const InviteDialog = ({
   trip,
-  open,
-  onOpenChange,
+  by,
+  onClose,
   onInvited,
-}: InviteDialogProps) => (
-  <Dialog
-    open={open}
-    onOpenChange={onOpenChange}
-    title="Invite people"
-    description={`They'll get an invite to ${trip.name} and can RSVP from it`}
-  >
-    {/* Mounted only while open, so the form starts fresh each time. */}
-    <InviteForm
-      trip={trip}
-      onInvited={onInvited}
-      onDone={() => onOpenChange(false)}
-    />
-  </Dialog>
-);
+}: InviteDialogProps) => {
+  const copy = INVITE_COPY[by ?? "email"];
+  return (
+    <Dialog
+      open={by !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={copy.title}
+      description={copy.description(trip)}
+    >
+      {/* Mounted only while open, so the form starts fresh each time. */}
+      {by && (
+        <InviteForm
+          key={by}
+          trip={trip}
+          by={by}
+          onInvited={onInvited}
+          onDone={onClose}
+          onCancel={onClose}
+        />
+      )}
+    </Dialog>
+  );
+};
 
 const blankRow = (): InviteeDraft => ({
   id: crypto.randomUUID(),
   name: "",
-  email: "",
+  contact: "",
 });
 
-const InviteForm = ({
+/** Rows of names with an email or phone number each; in the dialog or a page. */
+export const InviteForm = ({
   trip,
+  by,
   onInvited,
   onDone,
+  onCancel,
 }: {
   trip: Trip;
+  by: InviteBy;
   onInvited: (notice: string) => void;
+  /** Called once they're invited. */
   onDone: () => void;
+  /** Shows a Cancel button. */
+  onCancel?: () => void;
 }) => {
   const { inviteMembers } = useTrips();
   const { pending, error, run } = useAction();
@@ -66,6 +111,7 @@ const InviteForm = ({
     invitees: [blankRow()],
   });
   const rows = values.invitees;
+  const copy = INVITE_COPY[by];
 
   const setRow = (id: string, patch: Partial<InviteeDraft>) =>
     setValue(
@@ -74,19 +120,25 @@ const InviteForm = ({
     );
 
   const submit = async () => {
-    const invitees = validate(inviteSchema(trip));
+    const invitees = validate(inviteSchema(trip, by));
     if (!invitees) return;
-    const done = await run(async () => {
-      const { invited, skippedDuplicates } = await inviteMembers(
-        trip.id,
-        invitees,
-      );
-      const parts = [`Invited ${plural(invited, "person", "people")}`];
-      if (skippedDuplicates) {
-        parts.push(`${skippedDuplicates} already on the trip`);
-      }
-      onInvited(parts.join(" · "));
-    }, "We couldn't send the invites. Try again.");
+    const done = await run(
+      async () => {
+        const { invited, skippedDuplicates } = await inviteMembers(
+          trip.id,
+          invitees,
+          by,
+        );
+        const parts = [`${copy.done} ${plural(invited, "person", "people")}`];
+        if (skippedDuplicates) {
+          parts.push(`${skippedDuplicates} already on the trip`);
+        }
+        onInvited(parts.join(" · "));
+      },
+      by === "phone"
+        ? "We couldn't add those people. Try again."
+        : "We couldn't send the invites. Try again.",
+    );
     if (done) onDone();
   };
 
@@ -117,12 +169,24 @@ const InviteForm = ({
                 className={inputClass}
               />
               <input
-                type="email"
-                aria-label={`Email of person ${index + 1}`}
+                type={copy.type}
+                inputMode={copy.inputMode}
+                aria-label={`${copy.field} of person ${index + 1}`}
                 aria-describedby={errors.invitees ? "invite-error" : undefined}
-                value={row.email}
-                onChange={(e) => setRow(row.id, { email: e.target.value })}
-                placeholder="name@example.com"
+                value={row.contact}
+                maxLength={by === "phone" ? MAX_PHONE_LENGTH : undefined}
+                onChange={(e) =>
+                  setRow(row.id, {
+                    contact:
+                      by === "phone"
+                        ? normalizePhone(e.target.value).slice(
+                            0,
+                            MAX_PHONE_LENGTH,
+                          )
+                        : e.target.value,
+                  })
+                }
+                placeholder={copy.placeholder}
                 autoComplete="off"
                 className={inputClass}
               />
@@ -164,11 +228,13 @@ const InviteForm = ({
       </Button>
 
       <div className="flex flex-wrap justify-end gap-3">
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
+        {onCancel && (
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
         <Button type="submit" isLoading={pending}>
-          Send invites
+          {copy.submit}
         </Button>
       </div>
     </form>

@@ -12,7 +12,12 @@ import type {
   RoomInput,
   TemplateResult,
 } from "@/services/logistics";
-import type { Invitee, InviteResult, TripInput } from "@/services/trips";
+import type {
+  InviteBy,
+  Invitee,
+  InviteResult,
+  TripInput,
+} from "@/services/trips";
 import type {
   AnnouncementAudience,
   AssignableRole,
@@ -57,7 +62,11 @@ export interface TripsContextValue {
   /** Saves a draft, and makes it live with `publish`. */
   saveDraft: (trip: Trip, input: TripInput, publish: boolean) => Promise<void>;
 
-  inviteMembers: (tripId: string, invitees: Invitee[]) => Promise<InviteResult>;
+  inviteMembers: (
+    tripId: string,
+    invitees: Invitee[],
+    by: InviteBy,
+  ) => Promise<InviteResult>;
   approveJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   denyJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   setMemberRole: (

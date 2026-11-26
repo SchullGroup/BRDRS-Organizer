@@ -73,6 +73,29 @@ const datesInOrder = {
   message: "The trip can't end before it starts",
 };
 
+/** The form's first step: what the trip is, before its money and rules. */
+export const tripDetailsSchema = tripFields
+  .pick({
+    name: true,
+    destination: true,
+    startDate: true,
+    endDate: true,
+    coverImage: true,
+    note: true,
+  })
+  .superRefine((trip, ctx) => {
+    if (trip.startDate < toISODate(startOfToday())) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["startDate"],
+        message: "Choose today or a later date",
+      });
+    }
+    if (trip.endDate < trip.startDate) {
+      ctx.addIssue({ code: "custom", ...datesInOrder });
+    }
+  });
+
 /** What a trip needs to go live, with its amounts in `currency`. */
 export const tripFormSchema = (currency: Currency) => {
   const minBudget = currency === "NGN" ? 1_000 : 1;

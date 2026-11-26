@@ -17,7 +17,15 @@ export interface NavItem {
   icon: LucideIcon;
   /** Page under /trips/:tripId; "" is the trip overview. */
   section: string;
+  /**
+   * Where the link goes instead, a page listing trips to choose from. The
+   * item stays lit on each trip's own page for its section.
+   */
+  path?: string;
 }
+
+/** Members & RSVP before a trip is chosen. */
+export const MEMBERS_PATH = "/members";
 
 export interface NavGroup {
   label: string;
@@ -26,7 +34,12 @@ export interface NavGroup {
 
 export const TRIP_NAV: NavItem[] = [
   { label: "Overview", icon: LayoutGrid, section: "" },
-  { label: "Members & RSVP", icon: Users, section: "members" },
+  {
+    label: "Members & RSVP",
+    icon: Users,
+    section: "members",
+    path: MEMBERS_PATH,
+  },
   { label: "Itinerary & polls", icon: CalendarDays, section: "itinerary" },
   { label: "Messages", icon: MessageSquare, section: "messages" },
 ];

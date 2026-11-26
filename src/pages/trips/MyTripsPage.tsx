@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CloudOff, Map as MapIcon, SearchX } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
-import { Badge, type BadgeTone } from "@/components/ui/Badge";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
@@ -16,13 +16,9 @@ import {
   plural,
 } from "@/lib/format";
 import { tripPhase } from "@/lib/trip-stats";
+import { TRIP_STATUS_BADGE } from "@/lib/trip-status";
 import { useTrips } from "@/stores/trips-context";
-import type {
-  Currency,
-  TripsStats,
-  TripStatus,
-  TripSummary,
-} from "@/types/trip";
+import type { Currency, TripsStats, TripSummary } from "@/types/trip";
 
 const TABS = [
   { value: "all", label: "All" },
@@ -31,14 +27,6 @@ const TABS = [
   { value: "past", label: "Past" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
-
-const STATUS_BADGE: Record<TripStatus, { label: string; tone: BadgeTone }> = {
-  collecting: { label: "Collecting", tone: "info" },
-  draft: { label: "Draft", tone: "neutral" },
-  locked: { label: "Locked", tone: "success" },
-  settled: { label: "Settled", tone: "success" },
-  cancelled: { label: "Cancelled", tone: "danger" },
-};
 
 function matchesTab(trip: TripSummary, tab: Tab) {
   const phase = tripPhase(trip);
@@ -191,7 +179,7 @@ export const MyTripsPage = () => {
 };
 
 const TripCard = ({ trip }: { trip: TripSummary }) => {
-  const badge = STATUS_BADGE[trip.status];
+  const badge = TRIP_STATUS_BADGE[trip.status];
   const settled = trip.status === "settled";
 
   const audience =
