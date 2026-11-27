@@ -2,6 +2,8 @@ import { useState } from "react";
 import { BedDouble } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
+import { ToggleRow } from "@/components/form/ToggleRow";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -10,17 +12,33 @@ import { useZodForm } from "@/hooks/useZodForm";
 import {
   cleanAmount,
   CURRENCY_SYMBOLS,
+  firstName,
+  formatMoney,
   groupAmount,
   onlyDigits,
+  parseAmount,
   plural,
 } from "@/lib/format";
+import { memberStatus, tripNights, unassignedMembers } from "@/lib/rooms";
 import {
   MAX_BEDS,
   roomSchema,
   type RoomFormValues,
 } from "@/lib/schemas/logistics";
+import { cn } from "@/lib/utils";
+import type { SavedRoom } from "@/services/logistics";
 import { useTrips } from "@/stores/trips-context";
 import type { Room, Trip } from "@/types/trip";
+
+/** A room that's just been added, and who went in it. */
+export interface AddedRoom {
+  roomId: string;
+  name: string;
+  /** First names of the people put in it. */
+  occupants: string[];
+  /** First names of the people who couldn't be. */
+  unplaced: string[];
+}
 
 interface RoomDialogProps {
   trip: Trip;
@@ -28,6 +46,8 @@ interface RoomDialogProps {
   room?: Room;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Called once a new room is saved. */
+  onAdded?: (added: AddedRoom) => void;
 }
 
 export const RoomDialog = ({
@@ -35,6 +55,7 @@ export const RoomDialog = ({
   room,
   open,
   onOpenChange,
+  onAdded,
 }: RoomDialogProps) => (
   <Dialog
     open={open}
@@ -44,11 +65,16 @@ export const RoomDialog = ({
     description={
       room
         ? "Change the room's details. Its people stay where they are."
-        : "Add a room you've booked, then put people in it."
+        : "Add a room you've booked and who sleeps in it"
     }
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
-    <RoomForm trip={trip} room={room} onDone={() => onOpenChange(false)} />
+    <RoomForm
+      trip={trip}
+      room={room}
+      onDone={() => onOpenChange(false)}
+      onAdded={onAdded}
+    />
   </Dialog>
 );
 
@@ -74,12 +100,14 @@ const RoomForm = ({
   trip,
   room,
   onDone,
+  onAdded,
 }: {
   trip: Trip;
   room?: Room;
   onDone: () => void;
+  onAdded?: (added: AddedRoom) => void;
 }) => {
-  const { saveRoom, deleteRoom } = useTrips();
+  const { saveRoom, deleteRoom, setRoomSplit } = useTrips();
   const { pending, error, run } = useAction();
   const { values, errors, setValue, validate } = useZodForm(
     initialValues(trip, room),
@@ -87,14 +115,55 @@ const RoomForm = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const people = room?.occupantIds.length ?? 0;
 
+  // Only a new room takes people here; the board moves them after that.
+  const pool = room ? [] : unassignedMembers(trip);
+  const beds = Number(values.beds) || 0;
+  const [occupantIds, setOccupantIds] = useState(() =>
+    pool
+      .filter((m) => m.rsvp === "going")
+      .slice(0, beds)
+      .map((m) => m.id),
+  );
+  // Fewer beds than people ticked leaves the last ones out.
+  const inRoom = occupantIds.slice(0, beds);
+  const [split, setSplit] = useState(trip.roomSplit);
+
+  const nights = tripNights(trip);
+  const total = (parseAmount(values.pricePerNight) || 0) * nights;
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const nameOf = (id: string) =>
+    firstName(trip.members.find((m) => m.id === id)?.name ?? "");
+  const each =
+    !split || !total || !inRoom.length
+      ? null
+      : inRoom.length === 1
+        ? `${money(total)} for ${nameOf(inRoom[0])}`
+        : `${money(Math.round((total / inRoom.length) * 100) / 100)} each`;
+
   const submit = async () => {
     const data = validate(roomSchema(trip, room));
     if (!data) return;
-    const done = await run(
-      () => saveRoom(trip.id, data, room?.id),
-      "We couldn't save the room. Try again.",
-    );
-    if (done) onDone();
+    let saved: SavedRoom | undefined;
+    const done = await run(async () => {
+      // The setting first: saving the room twice would add two rooms.
+      if (split !== trip.roomSplit) await setRoomSplit(trip.id, split);
+      saved = await saveRoom(
+        trip.id,
+        { ...data, occupantIds: inRoom },
+        room?.id,
+      );
+    }, "We couldn't save the room. Try again.");
+    if (!done || !saved) return;
+    onDone();
+    if (!room) {
+      const { roomId, unplaced } = saved;
+      onAdded?.({
+        roomId,
+        name: data.name,
+        occupants: inRoom.filter((id) => !unplaced.includes(id)).map(nameOf),
+        unplaced: unplaced.map(nameOf),
+      });
+    }
   };
 
   const remove = async (target: Room) => {
@@ -204,7 +273,108 @@ const RoomForm = ({
         </Field>
       </div>
 
+      {!room && (
+        <fieldset aria-labelledby="room-people" className="flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <p id="room-people" className="text-sm text-slate-700">
+              Who sleeps here
+            </p>
+            {beds > 0 && (
+              <p className="text-xs text-slate-500">
+                Up to {plural(beds, "person", "people")}
+              </p>
+            )}
+          </div>
+          <ul className="flex max-h-60 flex-col divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
+            {pool.map((member) => {
+              const id = `room-${member.id}`;
+              const checked = inRoom.includes(member.id);
+              const full = !checked && inRoom.length >= beds;
+              return (
+                <li
+                  key={member.id}
+                  className={cn(
+                    "flex items-center gap-3 px-3 py-2.5",
+                    full && "opacity-60",
+                  )}
+                >
+                  <input
+                    id={id}
+                    type="checkbox"
+                    checked={checked}
+                    disabled={full}
+                    onChange={() =>
+                      setOccupantIds(
+                        checked
+                          ? inRoom.filter((m) => m !== member.id)
+                          : [...inRoom, member.id],
+                      )
+                    }
+                    className="size-4.5 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed"
+                  />
+                  <Avatar name={member.name} single className="size-7" />
+                  <label
+                    htmlFor={id}
+                    className={cn(
+                      "min-w-0 flex-1",
+                      full ? "cursor-default" : "cursor-pointer",
+                    )}
+                  >
+                    <span className="block truncate text-[15px] text-slate-900">
+                      {member.isYou ? `${member.name} (you)` : member.name}
+                    </span>
+                    <span className="block text-xs text-slate-500">
+                      Not in a room · {memberStatus(member).toLowerCase()}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+            {Array.from({ length: Math.max(0, beds - inRoom.length) }).map(
+              (_, i) => (
+                <li
+                  key={`open-${i}`}
+                  className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-slate-500"
+                >
+                  <span>Open spot</span>
+                  <span className="text-xs">Fill it later</span>
+                </li>
+              ),
+            )}
+          </ul>
+          {!pool.length && (
+            <p className="text-xs text-slate-500">
+              Everyone already has a room.
+            </p>
+          )}
+        </fieldset>
+      )}
+
+      {!room && (
+        <ToggleRow
+          label="Split room cost by occupants"
+          description="For every room on the trip. Balances don't include rooms yet."
+          checked={split}
+          onChange={setSplit}
+        />
+      )}
+
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
+        {!room && (
+          <p
+            aria-live="polite"
+            className="mr-auto min-w-0 text-xs text-slate-500"
+          >
+            <span className="block">
+              {total ? money(total) : "—"} total · {plural(nights, "night")}
+            </span>
+            {each && (
+              <span className="block text-[15px] font-semibold text-slate-900">
+                {each}
+              </span>
+            )}
+          </p>
+        )}
         {room && (
           <Button
             type="button"

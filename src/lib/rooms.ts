@@ -1,4 +1,4 @@
-import type { Room, Trip } from "@/types/trip";
+import type { Member, Room, Trip } from "@/types/trip";
 import { parseISODate } from "./format";
 
 const DAY_MS = 86_400_000;
@@ -51,3 +51,13 @@ export const unassignedMembers = (trip: Trip) =>
 
 export const openSpots = (room: Room) =>
   Math.max(0, room.beds - room.occupantIds.length);
+
+/** Where someone stands on coming, under their name in room lists. */
+export function memberStatus(member: Member) {
+  if (member.rsvp === "going") return "Going";
+  if (member.rsvp === "declined") return "Not coming";
+  if (member.rsvp === "pending") {
+    return member.lastActiveAt ? "Hasn't replied" : "Invite pending";
+  }
+  return `RSVP ${member.rsvp}`;
+}

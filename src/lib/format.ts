@@ -198,3 +198,21 @@ export const initials = (name: string) =>
 /** "1 member", "3 members" */
 export const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
+
+/** "240 KB", "1.1 MB" */
+export function formatFileSize(bytes: number) {
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
+  const mb = kb / 1024;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+/** "Ada", "Ada and Kwame", "Ada, Kwame and Yusuf", "Ada, Kwame and 3 others" */
+export function listNames(names: string[], max = 3) {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length > max) {
+    const shown = names.slice(0, max - 1);
+    return `${shown.join(", ")} and ${plural(names.length - shown.length, "other")}`;
+  }
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}

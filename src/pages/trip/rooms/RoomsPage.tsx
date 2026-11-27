@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BedDouble, SearchX } from "lucide-react";
 import { ToggleRow } from "@/components/form/ToggleRow";
@@ -7,16 +7,19 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
+import { Toast } from "@/components/ui/Toast";
 import { useAction } from "@/hooks/useAction";
 import { downloadCsv } from "@/lib/csv";
 import {
   firstName,
   formatDateRange,
   formatMoney,
+  listNames,
   plural,
   shortName,
 } from "@/lib/format";
 import {
+  memberStatus,
   openSpots,
   roomCostEach,
   roomOf,
@@ -28,7 +31,7 @@ import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Room, Trip } from "@/types/trip";
 import { useTripOutlet } from "../trip-outlet";
-import { RoomDialog } from "./RoomDialog";
+import { RoomDialog, type AddedRoom } from "./RoomDialog";
 
 /** The most open spots a room draws; the rest are counted. */
 const SPOTS_SHOWN = 4;
@@ -36,13 +39,18 @@ const SPOTS_SHOWN = 4;
 /** Which dialog is open: a new room, or the room being edited. */
 type Editing = { room?: Room } | null;
 
-function memberStatus(member: Member) {
-  if (member.rsvp === "going") return "Going";
-  if (member.rsvp === "declined") return "Not coming";
-  if (member.rsvp === "pending") {
-    return member.lastActiveAt ? "Hasn't replied" : "Invite pending";
+/** "Room 4 added. David is in." */
+function addedMessage({ name, occupants, unplaced }: AddedRoom) {
+  const parts = [`${name} added.`];
+  if (occupants.length) {
+    parts.push(
+      `${listNames(occupants)} ${occupants.length === 1 ? "is" : "are"} in.`,
+    );
   }
-  return `RSVP ${member.rsvp}`;
+  if (unplaced.length) {
+    parts.push(`We couldn't put ${listNames(unplaced)} in it.`);
+  }
+  return parts.join(" ");
 }
 
 function exportRoomingList(trip: Trip) {
@@ -76,7 +84,20 @@ function exportRoomingList(trip: Trip) {
 export const RoomsPage = () => {
   const trip = useTripOutlet();
   const [editing, setEditing] = useState<Editing>(null);
+  const [added, setAdded] = useState<AddedRoom | null>(null);
+  const closeToast = useCallback(() => setAdded(null), []);
+  const { deleteRoom } = useTrips();
+  const undo = useAction();
   const hasRooms = trip.rooms.length > 0;
+
+  const undoAdd = ({ roomId, name }: AddedRoom) => {
+    const room = trip.rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    void undo.run(
+      () => deleteRoom(trip.id, room),
+      `We couldn't remove ${name}. Delete it from its Edit button.`,
+    );
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,6 +125,8 @@ export const RoomsPage = () => {
         }
       />
 
+      <FormAlert message={undo.error} />
+
       {hasRooms ? (
         <RoomBoard trip={trip} onEdit={(room) => setEditing({ room })} />
       ) : (
@@ -115,7 +138,16 @@ export const RoomsPage = () => {
         room={editing?.room}
         open={!!editing}
         onOpenChange={(open) => !open && setEditing(null)}
+        onAdded={setAdded}
       />
+      {added && (
+        <Toast
+          key={added.roomId}
+          message={addedMessage(added)}
+          action={{ label: "Undo", onClick: () => undoAdd(added) }}
+          onClose={closeToast}
+        />
+      )}
     </div>
   );
 };

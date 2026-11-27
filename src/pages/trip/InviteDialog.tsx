@@ -1,4 +1,4 @@
-import { Plus, X } from "lucide-react";
+import { Plus, UserPlus, X } from "lucide-react";
 import { inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -10,78 +10,49 @@ import { plural } from "@/lib/format";
 import {
   inviteSchema,
   MAX_INVITEES,
-  MAX_PHONE_LENGTH,
-  normalizePhone,
   type InviteeDraft,
   type InviteFormValues,
 } from "@/lib/schemas/members";
-import type { InviteBy } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
+import { InviteLink } from "./InviteLink";
 
 interface InviteDialogProps {
   trip: Trip;
-  /** Null while it's closed. */
-  by: InviteBy | null;
+  open: boolean;
   onClose: () => void;
   /** Called with a line saying what happened. */
   onInvited: (notice: string) => void;
 }
 
-const INVITE_COPY = {
-  email: {
-    title: "Invite people",
-    description: (trip: Trip) =>
-      `They'll get an invite to ${trip.name} and can RSVP from it`,
-    field: "Email",
-    placeholder: "name@example.com",
-    type: "email",
-    inputMode: "email",
-    submit: "Send invites",
-    done: "Invited",
-  },
-  phone: {
-    title: "Add from contacts",
-    // The backend can't send texts yet, so nobody hears about it from us.
-    description: (trip: Trip) =>
-      `They'll be added to ${trip.name}. Send them the invite link so they can RSVP.`,
-    field: "Phone number",
-    placeholder: "+2348012345678",
-    type: "tel",
-    inputMode: "tel",
-    submit: "Add people",
-    done: "Added",
-  },
-} as const;
-
 export const InviteDialog = ({
   trip,
-  by,
+  open,
   onClose,
   onInvited,
-}: InviteDialogProps) => {
-  const copy = INVITE_COPY[by ?? "email"];
-  return (
-    <Dialog
-      open={by !== null}
-      onOpenChange={(open) => !open && onClose()}
-      title={copy.title}
-      description={copy.description(trip)}
-    >
-      {/* Mounted only while open, so the form starts fresh each time. */}
-      {by && (
-        <InviteForm
-          key={by}
-          trip={trip}
-          by={by}
-          onInvited={onInvited}
-          onDone={onClose}
-          onCancel={onClose}
-        />
-      )}
-    </Dialog>
-  );
-};
+}: InviteDialogProps) => (
+  <Dialog
+    open={open}
+    onOpenChange={(next) => !next && onClose()}
+    icon={<UserPlus className="size-5" />}
+    title="Invite people"
+    description="Share your link, or send invites straight to people"
+  >
+    <InviteLink trip={trip} label="Invite link" className="mt-5" />
+    <p className="mt-5 flex items-center gap-3 text-xs uppercase text-slate-400 before:h-px before:flex-1 before:bg-slate-200 after:h-px after:flex-1 after:bg-slate-200">
+      Or invite directly
+    </p>
+    {/* Mounted only while open, so the form starts fresh each time. */}
+    {open && (
+      <InviteForm
+        trip={trip}
+        onInvited={onInvited}
+        onDone={onClose}
+        onCancel={onClose}
+      />
+    )}
+  </Dialog>
+);
 
 const blankRow = (): InviteeDraft => ({
   id: crypto.randomUUID(),
@@ -92,13 +63,11 @@ const blankRow = (): InviteeDraft => ({
 /** Rows of names with an email or phone number each; in the dialog or a page. */
 export const InviteForm = ({
   trip,
-  by,
   onInvited,
   onDone,
   onCancel,
 }: {
   trip: Trip;
-  by: InviteBy;
   onInvited: (notice: string) => void;
   /** Called once they're invited. */
   onDone: () => void;
@@ -111,7 +80,10 @@ export const InviteForm = ({
     invitees: [blankRow()],
   });
   const rows = values.invitees;
-  const copy = INVITE_COPY[by];
+  // Anything typed without an @ goes in as a phone number.
+  const hasPhones = rows.some(
+    (r) => r.contact.trim() && !r.contact.includes("@"),
+  );
 
   const setRow = (id: string, patch: Partial<InviteeDraft>) =>
     setValue(
@@ -120,25 +92,19 @@ export const InviteForm = ({
     );
 
   const submit = async () => {
-    const invitees = validate(inviteSchema(trip, by));
+    const invitees = validate(inviteSchema(trip));
     if (!invitees) return;
-    const done = await run(
-      async () => {
-        const { invited, skippedDuplicates } = await inviteMembers(
-          trip.id,
-          invitees,
-          by,
-        );
-        const parts = [`${copy.done} ${plural(invited, "person", "people")}`];
-        if (skippedDuplicates) {
-          parts.push(`${skippedDuplicates} already on the trip`);
-        }
-        onInvited(parts.join(" · "));
-      },
-      by === "phone"
-        ? "We couldn't add those people. Try again."
-        : "We couldn't send the invites. Try again.",
-    );
+    const done = await run(async () => {
+      const { invited, skippedDuplicates } = await inviteMembers(
+        trip.id,
+        invitees,
+      );
+      const parts = [`Invited ${plural(invited, "person", "people")}`];
+      if (skippedDuplicates) {
+        parts.push(`${skippedDuplicates} already on the trip`);
+      }
+      onInvited(parts.join(" · "));
+    }, "We couldn't send the invites. Try again.");
     if (done) onDone();
   };
 
@@ -169,24 +135,13 @@ export const InviteForm = ({
                 className={inputClass}
               />
               <input
-                type={copy.type}
-                inputMode={copy.inputMode}
-                aria-label={`${copy.field} of person ${index + 1}`}
+                type="text"
+                aria-label={`Email or phone number of person ${index + 1}`}
                 aria-describedby={errors.invitees ? "invite-error" : undefined}
                 value={row.contact}
-                maxLength={by === "phone" ? MAX_PHONE_LENGTH : undefined}
-                onChange={(e) =>
-                  setRow(row.id, {
-                    contact:
-                      by === "phone"
-                        ? normalizePhone(e.target.value).slice(
-                            0,
-                            MAX_PHONE_LENGTH,
-                          )
-                        : e.target.value,
-                  })
-                }
-                placeholder={copy.placeholder}
+                maxLength={254}
+                onChange={(e) => setRow(row.id, { contact: e.target.value })}
+                placeholder="Email or phone number"
                 autoComplete="off"
                 className={inputClass}
               />
@@ -227,14 +182,19 @@ export const InviteForm = ({
         <Plus className="size-3.5" /> Add another person
       </Button>
 
-      <div className="flex flex-wrap justify-end gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <p className="mr-auto min-w-0 text-xs text-slate-500">
+          {hasPhones
+            ? "We can't text people yet, so send people with a phone number the link too."
+            : "They get an email with the trip and a link to RSVP."}
+        </p>
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
         )}
         <Button type="submit" isLoading={pending}>
-          {copy.submit}
+          Send invites
         </Button>
       </div>
     </form>

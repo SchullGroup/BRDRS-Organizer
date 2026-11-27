@@ -227,14 +227,31 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         await refresh(trip.id, publish ? "published the trip" : undefined);
       },
 
-      inviteMembers: async (tripId, invitees, by) => {
-        const result = await tripsService.invite(tripId, invitees, by);
-        await refresh(
-          tripId,
-          result.invited
-            ? `invited ${plural(result.invited, "person", "people")}`
-            : undefined,
-        );
+      inviteMembers: async (tripId, invitees) => {
+        // The backend takes one channel at a time: emails, then phones.
+        const groups = [
+          { by: "email" as const, list: invitees.filter((i) => "email" in i) },
+          {
+            by: "phone" as const,
+            list: invitees.filter((i) => "phoneNumber" in i),
+          },
+        ].filter((g) => g.list.length);
+        const result = { invited: 0, skippedDuplicates: 0 };
+        try {
+          for (const { by, list } of groups) {
+            const sent = await tripsService.invite(tripId, list, by);
+            result.invited += sent.invited;
+            result.skippedDuplicates += sent.skippedDuplicates;
+          }
+        } finally {
+          // After a failure too: the first group may have gone through.
+          await refresh(
+            tripId,
+            result.invited
+              ? `invited ${plural(result.invited, "person", "people")}`
+              : undefined,
+          );
+        }
         return result;
       },
 

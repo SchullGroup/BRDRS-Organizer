@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { plural } from "@/lib/format";
-import type { InviteBy, Invitee } from "@/services/trips";
+import type { Invitee } from "@/services/trips";
 import type { Trip } from "@/types/trip";
 
 /** The most people one request can invite. */
@@ -10,7 +10,7 @@ export interface InviteeDraft {
   /** Only for React keys. */
   id: string;
   name: string;
-  /** An email address or a phone number, depending on how they're invited. */
+  /** An email address or a phone number. */
   contact: string;
 }
 
@@ -35,13 +35,18 @@ const PHONE = /^\+?\d+$/;
 const isPhone = (value: string) =>
   PHONE.test(value) && value.length >= 7 && value.length <= MAX_PHONE_LENGTH;
 
-const normalize = (by: InviteBy, value: string) =>
-  by === "phone" ? normalizePhone(value.trim()) : value.trim().toLowerCase();
+/** Anything with an @ is taken for an email; the rest for a phone number. */
+const isEmailLike = (value: string) => value.includes("@");
+
+const normalize = (value: string) =>
+  isEmailLike(value)
+    ? value.trim().toLowerCase()
+    : normalizePhone(value.trim());
 
 const isBlank = (row: InviteeDraft) => !row.name.trim() && !row.contact.trim();
 
 /** Rows left empty are ignored. */
-export const inviteSchema = (trip: Trip, by: InviteBy) =>
+export const inviteSchema = (trip: Trip) =>
   z
     .object({
       invitees: z.array(
@@ -56,24 +61,29 @@ export const inviteSchema = (trip: Trip, by: InviteBy) =>
       if (!rows.length) return issue("Add at least one person");
 
       const onTrip = new Set(
-        trip.members.flatMap((m) => {
-          const known = by === "phone" ? m.phone : m.email;
-          return known ? [normalize(by, known)] : [];
-        }),
+        trip.members.flatMap((m) =>
+          [m.email, m.phone].flatMap((known) =>
+            known ? [normalize(known)] : [],
+          ),
+        ),
       );
       const seen = new Set<string>();
       for (const row of rows) {
         const n = invitees.indexOf(row) + 1;
-        const value = normalize(by, row.contact);
         const typed = row.contact.trim();
+        const value = normalize(typed);
         if (!row.name.trim()) return issue(`Enter a name for person ${n}`);
-        if (by === "phone" && !isPhone(value)) {
-          return issue(
-            `Enter a phone number of 7 to 15 digits for person ${n}, counting the +`,
-          );
+        if (!typed) {
+          return issue(`Enter an email or phone number for person ${n}`);
         }
-        if (by === "email" && !email.safeParse(value).success) {
-          return issue(`Enter a valid email for person ${n}`);
+        if (isEmailLike(typed)) {
+          if (!email.safeParse(value).success) {
+            return issue(`Enter a valid email for person ${n}`);
+          }
+        } else if (!isPhone(value)) {
+          return issue(
+            `Enter an email, or a phone number of 7 to 15 digits, for person ${n}`,
+          );
         }
         if (onTrip.has(value)) return issue(`${typed} is already on this trip`);
         if (seen.has(value)) return issue(`${typed} is listed twice`);
@@ -95,9 +105,9 @@ export const inviteSchema = (trip: Trip, by: InviteBy) =>
         .filter((row) => !isBlank(row))
         .map((row) => {
           const name = row.name.trim();
-          const value = normalize(by, row.contact);
-          return by === "phone"
-            ? { name, phoneNumber: value }
-            : { name, email: value };
+          const value = normalize(row.contact);
+          return isEmailLike(row.contact)
+            ? { name, email: value }
+            : { name, phoneNumber: value };
         }),
     );

@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from "react";
 import { Receipt } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
-import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useAction } from "@/hooks/useAction";
+import { useReceiptUpload } from "@/hooks/useReceiptUpload";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   cleanAmount,
@@ -14,19 +13,10 @@ import {
   formatMoney,
   groupAmount,
 } from "@/lib/format";
-import {
-  RECEIPT_ACCEPT,
-  RECEIPT_MAX_BYTES,
-  spendSchema,
-  type SpendFormValues,
-} from "@/lib/schemas/money";
-import { cn } from "@/lib/utils";
-import { uploadFile } from "@/services/upload";
+import { spendSchema, type SpendFormValues } from "@/lib/schemas/money";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
-
-/** Folder for receipts on the shared bucket. */
-const RECEIPT_FOLDER = "groupTripReceipts";
+import { ReceiptPicker } from "./ReceiptPicker";
 
 interface SpendDialogProps {
   trip: Trip;
@@ -73,46 +63,24 @@ const SpendForm = ({
 }) => {
   const { recordSpend } = useTrips();
   const { pending, error, run } = useAction();
-  const fileRef = useRef<HTMLInputElement>(null);
-  /** The upload under way; closing the dialog stops it. */
-  const upload = useRef<AbortController | null>(null);
-  /** The receipt already uploaded, so trying again doesn't send it twice. */
-  const uploaded = useRef<{ file: File; url: string } | null>(null);
-  const [progress, setProgress] = useState(0);
+  const { progress, uploadReceipt } = useReceiptUpload();
   const { values, errors, setValue, validate } = useZodForm<SpendFormValues>({
     description: "",
     amount: "",
     receipt: null,
   });
 
-  useEffect(() => () => upload.current?.abort(), []);
-
-  const receiptUrl = async (file: File) => {
-    if (uploaded.current?.file !== file) {
-      upload.current = new AbortController();
-      const result = await uploadFile(file, {
-        folder: RECEIPT_FOLDER,
-        randomName: true,
-        maxBytes: RECEIPT_MAX_BYTES,
-        onProgress: setProgress,
-        signal: upload.current.signal,
-      });
-      if (result.visibility !== "public") throw new Error("No link to save");
-      uploaded.current = { file, url: result.url };
-    }
-    return uploaded.current.url;
-  };
-
   const submit = async () => {
     const data = validate(spendSchema(trip));
     if (!data) return;
-    setProgress(0);
     const done = await run(
       async () =>
         recordSpend(trip.id, {
           description: data.description,
           amount: data.amount,
-          receiptUrl: data.receipt ? await receiptUrl(data.receipt) : undefined,
+          receiptUrl: data.receipt
+            ? await uploadReceipt(data.receipt)
+            : undefined,
         }),
       "We couldn't record the spend. Try again.",
     );
@@ -122,8 +90,6 @@ const SpendForm = ({
       );
     }
   };
-
-  const uploading = pending && !!values.receipt && progress < 100;
 
   return (
     <form
@@ -168,60 +134,13 @@ const SpendForm = ({
         )}
       </Field>
 
-      <Field
-        label="Receipt (optional)"
-        hint="A photo or PDF, up to 10 MB. Anyone with its link can open it."
+      <ReceiptPicker
+        file={values.receipt}
+        onChange={(file) => setValue("receipt", file)}
         error={errors.receipt}
-      >
-        {(control) => (
-          <div
-            className={cn(
-              "flex items-center gap-3 rounded-lg border border-dashed p-3",
-              errors.receipt ? "border-red-500" : "border-slate-300",
-            )}
-          >
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-field="receipt"
-              disabled={pending}
-              aria-describedby={control["aria-describedby"]}
-              onClick={() => fileRef.current?.click()}
-            >
-              {values.receipt ? "Change file" : "Choose file"}
-            </Button>
-            <span className="min-w-0 flex-1 truncate text-sm text-slate-600">
-              {values.receipt?.name ?? "No file chosen"}
-            </span>
-            {values.receipt && !pending && (
-              <button
-                type="button"
-                onClick={() => {
-                  setValue("receipt", null);
-                  if (fileRef.current) fileRef.current.value = "";
-                }}
-                className="cursor-pointer rounded text-sm text-slate-500 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                Remove
-              </button>
-            )}
-            <input
-              ref={fileRef}
-              id={control.id}
-              type="file"
-              accept={RECEIPT_ACCEPT}
-              className="sr-only"
-              tabIndex={-1}
-              onChange={(e) => setValue("receipt", e.target.files?.[0] ?? null)}
-            />
-          </div>
-        )}
-      </Field>
-
-      {uploading && (
-        <ProgressBar value={progress / 100} label="Uploading the receipt" />
-      )}
+        disabled={pending}
+        progress={progress}
+      />
 
       <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
         <Button

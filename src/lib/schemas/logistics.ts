@@ -1,12 +1,6 @@
 import { z } from "zod";
 import type { RoomInput } from "@/services/logistics";
-import type {
-  Currency,
-  DocVisibility,
-  FileType,
-  Room,
-  Trip,
-} from "@/types/trip";
+import type { Currency, FileType, Room, Trip } from "@/types/trip";
 import { MAX_REQUIREMENTS, OTHER_DOC, toDocType } from "../documents";
 import { formatMoney, parseAmount, plural } from "../format";
 
@@ -99,13 +93,6 @@ export const requirementSchema = (required: string[]) =>
       `You can require up to ${MAX_REQUIREMENTS} documents`,
     );
 
-export interface UploadFormValues {
-  file: File | null;
-  name: string;
-  docType: string;
-  visibleTo: DocVisibility;
-}
-
 const MAX_UPLOAD_MB = 10;
 export const UPLOAD_EXTENSIONS = [
   ".pdf",
@@ -118,26 +105,18 @@ export const UPLOAD_EXTENSIONS = [
   ".docx",
 ];
 
-export const uploadSchema = z.object({
-  file: z
-    .instanceof(File, { message: "Choose a file to upload" })
-    .refine(
-      (f) => UPLOAD_EXTENSIONS.some((e) => f.name.toLowerCase().endsWith(e)),
-      "Choose a PDF, image or Word document",
-    )
-    .refine((f) => f.size > 0, "That file is empty")
-    .refine(
-      (f) => f.size <= MAX_UPLOAD_MB * 1024 * 1024,
-      `Choose a file under ${MAX_UPLOAD_MB} MB`,
-    ),
-  name: z
-    .string()
-    .trim()
-    .min(1, "Name the document")
-    .max(60, "Keep it under 60 characters"),
-  docType: z.string(),
-  visibleTo: z.enum(["everyone", "organizers"]),
-});
+/** Why a file can't be uploaded as a document, or null when it can. */
+export function uploadProblem(file: File) {
+  const name = file.name.toLowerCase();
+  if (!UPLOAD_EXTENSIONS.some((e) => name.endsWith(e))) {
+    return "Only PDFs, images and Word documents";
+  }
+  if (file.size === 0) return "This file is empty";
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+    return `Over ${MAX_UPLOAD_MB} MB`;
+  }
+  return null;
+}
 
 export function fileTypeOf(file: File): FileType {
   if (/\.pdf$/i.test(file.name)) return "pdf";

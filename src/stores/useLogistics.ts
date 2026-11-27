@@ -134,17 +134,32 @@ export function useLogistics({
     };
 
     const actions: LogisticsActions = {
-      saveRoom: (tripId, input, roomId) =>
-        roomId
-          ? save(tripId, "rooms", () =>
-              roomsService.update(tripId, roomId, input),
-            )
-          : save(
-              tripId,
-              "rooms",
-              () => roomsService.create(tripId, input),
-              `added ${input.name}`,
-            ),
+      saveRoom: async (tripId, input, roomId) => {
+        if (roomId) {
+          await save(tripId, "rooms", () =>
+            roomsService.update(tripId, roomId, input),
+          );
+          return { roomId, unplaced: [] };
+        }
+        return save(
+          tripId,
+          "rooms",
+          async () => {
+            const id = await roomsService.create(tripId, input);
+            // The room is saved by now, so a failure here doesn't undo it.
+            const unplaced: string[] = [];
+            for (const memberId of input.occupantIds ?? []) {
+              try {
+                await roomsService.assign(tripId, id, memberId);
+              } catch {
+                unplaced.push(memberId);
+              }
+            }
+            return { roomId: id, unplaced };
+          },
+          `added ${input.name}`,
+        );
+      },
 
       deleteRoom: (tripId, room) =>
         save(

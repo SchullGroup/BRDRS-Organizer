@@ -38,7 +38,27 @@ export function useZodForm<V extends object>(initial: V) {
     return null;
   };
 
-  return { values, errors, setValue, setValues, validate };
+  /**
+   * Checks only `keys`, for one step of a longer form: shows their errors
+   * and resolves to whether they're all right. Other fields are left alone.
+   */
+  const check = (schema: z.ZodType<unknown, unknown>, keys: (keyof V)[]) => {
+    const result = schema.safeParse(values);
+    const next: FieldErrors<V> = {};
+    if (!result.success) {
+      for (const issue of result.error.issues) {
+        const key = issue.path[0] as keyof V | undefined;
+        if (key !== undefined && keys.includes(key) && !next[key]) {
+          next[key] = issue.message;
+        }
+      }
+    }
+    setErrors(next);
+    focusFirstError(Object.keys(next));
+    return !Object.keys(next).length;
+  };
+
+  return { values, errors, setValue, setValues, validate, check };
 }
 
 /** Moves focus to the first field, in page order, that has an error. */

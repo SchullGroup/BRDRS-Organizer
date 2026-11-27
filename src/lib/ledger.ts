@@ -1,5 +1,5 @@
 import type { Member, MemberBalance, Split, Trip } from "@/types/trip";
-import { firstName, formatWeekdayDate, localDay } from "./format";
+import { firstName, formatWeekdayDate, localDay, plural } from "./format";
 
 const NO_BALANCE: Omit<MemberBalance, "memberId"> = {
   paidIn: 0,
@@ -103,4 +103,11 @@ export function evenShares(amount: number, people: number): number[] {
     { length: people },
     (_, i) => (base + (i < left ? 1 : 0)) / 100,
   );
+}
+
+/** How long people have to pay back a split: "48 hours", "3 days", "1 week". */
+export function payBackLabel(hours: number) {
+  if (hours % 168 === 0) return plural(hours / 168, "week");
+  if (hours > 48 && hours % 24 === 0) return plural(hours / 24, "day");
+  return plural(hours, "hour");
 }

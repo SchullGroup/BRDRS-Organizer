@@ -36,7 +36,6 @@ import {
   tripStats,
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
-import type { InviteBy } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type {
   AssignableRole,
@@ -45,8 +44,9 @@ import type {
   Rsvp,
   Trip,
 } from "@/types/trip";
-import { INVITE_HOST, inviteUrl } from "./invite";
+import { inviteUrl } from "./invite";
 import { InviteDialog } from "./InviteDialog";
+import { InviteLink } from "./InviteLink";
 import { PaymentReminderDialog } from "./PaymentReminderDialog";
 import { useTripOutlet } from "./trip-outlet";
 
@@ -107,7 +107,7 @@ export const MembersPage = () => {
   /** Who the reminder dialog starts with; null while it's closed. */
   const [reminderFor, setReminderFor] = useState<string[] | null>(null);
   /** How the invite dialog asks for people; null while it's closed. */
-  const [inviting, setInviting] = useState<InviteBy | null>(null);
+  const [inviting, setInviting] = useState(false);
   const { pending, error, run } = useAction();
   /** What just happened, like "Invited 3 people"; shown for a few seconds. */
   const [notice, setNotice] = useState("");
@@ -176,7 +176,7 @@ export const MembersPage = () => {
             >
               Send reminder
             </Button>
-            <Button onClick={() => setInviting("email")}>Invite people</Button>
+            <Button onClick={() => setInviting(true)}>Invite people</Button>
           </>
         }
       />
@@ -184,15 +184,15 @@ export const MembersPage = () => {
       <FormAlert message={error} />
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
-        <InviteLinkCard trip={trip} onInvite={setInviting} />
+        <InviteLinkCard trip={trip} onInvite={() => setInviting(true)} />
         <RsvpCard trip={trip} />
         <JoinRequestsCard trip={trip} />
       </div>
 
       <InviteDialog
         trip={trip}
-        by={inviting}
-        onClose={() => setInviting(null)}
+        open={inviting}
+        onClose={() => setInviting(false)}
         onInvited={setNotice}
       />
 
@@ -207,7 +207,7 @@ export const MembersPage = () => {
       />
 
       {invited.length === 0 ? (
-        <NoOneInvited trip={trip} onInvite={setInviting} />
+        <NoOneInvited trip={trip} onInvite={() => setInviting(true)} />
       ) : (
         <section
           aria-label="Members"
@@ -294,7 +294,7 @@ const NoOneInvited = ({
   onInvite,
 }: {
   trip: Trip;
-  onInvite: (by: InviteBy) => void;
+  onInvite: () => void;
 }) => {
   const { copied, copy } = useCopy();
   return (
@@ -306,15 +306,15 @@ const NoOneInvited = ({
         No one's invited yet
       </h2>
       <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
-        Share your invite link or add people from your contacts. You'll see
-        RSVPs, roles and payments here.
+        Share your invite link or invite people by email. You'll see RSVPs,
+        roles and payments here.
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-3">
         <Button onClick={() => copy(inviteUrl(trip))}>
           {copied ? "Link copied" : "Copy invite link"}
         </Button>
-        <Button variant="outline" onClick={() => onInvite("phone")}>
-          Add from contacts
+        <Button variant="outline" onClick={onInvite}>
+          Invite people
         </Button>
       </div>
     </section>
@@ -326,67 +326,22 @@ const InviteLinkCard = ({
   onInvite,
 }: {
   trip: Trip;
-  onInvite: (by: InviteBy) => void;
-}) => {
-  const { copied, copy } = useCopy();
-  const waiting = trip.joinRequests.length;
-  return (
-    <SectionCard
-      title="Invite link"
-      action={
-        <Badge tone={trip.approveJoinRequests ? "info" : "neutral"}>
-          {trip.approveJoinRequests ? "Approval on" : "Anyone can join"}
-        </Badge>
-      }
-    >
-      <div className="flex gap-2">
-        <input
-          readOnly
-          aria-label="Invite link"
-          value={`${INVITE_HOST}/••••••••`}
-          className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"
-        />
-        <Button className="shrink-0" onClick={() => copy(inviteUrl(trip))}>
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <span role="status" className="sr-only">
-        {copied ? "Invite link copied" : ""}
-      </span>
-      <p className="mt-2 text-xs text-slate-500">
-        {trip.inviteOpens === 0 && waiting === 0 ? (
-          trip.approveJoinRequests ? (
-            "Share it in your group chat. People who open it ask to join and you approve them."
-          ) : (
-            "Share it in your group chat. Anyone who opens it can join."
-          )
-        ) : (
-          <>
-            Opened {plural(trip.inviteOpens, "time")}
-            {waiting > 0 &&
-              ` · ${plural(waiting, "person", "people")} waiting for approval`}
-          </>
-        )}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button
-          variant="outline"
-          className="flex-1 whitespace-nowrap"
-          onClick={() => onInvite("phone")}
-        >
-          Add from contacts
-        </Button>
-        <Button
-          variant="outline"
-          className="flex-1 whitespace-nowrap"
-          onClick={() => onInvite("email")}
-        >
-          Invite by email
-        </Button>
-      </div>
-    </SectionCard>
-  );
-};
+  onInvite: () => void;
+}) => (
+  <SectionCard
+    title="Invite link"
+    action={
+      <Badge tone={trip.approveJoinRequests ? "info" : "neutral"}>
+        {trip.approveJoinRequests ? "Approval on" : "Anyone can join"}
+      </Badge>
+    }
+  >
+    <InviteLink trip={trip} />
+    <Button variant="outline" className="mt-3 w-full" onClick={onInvite}>
+      Invite people directly
+    </Button>
+  </SectionCard>
+);
 
 const RsvpCard = ({ trip }: { trip: Trip }) => {
   const stats = tripStats(trip);

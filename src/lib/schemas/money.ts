@@ -189,6 +189,7 @@ export interface SplitFormValues {
   memberIds: string[];
   /** By member id; used for custom splits. */
   custom: Record<string, string>;
+  receipt: File | null;
 }
 
 export interface SplitInput {
@@ -199,6 +200,8 @@ export interface SplitInput {
   method: "even" | "custom";
   /** Everyone in it. The backend works out the amounts of an even split. */
   shares: MemberAmount[];
+  /** A link to the receipt, once it's uploaded. */
+  receiptUrl?: string;
 }
 
 /** A custom split leaves out anyone whose part is nothing. */
@@ -241,6 +244,7 @@ export const splitSchema = (trip: Trip) => {
       method: z.enum(["even", "custom"]),
       memberIds: z.array(z.string()).min(1, "Choose who's splitting it"),
       custom: z.record(z.string(), z.string()),
+      receipt: receiptSchema,
     })
     .superRefine((values, ctx) => {
       const issue = (path: string, message: string) =>
@@ -343,6 +347,13 @@ export const payInSchema = (trip: Trip, owes: number) => {
 export const RECEIPT_ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic";
 export const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
 
+const receiptSchema = z
+  .instanceof(File)
+  .nullable()
+  .refine((file) => !file || file.size <= RECEIPT_MAX_BYTES, {
+    message: "Receipts must be 10 MB or less",
+  });
+
 export interface SpendFormValues {
   description: string;
   amount: string;
@@ -401,12 +412,7 @@ export const spendSchema = (trip: Trip) => {
             .number({ error: "Enter numbers only" })
             .min(min, `Enter at least ${money(min)}`),
         ),
-      receipt: z
-        .instanceof(File)
-        .nullable()
-        .refine((file) => !file || file.size <= RECEIPT_MAX_BYTES, {
-          message: "Receipts must be 10 MB or less",
-        }),
+      receipt: receiptSchema,
     })
     .superRefine((values, ctx) => {
       const problem = spendProblem(trip, values.amount);

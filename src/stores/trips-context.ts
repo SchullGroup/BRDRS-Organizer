@@ -10,14 +10,10 @@ import type {
   ChecklistPatch,
   DocumentInput,
   RoomInput,
+  SavedRoom,
   TemplateResult,
 } from "@/services/logistics";
-import type {
-  InviteBy,
-  Invitee,
-  InviteResult,
-  TripInput,
-} from "@/services/trips";
+import type { Invitee, InviteResult, TripInput } from "@/services/trips";
 import type {
   AnnouncementAudience,
   AssignableRole,
@@ -62,11 +58,8 @@ export interface TripsContextValue {
   /** Saves a draft, and makes it live with `publish`. */
   saveDraft: (trip: Trip, input: TripInput, publish: boolean) => Promise<void>;
 
-  inviteMembers: (
-    tripId: string,
-    invitees: Invitee[],
-    by: InviteBy,
-  ) => Promise<InviteResult>;
+  /** Emails get an invite; people with only a phone number aren't told. */
+  inviteMembers: (tripId: string, invitees: Invitee[]) => Promise<InviteResult>;
   approveJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   denyJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   setMemberRole: (
@@ -130,12 +123,15 @@ export interface TripsContextValue {
   /** Every payment in and out of the wallet, as CSV text. */
   getWalletCsv: (tripId: string) => Promise<string>;
 
-  /** Adds a room, or updates it when `roomId` is given. */
+  /**
+   * Adds a room and puts `input.occupantIds` in it, or updates it when
+   * `roomId` is given.
+   */
   saveRoom: (
     tripId: string,
     input: RoomInput,
     roomId?: string,
-  ) => Promise<void>;
+  ) => Promise<SavedRoom>;
   /** Its occupants go back to "Not in a room". */
   deleteRoom: (tripId: string, room: Room) => Promise<void>;
   /**

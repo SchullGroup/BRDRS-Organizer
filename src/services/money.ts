@@ -239,6 +239,7 @@ const toSplitBody = (input: SplitInput) => ({
   method: BACKEND_METHODS[input.method],
   paidFromWallet: input.paidBy === null,
   paidByMemberId: input.paidBy ?? undefined,
+  receiptUrl: input.receiptUrl,
   ...(input.method === "custom"
     ? { customAmounts: input.shares }
     : { participantIds: input.shares.map((s) => s.memberId) }),

@@ -150,6 +150,14 @@ export interface RoomInput {
   type: string;
   pricePerNight: number;
   beds: number;
+  /** Who to put in a new room once it's added. */
+  occupantIds?: string[];
+}
+
+export interface SavedRoom {
+  roomId: string;
+  /** People who couldn't be put in the new room, by member id. */
+  unplaced: string[];
 }
 
 export interface DocumentInput {
@@ -206,8 +214,13 @@ export const roomsService = {
     };
   },
 
+  /** Returns the new room's id. */
   create: async (tripId: string, input: RoomInput) => {
-    await api.post(tripUrl(tripId, "/rooms"), toRoomBody(input));
+    const room = await api.post<{ id: string }>(
+      tripUrl(tripId, "/rooms"),
+      toRoomBody(input),
+    );
+    return room.id;
   },
 
   /** Fails with a 400 if it'd sleep fewer people than are in it. */

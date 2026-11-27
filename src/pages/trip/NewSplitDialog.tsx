@@ -7,16 +7,19 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { useAction } from "@/hooks/useAction";
+import { useReceiptUpload } from "@/hooks/useReceiptUpload";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   cleanAmount,
   CURRENCY_SYMBOLS,
+  firstName,
   formatMoney,
   groupAmount,
+  listNames,
   parseAmount,
   sameAmount,
 } from "@/lib/format";
-import { evenShares } from "@/lib/ledger";
+import { evenShares, payBackLabel } from "@/lib/ledger";
 import {
   splitSchema,
   WALLET_PAYER,
@@ -25,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
+import { ReceiptPicker } from "./ReceiptPicker";
 
 const METHODS = [
   { value: "even", label: "Even" },
@@ -47,7 +51,7 @@ export const NewSplitDialog = ({
     onOpenChange={onOpenChange}
     icon={<ReceiptText className="size-5" />}
     title="New split"
-    description="Record a shared cost. Everyone in it is asked to pay back their part."
+    description="Log a shared cost and who owes what"
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <SplitForm trip={trip} onDone={() => onOpenChange(false)} />
@@ -57,6 +61,7 @@ export const NewSplitDialog = ({
 const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const { createSplit } = useTrips();
   const { pending, error, run } = useAction();
+  const { progress, uploadReceipt } = useReceiptUpload();
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const symbol = CURRENCY_SYMBOLS[trip.currency];
   const going = trip.members.filter((m) => m.rsvp === "going");
@@ -71,32 +76,63 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     method: trip.ledger.defaultMethod === "custom" ? "custom" : "even",
     memberIds: going.map((m) => m.id),
     custom: {},
+    receipt: null,
   });
 
   const amount = parseAmount(values.amount) || 0;
   const included = going.filter((m) => values.memberIds.includes(m.id));
   const even = evenShares(amount, included.length);
-  const assigned = included.reduce(
-    (sum, m) => sum + (parseAmount(values.custom[m.id] ?? "") || 0),
-    0,
-  );
+  const parts = included.map((member, i) => ({
+    member,
+    amount:
+      values.method === "even"
+        ? even[i]
+        : parseAmount(values.custom[member.id] ?? "") || 0,
+  }));
 
-  const summary =
-    values.method === "even"
-      ? included.length && amount
-        ? `${money(even[0])} each`
-        : "Split evenly"
-      : sameAmount(amount, assigned) && amount
-        ? "All assigned"
-        : amount > assigned
-          ? `${money(amount - assigned)} left to assign`
-          : `${money(assigned - amount)} over`;
+  const assigned = parts.reduce((sum, p) => sum + p.amount, 0);
+
+  const total = (() => {
+    if (!amount) return null;
+    if (values.method === "even") {
+      return included.length
+        ? { text: `${money(even[0])} each`, tone: "text-slate-900" }
+        : null;
+    }
+    if (sameAmount(amount, assigned)) {
+      return { text: `Adds up to ${money(amount)}`, tone: "text-green-600" };
+    }
+    return amount > assigned
+      ? { text: `${money(amount - assigned)} left`, tone: "text-amber-600" }
+      : { text: `${money(assigned - amount)} over`, tone: "text-red-600" };
+  })();
+
+  const fromWallet = values.paidBy === WALLET_PAYER;
+  const payer = going.find((m) => m.id === values.paidBy);
+  const { payBackHours, instantSettle } = trip.ledger;
+  const payBack = `Paid back within ${payBackLabel(payBackHours)}${instantSettle ? " from their BRDRS Wallet" : ""}`;
+  const owing = parts.filter((p) => p.member.id !== payer?.id && p.amount > 0);
+  const owed = owing.reduce((sum, p) => sum + p.amount, 0);
+  const footer = fromWallet
+    ? ["Paid from the group wallet", `${money(trip.walletBalance)} available`]
+    : payer && owing.length && amount
+      ? [
+          `${listNames(owing.map((p) => firstName(p.member.name)))} ${owing.length === 1 ? "owes" : "owe"} ${payer.isYou ? "you" : firstName(payer.name)} ${money(owed)}`,
+          payBack,
+        ]
+      : [payBack];
 
   const submit = async () => {
     const data = validate(splitSchema(trip));
     if (!data) return;
     const done = await run(
-      () => createSplit(trip.id, data),
+      async () =>
+        createSplit(trip.id, {
+          ...data,
+          receiptUrl: values.receipt
+            ? await uploadReceipt(values.receipt)
+            : undefined,
+        }),
       "We couldn't create the split. Try again.",
     );
     if (done) onDone();
@@ -117,7 +153,7 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
           <input
             {...control}
             data-field="title"
-            placeholder="Airport ride"
+            placeholder="Snacks & drinks run"
             value={values.title}
             maxLength={60}
             onChange={(e) => setValue("title", e.target.value)}
@@ -140,7 +176,15 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             />
           )}
         </Field>
-        <Field label="Paid by" error={errors.paidBy}>
+        <Field
+          label="Paid by"
+          hint={
+            trip.wallet
+              ? "Or pick “Group wallet” if it came from the pot"
+              : undefined
+          }
+          error={errors.paidBy}
+        >
           {(control) => (
             <select
               {...control}
@@ -167,20 +211,40 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         </Field>
       </div>
 
+      <div className="flex flex-col gap-1.5">
+        <p aria-hidden className="text-sm text-slate-700">
+          How to split
+        </p>
+        <SegmentedTabs
+          label="How to split"
+          options={METHODS}
+          value={values.method}
+          onChange={(method) => setValue("method", method)}
+          className="self-start"
+        />
+      </div>
+
       <fieldset
         aria-labelledby="split-members-label"
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <p id="split-members-label" className="text-sm text-slate-700">
-            Who's in
+            Split between ·{" "}
+            <span className="text-slate-500">
+              {values.method === "even"
+                ? `Split evenly between ${included.length} ${included.length === 1 ? "person" : "people"}`
+                : "Type what each person owes"}
+            </span>
           </p>
-          <SegmentedTabs
-            label="How to split it"
-            options={METHODS}
-            value={values.method}
-            onChange={(method) => setValue("method", method)}
-          />
+          {total && (
+            <p
+              aria-live="polite"
+              className={cn("text-sm font-semibold tabular-nums", total.tone)}
+            >
+              {total.text}
+            </p>
+          )}
         </div>
         <ul className="flex flex-col divide-y divide-slate-200 rounded-xl border border-slate-200">
           {going.map((member, index) => {
@@ -212,6 +276,9 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
                   className="min-w-0 flex-1 cursor-pointer truncate text-[15px] text-slate-900"
                 >
                   {member.isYou ? `${member.name} (you)` : member.name}
+                  {member.id === values.paidBy && (
+                    <span className="ml-2 text-xs text-slate-500">paid</span>
+                  )}
                 </label>
                 {checked && values.method === "custom" ? (
                   <div className="w-32 shrink-0">
@@ -247,8 +314,22 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         )}
       </fieldset>
 
+      <ReceiptPicker
+        file={values.receipt}
+        onChange={(file) => setValue("receipt", file)}
+        error={errors.receipt}
+        disabled={pending}
+        progress={progress}
+      />
+
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p className="mr-auto text-[15px] text-slate-600">{summary}</p>
+        <p className="mr-auto min-w-0 text-xs text-slate-500">
+          {footer.map((line, i) => (
+            <span key={i} className="block">
+              {line}
+            </span>
+          ))}
+        </p>
         <Button
           type="button"
           variant="outline"
