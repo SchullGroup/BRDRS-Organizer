@@ -39,7 +39,8 @@ const idleClass = "text-slate-800 hover:bg-slate-200/60";
 export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const onMyTrips = pathname === "/trips" || pathname === "/trips/new";
+  // A trip's overview is opened from My trips, so it stays lit there too.
+  const onMyTrips = /^\/trips(\/[^/]+)?\/?$/.test(pathname);
 
   const toggleGroup = (label: string) =>
     setCollapsed((open) =>

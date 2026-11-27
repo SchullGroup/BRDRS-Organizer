@@ -3,7 +3,6 @@ import {
   CalendarDays,
   CircleCheck,
   FileText,
-  LayoutGrid,
   Map,
   MessageSquare,
   ReceiptText,
@@ -15,7 +14,7 @@ import {
 export interface NavItem {
   label: string;
   icon: LucideIcon;
-  /** Page under /trips/:tripId; "" is the trip overview. */
+  /** Page under /trips/:tripId. */
   section: string;
   /**
    * Where the link goes instead, a page listing trips to choose from. The
@@ -32,8 +31,8 @@ export interface NavGroup {
   items: NavItem[];
 }
 
+/** A trip's overview isn't listed: you get there by picking it in My trips. */
 export const TRIP_NAV: NavItem[] = [
-  { label: "Overview", icon: LayoutGrid, section: "" },
   {
     label: "Members & RSVP",
     icon: Users,

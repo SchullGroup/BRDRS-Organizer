@@ -48,7 +48,10 @@ export const handles = {
     search: searchTrips,
   },
   overview: {
-    crumbs: (trip) => [{ label: trip?.name ?? "Trip" }],
+    crumbs: (trip) => [
+      { label: "My trips", to: "/trips" },
+      { label: trip?.name ?? "Trip" },
+    ],
     search: { ...searchMembers, placeholder: "Search members, bookings…" },
   },
   editDraft: {
