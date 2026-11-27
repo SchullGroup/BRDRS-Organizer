@@ -55,8 +55,8 @@ export interface TripsContextValue {
   loadTrip: (tripId: string) => Promise<void>;
   /** Resolves to the new trip's id. */
   createTrip: (input: TripInput, draft: boolean) => Promise<string>;
-  /** Saves a draft, and makes it live with `publish`. */
-  saveDraft: (trip: Trip, input: TripInput, publish: boolean) => Promise<void>;
+  /** Saves a trip's settings, and makes a draft live with `publish`. */
+  saveTrip: (trip: Trip, input: TripInput, publish?: boolean) => Promise<void>;
 
   /** Emails get an invite; people with only a phone number aren't told. */
   inviteMembers: (tripId: string, invitees: Invitee[]) => Promise<InviteResult>;

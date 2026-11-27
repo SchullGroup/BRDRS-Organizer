@@ -21,6 +21,7 @@ import { MembersPage } from "@/pages/trip/MembersPage";
 import { MessagesPage } from "@/pages/trip/MessagesPage";
 import { RoomsPage } from "@/pages/trip/rooms/RoomsPage";
 import { SettlementPage } from "@/pages/trip/settlement/SettlementPage";
+import { SettingsPage } from "@/pages/trip/SettingsPage";
 import { SplitsPage } from "@/pages/trip/SplitsPage";
 import { WalletPage } from "@/pages/trip/WalletPage";
 import { TripLayout } from "@/pages/trip/TripLayout";
@@ -116,6 +117,11 @@ const router = createBrowserRouter([
                 path: "docs",
                 element: <DocsPage />,
                 handle: handles.docs,
+              },
+              {
+                path: "settings",
+                element: <SettingsPage />,
+                handle: handles.settings,
               },
               {
                 path: ":section",

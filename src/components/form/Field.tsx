@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export const inputClass =
-  "h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-[15px] text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 aria-invalid:border-red-500 aria-invalid:focus-visible:ring-red-500";
+  "h-11 w-full rounded-lg border border-slate-200 bg-white px-3.5 text-[15px] text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500 aria-invalid:border-red-500 aria-invalid:focus-visible:ring-red-500";
 
 export interface ControlProps {
   id: string;
@@ -12,7 +12,7 @@ export interface ControlProps {
 
 interface FieldProps {
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   error?: string;
   className?: string;
   /** Use a fieldset and legend, for a group of buttons or checkboxes. */

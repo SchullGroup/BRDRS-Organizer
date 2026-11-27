@@ -116,6 +116,10 @@ export const handles = {
       path: (trip) => (trip ? tripPath(trip.id, "docs") : "/trips"),
     },
   },
+  settings: {
+    crumbs: (trip) => tripCrumbs(trip, "Trip settings"),
+    search: searchTrips,
+  },
   section: {
     crumbs: (trip, section) => [
       { label: trip?.name ?? "Trip", to: trip && tripPath(trip.id) },

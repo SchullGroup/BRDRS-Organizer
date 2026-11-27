@@ -65,10 +65,13 @@ export const MY_TRIPS_ICON = Map;
 
 /** Labels for trip pages that aren't built yet, keyed by section. */
 export const SECTION_LABELS: Record<string, string> = Object.fromEntries(
-  [...TRIP_NAV, ...NAV_GROUPS.flatMap((group) => group.items)]
-    .map((item) => [item.section, item.label] as const)
-    .concat([["settings", "Trip settings"]]),
+  [...TRIP_NAV, ...NAV_GROUPS.flatMap((group) => group.items)].map(
+    (item) => [item.section, item.label] as const,
+  ),
 );
 
 export const tripPath = (tripId: string, section = "") =>
   section ? `/trips/${tripId}/${section}` : `/trips/${tripId}`;
+
+/** The RSVP section of Trip settings, as a link's hash: `settings#rsvp`. */
+export const RSVP_SECTION = "rsvp";

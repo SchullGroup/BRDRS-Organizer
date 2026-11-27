@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CURRENCIES, type Currency } from "@/types/trip";
+import { CURRENCIES, type Currency, type Trip } from "@/types/trip";
 import { formatMoney, startOfToday, toISODate } from "@/lib/format";
 
 export const MAX_COVER_BYTES = 5 * 1024 * 1024;
@@ -23,6 +23,38 @@ export interface TripFormValues {
   coOrganizersEditMoney: boolean;
   trustedContacts: boolean;
 }
+
+const digits = (amount: number | null) =>
+  amount === null ? "" : String(amount);
+
+/** The form filled in from a saved trip. */
+export const tripFormValues = (trip: Trip): TripFormValues => ({
+  name: trip.name,
+  destination: trip.destination,
+  startDate: trip.startDate ?? "",
+  endDate: trip.endDate ?? "",
+  coverImage: null,
+  note: trip.note,
+  budgetPerPerson: digits(trip.budgetPerPerson || null),
+  maxGroupSize: digits(trip.maxGroupSize),
+  rsvpDeadline: trip.rsvpDeadline ?? "",
+  approvalThreshold: digits(trip.approvalThreshold),
+  currencies: trip.currencies,
+  approveJoinRequests: trip.approveJoinRequests,
+  coOrganizersEditMoney: trip.coOrganizersEditMoney,
+  trustedContacts: trip.trustedContacts,
+});
+
+/** Whether two fillings of the form say the same, cover image aside. */
+export const sameTripValues = (a: TripFormValues, b: TripFormValues) => {
+  const comparable = (values: TripFormValues) => ({
+    ...values,
+    coverImage: null,
+    note: values.note.trim(),
+    currencies: [...values.currencies].sort(),
+  });
+  return JSON.stringify(comparable(a)) === JSON.stringify(comparable(b));
+};
 
 const wholeNumber = (required: string) =>
   z
@@ -68,10 +100,11 @@ const tripFields = z.object({
   trustedContacts: z.boolean(),
 });
 
-const datesInOrder = {
-  path: ["endDate"],
-  message: "The trip can't end before it starts",
-};
+/**
+ * A string, not a shared options object: Zod's refine() rewrites the object
+ * it's given, and the message would be lost to every other schema using it.
+ */
+const DATES_IN_ORDER = "The trip can't end before it starts";
 
 /** The form's first step: what the trip is, before its money and rules. */
 export const tripDetailsSchema = tripFields
@@ -92,47 +125,77 @@ export const tripDetailsSchema = tripFields
       });
     }
     if (trip.endDate < trip.startDate) {
-      ctx.addIssue({ code: "custom", ...datesInOrder });
+      ctx.addIssue({
+        code: "custom",
+        path: ["endDate"],
+        message: DATES_IN_ORDER,
+      });
     }
   });
 
-/** What a trip needs to go live, with its amounts in `currency`. */
-export const tripFormSchema = (currency: Currency) => {
+type TripFields = z.output<typeof tripFields>;
+
+/**
+ * The rules a whole trip follows. With `saved`, for a trip that's already
+ * live, a date or budget that hasn't changed is let be, even if it's in the
+ * past or below today's minimum, and the group can't be made smaller than the
+ * `people` already on it.
+ */
+function tripRules(currency: Currency, saved?: TripFormValues, people = 0) {
   const minBudget = currency === "NGN" ? 1_000 : 1;
-  return tripFields.superRefine((trip, ctx) => {
-    if (trip.budgetPerPerson < minBudget) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["budgetPerPerson"],
-        message: `Enter at least ${formatMoney(minBudget, currency)}`,
-      });
-    }
+  const changed = (key: keyof TripFormValues, value: string | number) =>
+    !saved || saved[key] !== String(value);
+
+  return (trip: TripFields, ctx: z.RefinementCtx) => {
+    const issue = (path: keyof TripFields, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
     const today = toISODate(startOfToday());
-    if (trip.startDate < today) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["startDate"],
-        message: "Choose today or a later date",
-      });
+
+    if (
+      changed("budgetPerPerson", trip.budgetPerPerson) &&
+      trip.budgetPerPerson < minBudget
+    ) {
+      issue(
+        "budgetPerPerson",
+        `Enter at least ${formatMoney(minBudget, currency)}`,
+      );
+    }
+    if (changed("startDate", trip.startDate) && trip.startDate < today) {
+      issue("startDate", "Choose today or a later date");
     }
     if (trip.endDate < trip.startDate) {
-      ctx.addIssue({ code: "custom", ...datesInOrder });
+      issue("endDate", DATES_IN_ORDER);
     }
-    if (trip.rsvpDeadline < today) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["rsvpDeadline"],
-        message: "Choose today or a later date",
-      });
+    if (
+      changed("rsvpDeadline", trip.rsvpDeadline) &&
+      trip.rsvpDeadline < today
+    ) {
+      issue("rsvpDeadline", "Choose today or a later date");
     } else if (trip.rsvpDeadline > trip.startDate) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["rsvpDeadline"],
-        message: "Set the deadline on or before the start date",
-      });
+      issue("rsvpDeadline", "Set the deadline on or before the start date");
     }
-  });
-};
+    if (trip.maxGroupSize < people) {
+      issue(
+        "maxGroupSize",
+        `${people} people are on the trip already, counting anyone who declined`,
+      );
+    }
+  };
+}
+
+/** What a trip needs to go live, with its amounts in `currency`. */
+export const tripFormSchema = (currency: Currency) =>
+  tripFields.superRefine(tripRules(currency));
+
+/**
+ * Changes to a live trip, with its amounts in `currency`. `saved` is what the
+ * form started from, and `people` how many are on the trip.
+ */
+export const tripSettingsSchema = (
+  currency: Currency,
+  saved: TripFormValues,
+  people: number,
+) => tripFields.superRefine(tripRules(currency, saved, people));
 
 export type TripFormOutput = z.output<ReturnType<typeof tripFormSchema>>;
 
@@ -164,6 +227,9 @@ export const tripDraftSchema = tripFields
       .transform((value) => value || null),
     approvalThreshold: optionalNumber,
   })
-  .refine((trip) => trip.endDate >= trip.startDate, datesInOrder);
+  .refine((trip) => trip.endDate >= trip.startDate, {
+    path: ["endDate"],
+    message: DATES_IN_ORDER,
+  });
 
 export type TripDraftOutput = z.output<typeof tripDraftSchema>;

@@ -221,10 +221,17 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       loadTrip,
       createTrip,
 
-      saveDraft: async (trip, input, publish) => {
+      saveTrip: async (trip, input, publish = false) => {
         await tripsService.update(trip.id, input, trip, publish);
         refreshList();
-        await refresh(trip.id, publish ? "published the trip" : undefined);
+        await refresh(
+          trip.id,
+          publish
+            ? "published the trip"
+            : trip.status === "draft"
+              ? undefined
+              : "changed the trip settings",
+        );
       },
 
       inviteMembers: async (tripId, invitees) => {

@@ -17,7 +17,7 @@ import {
 import { ProgressBar, type ProgressTone } from "@/components/ui/ProgressBar";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
-import { tripPath } from "@/config/navigation";
+import { RSVP_SECTION, tripPath } from "@/config/navigation";
 import { useAction } from "@/hooks/useAction";
 import { useCopy } from "@/hooks/useCopy";
 import {
@@ -362,7 +362,10 @@ const RsvpCard = ({ trip }: { trip: Trip }) => {
       title="RSVP"
       action={
         <Link
-          to={tripPath(trip.id, "settings")}
+          to={{
+            pathname: tripPath(trip.id, "settings"),
+            hash: RSVP_SECTION,
+          }}
           className="text-sm font-medium text-blue-600 hover:underline"
         >
           Change deadline
