@@ -38,17 +38,24 @@ export const AuthCard = ({
 export const PasswordInput = (props: Omit<InputProps, "type">) => {
   const [shown, setShown] = useState(false);
   return (
-    <div className="relative">
-      <Input {...props} type={shown ? "text" : "password"} className="pr-10" />
-      <button
-        type="button"
-        aria-label={shown ? "Hide password" : "Show password"}
-        aria-pressed={shown}
-        onClick={() => setShown((v) => !v)}
-        className="absolute right-2 top-8.5 cursor-pointer rounded p-0.5 text-slate-500 hover:text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-      >
-        {shown ? <Eye className="size-5" /> : <EyeClosed className="size-5" />}
-      </button>
-    </div>
+    <Input
+      {...props}
+      type={shown ? "text" : "password"}
+      trailing={
+        <button
+          type="button"
+          aria-label={shown ? "Hide password" : "Show password"}
+          aria-pressed={shown}
+          onClick={() => setShown((v) => !v)}
+          className="cursor-pointer rounded p-0.5 text-slate-500 hover:text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          {shown ? (
+            <Eye className="size-5" />
+          ) : (
+            <EyeClosed className="size-5" />
+          )}
+        </button>
+      }
+    />
   );
 };

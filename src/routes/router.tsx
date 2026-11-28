@@ -6,6 +6,7 @@ import {
 import { GuestRoute, ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { MEMBERS_PATH } from "@/config/navigation";
+import { ChooseAccountPage } from "@/pages/auth/ChooseAccountPage";
 import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage";
@@ -35,6 +36,7 @@ const router = createBrowserRouter([
   {
     element: <GuestRoute />,
     children: [
+      { path: "/choose-account", element: <ChooseAccountPage /> },
       { path: "/login", element: <LoginPage /> },
       { path: "/forgot-password", element: <ForgotPasswordPage /> },
       { path: "/reset-password", element: <ResetPasswordPage /> },

@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
+import { Lock, Mail, Users } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/Input";
@@ -9,7 +11,8 @@ import { loginSchema } from "@/lib/schemas/auth";
 import { errorMessage } from "@/services/api/client";
 import { isUnverifiedEmailError } from "@/services/auth";
 import { useAuth } from "@/stores/auth-context";
-import { AuthCard, PasswordInput } from "./AuthCard";
+import { PasswordInput } from "./AuthCard";
+import { AuthHeading, BackLink, PartnerAuthLayout } from "./PartnerAuthLayout";
 import type { VerifyLocationState } from "./VerifyEmailPage";
 
 export const LoginPage = () => {
@@ -53,11 +56,21 @@ export const LoginPage = () => {
   };
 
   return (
-    <AuthCard
-      title="Welcome back"
-      subtitle="Please enter your details to sign in"
-    >
-      <form className="mt-8 space-y-6" noValidate onSubmit={handleSubmit}>
+    <PartnerAuthLayout>
+      <BackLink to="/choose-account" state={state}>
+        Change account type
+      </BackLink>
+      <Badge tone="violet" className="mt-8 w-fit gap-1.5 px-3 py-1 text-sm">
+        <Users aria-hidden className="size-4" />
+        Signing in as Group Trip Admin
+      </Badge>
+      <AuthHeading
+        className="mt-3"
+        title="Sign in to your account"
+        subtitle="Manage your group trips, members, rooms and wallets."
+      />
+
+      <form className="mt-8 space-y-5" noValidate onSubmit={handleSubmit}>
         {notice && !failure && (
           <p
             role="status"
@@ -67,45 +80,51 @@ export const LoginPage = () => {
           </p>
         )}
         <FormAlert message={failure} />
-        <div className="space-y-4">
-          <Input
-            id="email"
-            data-field="email"
-            label="Email Address"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            value={values.email}
-            onChange={(e) => setValue("email", e.target.value)}
-            error={errors.email}
-            required
-          />
-          <PasswordInput
-            id="password"
-            data-field="password"
-            label="Password"
-            autoComplete="current-password"
-            placeholder="••••••••"
-            value={values.password}
-            onChange={(e) => setValue("password", e.target.value)}
-            error={errors.password}
-            required
-          />
-        </div>
+        <Input
+          id="email"
+          data-field="email"
+          label="Email address"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          icon={<Mail />}
+          className="h-12"
+          value={values.email}
+          onChange={(e) => setValue("email", e.target.value)}
+          error={errors.email}
+          required
+        />
+        <PasswordInput
+          id="password"
+          data-field="password"
+          label="Password"
+          autoComplete="current-password"
+          placeholder="••••••••"
+          icon={<Lock />}
+          className="h-12"
+          value={values.password}
+          onChange={(e) => setValue("password", e.target.value)}
+          error={errors.password}
+          required
+        />
 
-        <div className="flex items-center justify-end">
+        <div className="flex justify-end">
           <NavLink
             to="/forgot-password"
-            className="text-xs font-medium text-blue-600 hover:text-blue-500"
+            className="rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            Forgot your password?
+            Forgot password?
           </NavLink>
         </div>
 
-        <Button type="submit" className="w-full" isLoading={isLoading}>
+        <Button
+          type="submit"
+          className="h-12 w-full text-base"
+          isLoading={isLoading}
+        >
           Sign in
         </Button>
       </form>
-    </AuthCard>
+    </PartnerAuthLayout>
   );
 };

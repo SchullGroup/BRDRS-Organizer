@@ -16,6 +16,11 @@ export const ProtectedRoute = () => {
   const { user } = useAuth();
   const location = useLocation();
   if (!user) {
+    // Partners arriving at the front door first pick which workspace to sign
+    // in to; a link to a specific page already says it's this one.
+    if (location.pathname === "/") {
+      return <Navigate to="/choose-account" replace />;
+    }
     const state: AuthLocationState = { from: location };
     return <Navigate to="/login" replace state={state} />;
   }

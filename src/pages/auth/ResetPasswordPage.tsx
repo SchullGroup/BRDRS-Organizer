@@ -1,10 +1,6 @@
 import { useState, type FormEvent } from "react";
-import {
-  NavLink,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from "react-router-dom";
+import { KeyRound, Lock, Mail } from "lucide-react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -13,7 +9,8 @@ import { useZodForm } from "@/hooks/useZodForm";
 import { MIN_PASSWORD, resetPasswordSchema } from "@/lib/schemas/auth";
 import { errorMessage } from "@/services/api/client";
 import { authService } from "@/services/auth";
-import { AuthCard, PasswordInput } from "./AuthCard";
+import { PasswordInput } from "./AuthCard";
+import { AuthHeading, BackLink, PartnerAuthLayout } from "./PartnerAuthLayout";
 import type { ResetLocationState } from "./ForgotPasswordPage";
 
 export const ResetPasswordPage = () => {
@@ -54,22 +51,14 @@ export const ResetPasswordPage = () => {
   };
 
   return (
-    <AuthCard
-      title="Reset password"
-      subtitle="Enter the code we emailed you and choose a new password"
-      footer={
-        <>
-          Back to{" "}
-          <NavLink
-            to="/login"
-            className="font-medium text-blue-600 hover:text-blue-500"
-          >
-            Login
-          </NavLink>
-        </>
-      }
-    >
-      <form className="mt-8 space-y-6" noValidate onSubmit={onSubmit}>
+    <PartnerAuthLayout>
+      <BackLink to="/login">Back to sign in</BackLink>
+      <AuthHeading
+        className="mt-8"
+        title="Reset your password"
+        subtitle="Enter the code we emailed you and choose a new password."
+      />
+      <form className="mt-8 space-y-5" noValidate onSubmit={onSubmit}>
         {sent && !failure && (
           <p
             role="status"
@@ -82,10 +71,12 @@ export const ResetPasswordPage = () => {
         <Input
           id="email"
           data-field="email"
-          label="Email"
+          label="Email address"
           type="email"
           autoComplete="email"
           placeholder="you@example.com"
+          icon={<Mail />}
+          className="h-12"
           value={values.email}
           onChange={(e) => setValue("email", e.target.value)}
           error={errors.email}
@@ -99,6 +90,8 @@ export const ResetPasswordPage = () => {
           autoComplete="one-time-code"
           maxLength={6}
           placeholder="6-digit code"
+          icon={<KeyRound />}
+          className="h-12"
           value={values.otp}
           onChange={(e) => setValue("otp", e.target.value.replace(/\D/g, ""))}
           error={errors.otp}
@@ -107,9 +100,11 @@ export const ResetPasswordPage = () => {
         <PasswordInput
           id="newPassword"
           data-field="newPassword"
-          label="New Password"
+          label="New password"
           autoComplete="new-password"
           placeholder={`At least ${MIN_PASSWORD} characters`}
+          icon={<Lock />}
+          className="h-12"
           value={values.newPassword}
           onChange={(e) => setValue("newPassword", e.target.value)}
           error={errors.newPassword}
@@ -118,18 +113,24 @@ export const ResetPasswordPage = () => {
         <PasswordInput
           id="confirmPassword"
           data-field="confirmPassword"
-          label="Confirm Password"
+          label="Confirm new password"
           autoComplete="new-password"
           placeholder="Type it again"
+          icon={<Lock />}
+          className="h-12"
           value={values.confirmPassword}
           onChange={(e) => setValue("confirmPassword", e.target.value)}
           error={errors.confirmPassword}
           required
         />
-        <Button type="submit" className="w-full" isLoading={isSubmitting}>
-          Submit
+        <Button
+          type="submit"
+          className="h-12 w-full text-base"
+          isLoading={isSubmitting}
+        >
+          Reset password
         </Button>
       </form>
-    </AuthCard>
+    </PartnerAuthLayout>
   );
 };

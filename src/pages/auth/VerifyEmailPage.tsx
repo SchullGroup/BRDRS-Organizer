@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
+import { KeyRound, Mail } from "lucide-react";
 import {
-  NavLink,
   useLocation,
   useNavigate,
   useSearchParams,
@@ -14,7 +14,7 @@ import { useZodForm } from "@/hooks/useZodForm";
 import { verifyEmailSchema } from "@/lib/schemas/auth";
 import { errorMessage } from "@/services/api/client";
 import { authService } from "@/services/auth";
-import { AuthCard } from "./AuthCard";
+import { AuthHeading, BackLink, PartnerAuthLayout } from "./PartnerAuthLayout";
 
 export interface VerifyLocationState {
   /** Shown above the form, like "We've sent a code to …". */
@@ -89,22 +89,14 @@ export const VerifyEmailPage = () => {
   };
 
   return (
-    <AuthCard
-      title="Verify your email"
-      subtitle="Enter the code we emailed you to finish setting up your account"
-      footer={
-        <>
-          Back to{" "}
-          <NavLink
-            to="/login"
-            className="font-medium text-blue-600 hover:text-blue-500"
-          >
-            Login
-          </NavLink>
-        </>
-      }
-    >
-      <form className="mt-8 space-y-6" noValidate onSubmit={onSubmit}>
+    <PartnerAuthLayout>
+      <BackLink to="/login">Back to sign in</BackLink>
+      <AuthHeading
+        className="mt-8"
+        title="Verify your email"
+        subtitle="Enter the code we emailed you to finish setting up your account."
+      />
+      <form className="mt-8 space-y-5" noValidate onSubmit={onSubmit}>
         {status && !failure && (
           <p
             role="status"
@@ -117,10 +109,12 @@ export const VerifyEmailPage = () => {
         <Input
           id="email"
           data-field="email"
-          label="Email"
+          label="Email address"
           type="email"
           autoComplete="email"
           placeholder="you@example.com"
+          icon={<Mail />}
+          className="h-12"
           value={values.email}
           onChange={(e) => setValue("email", e.target.value)}
           error={errors.email}
@@ -134,19 +128,25 @@ export const VerifyEmailPage = () => {
           autoComplete="one-time-code"
           maxLength={6}
           placeholder="6-digit code"
+          icon={<KeyRound />}
+          className="h-12"
           value={values.otp}
           onChange={(e) => setValue("otp", e.target.value.replace(/\D/g, ""))}
           error={errors.otp}
           required
         />
         <div className="space-y-3">
-          <Button type="submit" className="w-full" isLoading={isSubmitting}>
+          <Button
+            type="submit"
+            className="h-12 w-full text-base"
+            isLoading={isSubmitting}
+          >
             Verify email
           </Button>
           <Button
             type="button"
             variant="ghost"
-            className="w-full"
+            className="h-12 w-full text-base"
             isLoading={isResending}
             onClick={resend}
           >
@@ -154,6 +154,6 @@ export const VerifyEmailPage = () => {
           </Button>
         </div>
       </form>
-    </AuthCard>
+    </PartnerAuthLayout>
   );
 };
