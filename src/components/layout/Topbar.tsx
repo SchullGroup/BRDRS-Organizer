@@ -5,11 +5,12 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { Bell, Menu, Search } from "lucide-react";
+import { Menu, Search } from "lucide-react";
 import { initials } from "@/lib/format";
 import type { RouteHandle } from "@/routes/route-handle";
 import { useAuth } from "@/stores/auth-context";
 import type { TripBasics } from "@/types/trip";
+import { NotificationsMenu } from "./NotificationsMenu";
 
 interface TopbarProps {
   handle: RouteHandle | undefined;
@@ -63,13 +64,7 @@ export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
         />
       )}
 
-      <button
-        type="button"
-        className="shrink-0 cursor-pointer rounded-lg p-2 text-slate-700 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-      >
-        <Bell className="size-5" strokeWidth={1.75} />
-        <span className="sr-only">Notifications</span>
-      </button>
+      <NotificationsMenu />
       <span aria-hidden className="hidden h-6 w-px bg-slate-200 sm:block" />
       <span
         aria-label={name}
