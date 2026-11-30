@@ -15,6 +15,7 @@ import type {
   Rsvp,
   Trip,
   TripBasics,
+  TripItineraryPart,
   TripLogisticsPart,
   TripMoneyPart,
   TripRemotePart,
@@ -287,15 +288,19 @@ export const tripsService = {
   },
 
   /**
-   * A trip with its members and join requests, but not its money, rooms,
-   * documents or checklist. Fails with a 403 for anyone who isn't its
-   * organizer or a co-organizer, and for trips that don't exist.
+   * A trip with its members and join requests, but not its money,
+   * itinerary, rooms, documents or checklist. Fails with a 403 for anyone
+   * who isn't its organizer or a co-organizer, and for trips that don't
+   * exist.
    */
   get: async (
     tripId: string,
     userId: string,
   ): Promise<
-    Omit<TripRemotePart, keyof TripMoneyPart | keyof TripLogisticsPart>
+    Omit<
+      TripRemotePart,
+      keyof TripMoneyPart | keyof TripItineraryPart | keyof TripLogisticsPart
+    >
   > => {
     const [trip, { members, inviteLink }, joinRequests] = await Promise.all([
       api.get<BackendTrip>(tripUrl(tripId)),

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellOff,
+  CloudOff,
   FileText,
   MapPin,
   Megaphone,
@@ -12,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { Field, inputClass } from "@/components/form/Field";
+import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -21,10 +23,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { Switch } from "@/components/ui/Switch";
 import { tripPath } from "@/config/navigation";
+import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   formatClock,
@@ -41,6 +45,7 @@ import {
 } from "@/lib/schemas/money";
 import { memberOwes } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
+import { errorMessage } from "@/services/api/client";
 import { useTrips } from "@/stores/trips-context";
 import type {
   AnnouncementAudience,
@@ -48,6 +53,7 @@ import type {
   ChatMessage,
   Member,
   Trip,
+  TripChat,
 } from "@/types/trip";
 import { useTripOutlet } from "./trip-outlet";
 
@@ -75,51 +81,114 @@ function recipients(trip: Trip, audience: AnnouncementAudience) {
   return others;
 }
 
-function messageMatches(
-  trip: Trip,
-  message: ChatMessage,
-  author: Member | undefined,
-  query: string,
-) {
-  const split = message.splitId
-    ? trip.splits.find((s) => s.id === message.splitId)
-    : undefined;
-  return [
-    message.text,
-    author?.name,
-    split?.title,
-    message.attachment?.name,
-  ].some((v) => v?.toLowerCase().includes(query));
-}
+/** How often to look for new messages while the chat is open. */
+const POLL_MS = 15_000;
 
 export const MessagesPage = () => {
   const trip = useTripOutlet();
+  const { loadChat, markChatRead } = useTrips();
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const tripId = trip.id;
+
+  // Load now, then keep up with new messages while the page is open.
+  useEffect(() => {
+    let current = true;
+    const load = () =>
+      loadChat(tripId).then(
+        () => {
+          if (!current) return;
+          setError(null);
+          markChatRead(tripId);
+        },
+        (failure: unknown) => current && setError(failure),
+      );
+    void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_MS);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [tripId, loadChat, markChatRead, attempt]);
+
+  if (!trip.chat) {
+    return error ? (
+      <PageMessage
+        icon={CloudOff}
+        title="We couldn't load the chat"
+        text={errorMessage(error, "Something went wrong on our side.")}
+        action={
+          <Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
+        }
+      />
+    ) : (
+      <PageLoading label="Loading the chat…" />
+    );
+  }
+
   return (
     <div className="flex flex-col">
       <h1 className="sr-only">Messages</h1>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21.25rem]">
-        <ChatPanel trip={trip} />
+        <ChatPanel trip={trip} chat={trip.chat} />
         <div className="flex flex-col gap-5">
           <AnnouncementCard trip={trip} />
-          <SharedInChat trip={trip} />
+          <SharedInChat trip={trip} chat={trip.chat} />
         </div>
       </div>
     </div>
   );
 };
 
-const ChatPanel = ({ trip }: { trip: Trip }) => {
-  const { setChatMuted, unpinMessage } = useTrips();
+/** Messages matching `query`, from the backend: it searches every message. */
+function useMessageSearch(tripId: string, query: string) {
+  const { searchMessages } = useTrips();
+  const [found, setFound] = useState<{
+    query: string;
+    messages: ChatMessage[] | null;
+    error: string;
+  }>({ query: "", messages: null, error: "" });
+
+  useEffect(() => {
+    if (!query) return;
+    let current = true;
+    // Wait for typing to stop.
+    const timer = setTimeout(() => {
+      searchMessages(tripId, query).then(
+        (messages) => current && setFound({ query, messages, error: "" }),
+        (failure: unknown) =>
+          current &&
+          setFound({
+            query,
+            messages: null,
+            error: errorMessage(failure, "We couldn't search the chat."),
+          }),
+      );
+    }, 300);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [tripId, query, searchMessages]);
+
+  // Results for an earlier query don't count.
+  return found.query === query ? found : { messages: null, error: "" };
+}
+
+const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
+  const { setChatMuted, unpinMessage, loadEarlierMessages } = useTrips();
   const [params] = useSearchParams();
   const rawQuery = params.get("q") ?? "";
-  const query = rawQuery.trim().toLowerCase();
+  const query = rawQuery.trim();
+  const search = useMessageSearch(trip.id, query);
+  const { pending, error, run } = useAction();
   const members = new Map(trip.members.map((m) => [m.id, m]));
-  const pinned = trip.messages.find((m) => m.id === trip.pinnedMessageId);
-  const shown = query
-    ? trip.messages.filter((m) =>
-        messageMatches(trip, m, members.get(m.authorId ?? ""), query),
-      )
-    : trip.messages;
+  const pinned = chat.pinned;
+  const shown = query ? (search.messages ?? []) : chat.messages;
 
   return (
     <section
@@ -138,14 +207,28 @@ const ChatPanel = ({ trip }: { trip: Trip }) => {
         </div>
         <Button
           variant="outline"
-          aria-pressed={trip.chatMuted}
-          onClick={() => setChatMuted(trip.id, !trip.chatMuted)}
+          aria-pressed={chat.muted}
+          onClick={() =>
+            void run(
+              () => setChatMuted(trip.id, !chat.muted),
+              "We couldn't change your chat notifications. Try again.",
+            )
+          }
           className="shrink-0"
         >
-          {trip.chatMuted && <BellOff aria-hidden className="size-4" />}
-          {trip.chatMuted ? "Unmute" : "Mute for me"}
+          {chat.muted && <BellOff aria-hidden className="size-4" />}
+          {chat.muted ? "Unmute" : "Mute for me"}
         </Button>
       </div>
+
+      {error && (
+        <p
+          role="alert"
+          className="border-b border-red-100 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          {error}
+        </p>
+      )}
 
       {pinned && !query && (
         <div className="flex items-center gap-3 border-b border-slate-200 bg-blue-50/60 px-4 py-2.5">
@@ -155,14 +238,20 @@ const ChatPanel = ({ trip }: { trip: Trip }) => {
           />
           <p className="min-w-0 flex-1 truncate text-sm text-slate-700">
             <span className="font-semibold text-slate-900">
-              Pinned · {authorName(members.get(pinned.authorId ?? ""))}:
+              Pinned · {authorName(pinned, members)}:
             </span>{" "}
             {pinned.text}
           </p>
           <button
             type="button"
-            onClick={() => unpinMessage(trip.id)}
-            className="shrink-0 cursor-pointer rounded-md p-1 text-slate-500 hover:bg-blue-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+            disabled={pending}
+            onClick={() =>
+              void run(
+                () => unpinMessage(trip.id, pinned.id),
+                "We couldn't unpin the message. Try again.",
+              )
+            }
+            className="shrink-0 cursor-pointer rounded-md p-1 text-slate-500 hover:bg-blue-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed"
           >
             <X className="size-4" />
             <span className="sr-only">Unpin</span>
@@ -171,8 +260,14 @@ const ChatPanel = ({ trip }: { trip: Trip }) => {
       )}
 
       {query && (
-        <p className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
-          {plural(shown.length, "message")} matching “{rawQuery.trim()}”
+        <p
+          role="status"
+          className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600"
+        >
+          {search.error ||
+            (search.messages
+              ? `${plural(search.messages.length, "message")} matching “${query}”`
+              : `Searching for “${query}”…`)}
         </p>
       )}
 
@@ -181,37 +276,57 @@ const ChatPanel = ({ trip }: { trip: Trip }) => {
         messages={shown}
         members={members}
         searching={!!query}
+        earlier={
+          !query && chat.earlierBefore
+            ? () =>
+                run(
+                  () => loadEarlierMessages(trip.id),
+                  "We couldn't load earlier messages. Try again.",
+                )
+            : undefined
+        }
       />
       <Composer trip={trip} />
     </section>
   );
 };
 
-const authorName = (member: Member | undefined) =>
-  member?.isYou ? "You" : member ? shortName(member.name) : "Someone";
+/** "You", their short name, or the name they had if they've left the trip. */
+function authorName(message: ChatMessage, members: Map<string, Member>) {
+  const member = members.get(message.authorId ?? "");
+  if (member?.isYou) return "You";
+  const name = member?.name ?? message.authorName;
+  return name ? shortName(name) : "Someone";
+}
 
 const MessageList = ({
   trip,
   messages,
   members,
   searching,
+  earlier,
 }: {
   trip: Trip;
   messages: ChatMessage[];
   members: Map<string, Member>;
   searching: boolean;
+  /** Loads the page before these, when there is one. */
+  earlier?: () => Promise<unknown>;
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const you = trip.members.find((m) => m.isYou);
   const lastYours = [...messages]
     .reverse()
     .find((m) => m.authorId && m.authorId === you?.id);
+  const newest = messages.at(-1)?.id;
 
   // Start at the newest message, and follow new ones as they arrive.
+  // Loading earlier ones keeps the newest in place.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length]);
+  }, [newest]);
 
   if (!messages.length) {
     return (
@@ -247,6 +362,20 @@ const MessageList = ({
       aria-label="Messages"
       className="flex flex-1 flex-col gap-1 overflow-y-auto px-4 py-5"
     >
+      {earlier && (
+        <Button
+          variant="outline"
+          isLoading={loadingEarlier}
+          onClick={async () => {
+            setLoadingEarlier(true);
+            await earlier();
+            setLoadingEarlier(false);
+          }}
+          className="mb-3 self-center"
+        >
+          Load earlier messages
+        </Button>
+      )}
       {messages.map((message, index) => {
         const previous = messages[index - 1];
         const day = formatDayLabel(message.at);
@@ -254,7 +383,8 @@ const MessageList = ({
         const startsGroup =
           newDay ||
           previous.authorId !== message.authorId ||
-          !message.authorId ||
+          previous.authorName !== message.authorName ||
+          !!message.system ||
           new Date(message.at).getTime() - new Date(previous.at).getTime() >
             GROUP_GAP_MS;
         return (
@@ -270,7 +400,7 @@ const MessageList = ({
             <MessageItem
               trip={trip}
               message={message}
-              author={members.get(message.authorId ?? "")}
+              members={members}
               showHeader={startsGroup}
               isLastYours={message === lastYours}
             />
@@ -287,17 +417,18 @@ const bubble =
 const MessageItem = ({
   trip,
   message,
-  author,
+  members,
   showHeader,
   isLastYours,
 }: {
   trip: Trip;
   message: ChatMessage;
-  author: Member | undefined;
+  members: Map<string, Member>;
   showHeader: boolean;
   isLastYours: boolean;
 }) => {
-  if (!message.authorId) {
+  const author = members.get(message.authorId ?? "");
+  if (message.system) {
     return (
       <p className="flex justify-center">
         <span className="rounded-full bg-slate-100 px-3 py-1 text-center text-xs text-slate-600">
@@ -305,6 +436,9 @@ const MessageItem = ({
         </span>
       </p>
     );
+  }
+  if (message.deleted) {
+    message = { ...message, text: "This message was deleted" };
   }
 
   const attachments = (
@@ -336,9 +470,11 @@ const MessageItem = ({
             className={cn(
               bubble,
               "rounded-br-md",
-              message.announcement
-                ? "border border-blue-200 bg-blue-50 text-slate-900"
-                : "bg-blue-500 text-white",
+              message.deleted
+                ? "border border-slate-200 italic text-slate-500"
+                : message.announcement
+                  ? "border border-blue-200 bg-blue-50 text-slate-900"
+                  : "bg-blue-500 text-white",
             )}
           >
             {message.text}
@@ -369,14 +505,18 @@ const MessageItem = ({
         {showHeader && (
           <p className="text-xs text-slate-500">
             <span className="font-semibold text-slate-900">
-              {authorName(author)}
+              {authorName(message, members)}
             </span>{" "}
             {[role, formatClock(message.at)].filter(Boolean).join(" · ")}
           </p>
         )}
         {message.text && (
           <p
-            className={cn(bubble, "rounded-tl-md bg-slate-100 text-slate-900")}
+            className={cn(
+              bubble,
+              "rounded-tl-md bg-slate-100 text-slate-900",
+              message.deleted && "italic text-slate-500",
+            )}
           >
             {message.text}
           </p>
@@ -423,11 +563,22 @@ const SplitCard = ({ trip, splitId }: { trip: Trip; splitId: string }) => {
   );
 };
 
+/** Only web links open: a file's link is whatever the sender gave. */
+const safeUrl = (url: string) => (/^https?:\/\//i.test(url) ? url : null);
+
 const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
   const isFile = attachment.kind === "file";
   const Icon = isFile ? FileText : MapPin;
-  return (
-    <div className="flex w-full max-w-86 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
+  const href = isFile ? safeUrl(attachment.url) : null;
+  const detail = isFile
+    ? attachment.sizeKb
+      ? `${attachment.sizeKb} KB`
+      : "File"
+    : attachment.address;
+  const card =
+    "flex w-full max-w-86 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3";
+  const content = (
+    <>
       <span
         aria-hidden
         className={cn(
@@ -441,30 +592,54 @@ const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
         <span className="block truncate text-sm font-semibold text-slate-900">
           {attachment.name}
         </span>
-        <span className="block truncate text-xs text-slate-500">
-          {isFile ? `${attachment.sizeKb} KB` : attachment.address}
-        </span>
+        <span className="block truncate text-xs text-slate-500">{detail}</span>
       </span>
-    </div>
+    </>
+  );
+  return href ? (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        card,
+        "transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
+      )}
+    >
+      {content}
+    </a>
+  ) : (
+    <div className={card}>{content}</div>
   );
 };
 
 const Composer = ({ trip }: { trip: Trip }) => {
   const { sendMessage } = useTrips();
   const navigate = useNavigate();
+  const { pending, error, run } = useAction();
   const [draft, setDraft] = useState("");
   const text = draft.trim();
+  const cancelled = trip.status === "cancelled";
 
   return (
     <form
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        if (!text) return;
-        sendMessage(trip.id, text);
-        setDraft("");
+        if (!text || pending) return;
+        const sent = await run(
+          () => sendMessage(trip.id, text),
+          "We couldn't send your message. Try again.",
+        );
+        // On failure the message stays, to send again.
+        if (sent) setDraft("");
       }}
-      className="flex items-center gap-2 border-t border-slate-200 p-3 sm:p-4"
+      className="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3 sm:p-4"
     >
+      {error && (
+        <p role="alert" className="w-full text-xs text-red-600">
+          {error}
+        </p>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
           <Plus className="size-4" />
@@ -485,13 +660,21 @@ const Composer = ({ trip }: { trip: Trip }) => {
       </DropdownMenu>
       <input
         aria-label="Message the group"
-        placeholder="Message the group"
+        placeholder={
+          cancelled ? "This trip was cancelled" : "Message the group"
+        }
+        disabled={cancelled}
         value={draft}
         maxLength={2000}
         onChange={(e) => setDraft(e.target.value)}
         className={cn(inputClass, "min-w-0 flex-1")}
       />
-      <Button type="submit" disabled={!text} className="h-11 shrink-0">
+      <Button
+        type="submit"
+        disabled={!text || cancelled}
+        isLoading={pending}
+        className="h-11 shrink-0"
+      >
         Send
       </Button>
     </form>
@@ -501,11 +684,11 @@ const Composer = ({ trip }: { trip: Trip }) => {
 const AnnouncementCard = ({ trip }: { trip: Trip }) => {
   // A new key starts the form over once a post goes out.
   const [round, setRound] = useState(0);
-  const [posted, setPosted] = useState(false);
+  const [posted, setPosted] = useState("");
 
   useEffect(() => {
     if (!posted) return;
-    const timer = setTimeout(() => setPosted(false), 3000);
+    const timer = setTimeout(() => setPosted(""), 4000);
     return () => clearTimeout(timer);
   }, [posted]);
 
@@ -517,13 +700,17 @@ const AnnouncementCard = ({ trip }: { trip: Trip }) => {
       <AnnouncementForm
         key={round}
         trip={trip}
-        onPosted={() => {
+        onPosted={(notified) => {
           setRound((n) => n + 1);
-          setPosted(true);
+          setPosted(
+            notified
+              ? `Posted · ${plural(notified, "person", "people")} notified`
+              : "Posted to the chat",
+          );
         }}
       />
       <p role="status" className="mt-2 text-center text-xs text-green-700">
-        {posted ? "Posted to the chat" : ""}
+        {posted}
       </p>
     </SectionCard>
   );
@@ -534,9 +721,11 @@ const AnnouncementForm = ({
   onPosted,
 }: {
   trip: Trip;
-  onPosted: () => void;
+  /** With how many people were notified. */
+  onPosted: (notified: number) => void;
 }) => {
   const { postAnnouncement } = useTrips();
+  const { pending, error, run } = useAction();
   const { values, errors, setValue, validate } = useZodForm<AnnouncementValues>(
     {
       audience: "everyone",
@@ -549,15 +738,19 @@ const AnnouncementForm = ({
   return (
     <form
       noValidate
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const data = validate(announcementSchema(reach));
         if (!data) return;
-        postAnnouncement(trip.id, data);
-        onPosted();
+        let notified = 0;
+        const done = await run(async () => {
+          notified = await postAnnouncement(trip.id, data);
+        }, "We couldn't post the announcement. Try again.");
+        if (done) onPosted(notified);
       }}
       className="flex flex-col gap-4"
     >
+      <FormAlert message={error} />
       <Field
         group
         label="Send to"
@@ -605,15 +798,14 @@ const AnnouncementForm = ({
         />
       </div>
 
-      <Button type="submit" className="w-full">
+      <Button type="submit" isLoading={pending} className="w-full">
         Post announcement
       </Button>
     </form>
   );
 };
 
-const SharedInChat = ({ trip }: { trip: Trip }) => {
-  const attachments = trip.messages.map((m) => m.attachment?.kind);
+const SharedInChat = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
   const rows = [
     {
       label: "Polls",
@@ -625,14 +817,8 @@ const SharedInChat = ({ trip }: { trip: Trip }) => {
       value: `${openSplits(trip).length} waiting`,
       to: tripPath(trip.id, "splits"),
     },
-    {
-      label: "Files",
-      value: String(attachments.filter((k) => k === "file").length),
-    },
-    {
-      label: "Locations",
-      value: String(attachments.filter((k) => k === "location").length),
-    },
+    { label: "Files", value: String(chat.files) },
+    { label: "Locations", value: String(chat.locations) },
   ];
   return (
     <SectionCard title="Shared in chat">

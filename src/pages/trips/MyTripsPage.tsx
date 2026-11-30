@@ -19,6 +19,7 @@ import { tripPhase } from "@/lib/trip-stats";
 import { TRIP_STATUS_BADGE } from "@/lib/trip-status";
 import { useTrips } from "@/stores/trips-context";
 import type { Currency, TripsStats, TripSummary } from "@/types/trip";
+import { ImportDialog } from "./import/ImportDialog";
 
 const TABS = [
   { value: "all", label: "All" },
@@ -97,6 +98,7 @@ export const MyTripsPage = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>("all");
+  const [importing, setImporting] = useState(false);
   const query = (params.get("q") ?? "").trim().toLowerCase();
 
   // Totals change as people join and pay, so get them fresh each visit.
@@ -135,12 +137,18 @@ export const MyTripsPage = () => {
         title="My trips"
         description="Trips you organize or co-organize"
         actions={
-          <Button onClick={() => navigate("/trips/new")}>Create trip</Button>
+          <>
+            <Button variant="outline" onClick={() => setImporting(true)}>
+              Import a solo itinerary
+            </Button>
+            <Button onClick={() => navigate("/trips/new")}>Create trip</Button>
+          </>
         }
       />
+      <ImportDialog open={importing} onOpenChange={setImporting} />
 
       {trips.length === 0 ? (
-        <EmptyState />
+        <EmptyState onImport={() => setImporting(true)} />
       ) : (
         <>
           <StatGroup stats={overviewStats(trips, stats)} />
@@ -275,7 +283,7 @@ const STEPS = [
   },
 ];
 
-const EmptyState = () => {
+const EmptyState = ({ onImport }: { onImport: () => void }) => {
   const navigate = useNavigate();
   return (
     <>
@@ -292,7 +300,7 @@ const EmptyState = () => {
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
           <Button onClick={() => navigate("/trips/new")}>Create trip</Button>
-          <Button variant="outline" disabled title="Coming soon">
+          <Button variant="outline" onClick={onImport}>
             Import a solo itinerary
           </Button>
         </div>

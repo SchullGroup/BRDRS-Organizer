@@ -240,6 +240,8 @@ const toSplitBody = (input: SplitInput) => ({
   paidFromWallet: input.paidBy === null,
   paidByMemberId: input.paidBy ?? undefined,
   receiptUrl: input.receiptUrl,
+  // Splits go in the trip chat, so people see what they owe.
+  shareInChat: true,
   ...(input.method === "custom"
     ? { customAmounts: input.shares }
     : { participantIds: input.shares.map((s) => s.memberId) }),

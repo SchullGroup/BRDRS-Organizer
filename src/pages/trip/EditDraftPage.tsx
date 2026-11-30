@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { tripPath } from "@/config/navigation";
 import { tripFormValues } from "@/lib/schemas/trip";
 import { TripForm } from "@/pages/trips/TripForm";
@@ -15,6 +15,11 @@ export const EditDraftPage = () => {
 const EditDraft = ({ trip }: { trip: Trip }) => {
   const navigate = useNavigate();
   const { saveTrip } = useTrips();
+  // Coming from an import, the details are set: start on the budget.
+  const [params] = useSearchParams();
+  const [initialStep] = useState<1 | 2>(
+    params.get("step") === "budget" ? 2 : 1,
+  );
   // Checked once: publishing from here goes on to the invite step instead.
   const [editable] = useState(
     trip.status === "draft" && trip.myRole === "organizer",
@@ -36,6 +41,7 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
         navigate(tripPath(trip.id, publish ? "invite" : ""));
       }}
       onCancel={() => navigate(tripPath(trip.id))}
+      initialStep={initialStep}
     />
   );
 };

@@ -28,6 +28,7 @@ import {
 } from "@/lib/format";
 import { openPaybacks } from "@/lib/ledger";
 import { canClose, canSettle, isClosed, openDebts } from "@/lib/settlement";
+import { isLockable } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/services/api/client";
 import { useTrips } from "@/stores/trips-context";
@@ -190,7 +191,7 @@ interface Check {
 }
 
 function bookingsCheck({ trip, settlement }: SettlementProps): Check {
-  const held = trip.plans.filter((p) => p.status === "held").length;
+  const held = trip.plans.filter(isLockable).length;
   if (held) {
     return {
       id: "bookings",

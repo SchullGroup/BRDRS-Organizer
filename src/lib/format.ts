@@ -31,9 +31,6 @@ export function formatSignedMoney(amount: number, currency: Currency) {
   return `${amount > 0 ? "+" : "−"}${size}`;
 }
 
-/** ₦580,000 */
-export const formatNaira = (amount: number) => formatMoney(amount, "NGN");
-
 const trimDecimal = (value: number) =>
   Number.isInteger(value) ? String(value) : value.toFixed(1);
 
@@ -46,10 +43,6 @@ export function formatMoneyShort(amount: number, currency: Currency) {
   if (amount >= 1_000) return `${symbol}${trimDecimal(amount / 1_000)}k`;
   return `${symbol}${wholeNumber.format(amount)}`;
 }
-
-/** ₦580k, ₦1.2m */
-export const formatNairaShort = (amount: number) =>
-  formatMoneyShort(amount, "NGN");
 
 /** "200000" → "200,000"; anything that isn't digits is dropped. */
 export const groupDigits = (digits: string) =>

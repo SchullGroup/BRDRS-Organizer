@@ -7,11 +7,7 @@ import type {
 
 /** What a trip has before anything is loaded, or added in this session. */
 const EMPTY: TripLocalPart & TripLogisticsPart = {
-  plans: [],
-  polls: [],
-  messages: [],
-  pinnedMessageId: null,
-  chatMuted: false,
+  chat: null,
   rooms: [],
   roomSplit: true,
   documents: [],

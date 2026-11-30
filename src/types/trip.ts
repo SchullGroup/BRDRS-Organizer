@@ -145,16 +145,17 @@ export interface Trip extends TripBasics {
   walletFrozen: boolean;
   plans: Plan[];
   polls: Poll[];
+  /** Plans copied from a solo itinerary, while the copy can be undone. */
+  itineraryImport: ItineraryImport | null;
+  /** Plans booked through your solo itinerary, for fewer people than are going. */
+  soloBookings: { plans: number; forPeople: number };
   /** Newest first. */
   splits: Split[];
   ledger: LedgerSettings;
   /** One for each member. */
   balances: MemberBalance[];
-  /** Oldest first. */
-  messages: ChatMessage[];
-  pinnedMessageId: string | null;
-  /** The organizer turned off chat notifications for themselves. */
-  chatMuted: boolean;
+  /** Null until the messages page has loaded it. */
+  chat: TripChat | null;
   /** Oldest first. */
   rooms: Room[];
   /** Each person pays their own room's cost instead of an even share. */
@@ -197,16 +198,15 @@ export type TripLogisticsPart = TripLogisticsParts["rooms"] &
   TripLogisticsParts["documents"] &
   TripLogisticsParts["checklist"];
 
+/** The itinerary: its plans, and the polls deciding some of them. */
+export type TripItineraryPart = Pick<
+  Trip,
+  "plans" | "polls" | "itineraryImport" | "soloBookings"
+>;
+
 export type TripLocalPart = Pick<
   Trip,
-  | "plans"
-  | "polls"
-  | "messages"
-  | "pinnedMessageId"
-  | "chatMuted"
-  | "docRequests"
-  | "settlement"
-  | "activity"
+  "chat" | "docRequests" | "settlement" | "activity"
 >;
 
 export type TripRemotePart = Omit<Trip, keyof TripLocalPart>;
@@ -396,15 +396,21 @@ export interface LedgerSettings {
 export type AnnouncementAudience = "everyone" | "going" | "unpaid";
 
 export type ChatAttachment =
-  | { kind: "file"; name: string; sizeKb: number }
+  | { kind: "file"; name: string; url: string; sizeKb?: number }
   | { kind: "location"; name: string; address: string };
 
 export interface ChatMessage {
   id: string;
-  /** Member who sent it; system notices have none. */
+  /** A notice from BRDRS, like "Tolu locked Eko Hotels"; it has no author. */
+  system?: boolean;
+  /** Member who sent it, unless they've left the trip. */
   authorId?: string;
+  /** Who sent it, kept after they leave. */
+  authorName?: string;
   text: string;
   at: string;
+  /** Taken down by whoever sent it, or an organizer. */
+  deleted?: boolean;
   /** A split request shared in the chat. */
   splitId?: string;
   attachment?: ChatAttachment;
@@ -414,57 +420,114 @@ export interface ChatMessage {
   seenBy?: number;
 }
 
+export interface TripChat {
+  /** Oldest first: the latest page, and any earlier ones loaded since. */
+  messages: ChatMessage[];
+  pinned: ChatMessage | null;
+  /** You turned off chat notifications for yourself. */
+  muted: boolean;
+  /** Where earlier messages start, or null when these are all of them. */
+  earlierBefore: string | null;
+  /** Shared in the chat so far, counting messages not loaded. */
+  files: number;
+  locations: number;
+}
+
+/** Plans copied into the trip from a solo itinerary. */
+export interface ItineraryImport {
+  fromTitle: string | null;
+  plans: number;
+  /** False once any of them is locked. */
+  canUndo: boolean;
+}
+
 export type PlanCategory =
-  "Experience" | "Food" | "Nightlife" | "Transport" | "Stay";
+  | "Experience"
+  | "Food"
+  | "Nightlife"
+  | "Transport"
+  | "Stay"
+  | "Flight"
+  | "eSIM"
+  | "Shopping"
+  | "Other";
 
 /**
- * "held": reserved with the supplier but not paid for.
+ * "held": on the itinerary, but not booked or paid for.
  * "in-poll": waiting on a poll; its price comes from the poll's options.
+ * "needs-approval": a co-organizer added it over the approval limit, so the
+ * organizer has to approve it before anyone else can lock it.
  */
-export type PlanStatus = "locked" | "held" | "in-poll";
+export type PlanStatus = "locked" | "held" | "in-poll" | "needs-approval";
+
+/** "now" charges the wallet; "auto" locks once everyone going has paid. */
+export type LockMode = "now" | "auto";
 
 export interface Plan {
   id: string;
   /** ISO date, YYYY-MM-DD. */
   date: string;
-  /** 24-hour "HH:MM". */
-  time: string;
+  /** 24-hour "HH:MM"; null for all day. */
+  time: string | null;
   title: string;
   category: PlanCategory;
-  /** Naira per person; 0 while the plan is in a poll. */
+  /**
+   * Per person, in the trip's currency. A fixed price, like a room's, is
+   * shared between the people going.
+   */
   pricePerPerson: number;
+  /** For everyone going; what locking it charges, if the wallet pays. */
+  total: number;
   /** How many members are booked in. */
   going: number;
   bookingRef?: string;
   status: PlanStatus;
   pollId?: string;
-  /** Lock automatically once payments clear. */
+  /** Lock automatically once everyone going has paid. */
   autoLock?: boolean;
+  /** When the hold with the supplier lapses, if there is one. */
+  heldUntil?: string;
+  /** Spots you booked through your solo itinerary, before the import. */
+  bookedSpots: number;
+  /** Spots still to add for everyone going. */
+  needsSpots: number;
 }
 
 export interface PollOption {
   id: string;
   label: string;
   votes: number;
-  /** Naira per person if this option wins. */
+  /** Per person, in the trip's currency, if this option wins. */
   pricePerPerson?: number;
 }
+
+/** What people vote on. */
+export type PollKind = "places" | "dates" | "other";
 
 export interface Poll {
   id: string;
   question: string;
-  /** Day of the trip the poll is about, if any. */
+  kind: PollKind;
+  /** The day of the trip whose plan it decides. */
   date?: string;
+  /** Who started it. */
   createdBy: string;
   status: "open" | "closed";
   closesOn?: string;
   closedOn?: string;
+  /** Still open, but its voting time has passed. */
+  votingEnded: boolean;
+  /** The top choice is added when voting closes; otherwise you close it. */
+  autoAddWinner: boolean;
   options: PollOption[];
   /** Members who have voted. */
   voted: number;
+  /** Members who can vote: those going, or maybe. */
+  voters: number;
   /** The itinerary plan the winner fills in. */
   planId?: string;
-  winnerAdded?: boolean;
+  winnerId?: string;
+  winnerAdded: boolean;
 }
 
 export type ReminderChannel = "push" | "sms" | "email";

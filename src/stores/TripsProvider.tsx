@@ -6,17 +6,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  formatMoney,
-  plural,
-  sameAmount,
-  shortName,
-  startOfToday,
-  toISODate,
-} from "@/lib/format";
+import { formatMoney, plural, sameAmount, shortName } from "@/lib/format";
 import { nudgeAmount } from "@/lib/ledger";
-import { isActiveTrip, planTotal } from "@/lib/trip-stats";
+import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
+import { chatService } from "@/services/chat";
+import { itineraryService } from "@/services/itinerary";
 import { moneyService } from "@/services/money";
 import { tripsService, type TripInput } from "@/services/trips";
 import type {
@@ -24,15 +19,27 @@ import type {
   Split,
   SplitShare,
   Trip,
+  TripChat,
   TripsStats,
   TripSummary,
 } from "@/types/trip";
 import { mergeTrip } from "./trip-defaults";
-import { activity, newId, yourMessage } from "./trip-helpers";
+import { activity } from "./trip-helpers";
 import { TripsContext, type TripsContextValue } from "./trips-context";
 import { useLogistics } from "./useLogistics";
 
-const newBookingRef = () => `EX-${Math.floor(10_000 + Math.random() * 90_000)}`;
+/** The latest page of the chat, after any earlier pages already loaded. */
+function withEarlier(latest: TripChat, current: TripChat | null): TripChat {
+  const from = latest.messages[0]?.at;
+  if (!current || !from) return latest;
+  const earlier = current.messages.filter((m) => m.at < from);
+  if (!earlier.length) return latest;
+  return {
+    ...latest,
+    messages: [...earlier, ...latest.messages],
+    earlierBefore: current.earlierBefore,
+  };
+}
 
 /** Trips that aren't over come first, soonest first; then the latest ended. */
 function byRelevance(a: TripSummary, b: TripSummary) {
@@ -109,13 +116,14 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     async (tripId: string) => {
       const request = (tripRequests.current.get(tripId) ?? 0) + 1;
       tripRequests.current.set(tripId, request);
-      const [trip, money, logisticsParts] = await Promise.all([
+      const [trip, money, itinerary, logisticsParts] = await Promise.all([
         tripsService.get(tripId, userId),
         moneyService.get(tripId),
+        itineraryService.get(tripId),
         logistics.load(tripId),
       ]);
       if (tripRequests.current.get(tripId) !== request) return;
-      const loaded = { ...trip, ...money, ...logisticsParts() };
+      const loaded = { ...trip, ...money, ...itinerary, ...logisticsParts() };
       setDetails((all) => ({
         ...all,
         [tripId]: mergeTrip(loaded, all[tripId]),
@@ -137,6 +145,27 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     },
     [updateTrip],
   );
+
+  /** The latest load of each trip's chat; answers to earlier ones are dropped. */
+  const chatRequests = useRef(new Map<string, number>());
+
+  const loadChat = useCallback(
+    async (tripId: string) => {
+      const request = (chatRequests.current.get(tripId) ?? 0) + 1;
+      chatRequests.current.set(tripId, request);
+      const latest = await chatService.get(tripId);
+      if (chatRequests.current.get(tripId) !== request) return;
+      updateTrip(tripId, (trip) => ({
+        ...trip,
+        chat: withEarlier(latest, trip.chat),
+      }));
+    },
+    [updateTrip],
+  );
+
+  const markChatRead = useCallback((tripId: string) => {
+    void chatService.markRead(tripId).catch(() => {});
+  }, []);
 
   /** Reloads a trip after a saved change and notes it in the activity feed. */
   const refresh = useCallback(
@@ -309,116 +338,138 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         return sentTo;
       },
 
-      lockBookings: (tripId, planIds, mode) =>
-        updateTrip(tripId, (trip) => {
-          const plans = trip.plans.filter(
-            (p) => planIds.includes(p.id) && p.status === "held",
+      addPlan: async (tripId, input) => {
+        await itineraryService.addPlan(tripId, input);
+        await refresh(tripId, `added ${input.title} to Day ${input.day}`);
+      },
+
+      startPoll: async (tripId, input) => {
+        await itineraryService.startPoll(tripId, input);
+        await refresh(tripId, `started a poll: “${input.question}”`);
+      },
+
+      previewLock: itineraryService.lockPreview,
+
+      lockBookings: async (tripId, planIds, mode) => {
+        try {
+          const result = await itineraryService.lock(tripId, planIds, mode);
+          const note = result.scheduled
+            ? `scheduled ${plural(result.scheduled, "booking")} to lock once everyone has paid`
+            : result.locked
+              ? `locked ${plural(result.locked, "booking")}`
+              : undefined;
+          if (note) noteActivity(tripId, note);
+          return result;
+        } finally {
+          // After a failure too: some may have locked before it.
+          await refresh(tripId);
+        }
+      },
+
+      closePoll: async (tripId, pollId, optionId) => {
+        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
+        try {
+          await itineraryService.closePoll(tripId, pollId, optionId);
+        } catch (error) {
+          // Already closed: by someone else, or when its voting time ran out.
+          if (!(error instanceof ApiError && error.status === 409)) throw error;
+        }
+        await refresh(
+          tripId,
+          poll ? `closed the poll “${poll.question}”` : undefined,
+        );
+      },
+
+      remindPollVoters: async (tripId, pollId) => {
+        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
+        const reminded = await itineraryService.remindVoters(tripId, pollId);
+        if (poll && reminded) {
+          noteActivity(
+            tripId,
+            `reminded ${plural(reminded, "person", "people")} to vote on “${poll.question}”`,
           );
-          if (!plans.length) return trip;
-          const what = plural(plans.length, "booking");
-          if (mode === "auto") {
-            return {
-              ...trip,
-              plans: trip.plans.map((p) =>
-                plans.includes(p) ? { ...p, autoLock: true } : p,
-              ),
-              activity: [
-                activity(`scheduled ${what} to lock once payments clear`),
-                ...trip.activity,
+        }
+        return reminded;
+      },
+
+      approvePlan: async (tripId, planId) => {
+        const plan = getTrip(tripId)?.plans.find((p) => p.id === planId);
+        await itineraryService.approvePlan(tripId, planId);
+        await refresh(tripId, plan ? `approved ${plan.title}` : undefined);
+      },
+
+      importSources: itineraryService.importSources,
+      importPreview: itineraryService.importPreview,
+
+      importItinerary: async (input) => {
+        const result = await itineraryService.importItinerary(input);
+        setSelectedId(result.tripId);
+        refreshList();
+        return result;
+      },
+
+      undoImport: async (tripId) => {
+        await itineraryService.undoImport(tripId);
+        await refresh(tripId, "undid the itinerary import");
+      },
+
+      loadChat,
+      markChatRead,
+
+      loadEarlierMessages: async (tripId) => {
+        const before = getTrip(tripId)?.chat?.earlierBefore;
+        if (!before) return;
+        const earlier = await chatService.earlier(tripId, before);
+        updateTrip(tripId, (trip) => {
+          const chat = trip.chat;
+          if (!chat || chat.earlierBefore !== before) return trip;
+          const known = new Set(chat.messages.map((m) => m.id));
+          return {
+            ...trip,
+            chat: {
+              ...chat,
+              messages: [
+                ...earlier.messages.filter((m) => !known.has(m.id)),
+                ...chat.messages,
               ],
-            };
-          }
-          const charged = plans.reduce((sum, p) => sum + planTotal(p), 0);
-          return {
-            ...trip,
-            walletBalance: trip.walletBalance - charged,
-            plans: trip.plans.map((p) =>
-              plans.includes(p)
-                ? {
-                    ...p,
-                    status: "locked",
-                    autoLock: false,
-                    bookingRef: p.bookingRef ?? newBookingRef(),
-                  }
-                : p,
-            ),
-            activity: [activity(`locked ${what}`), ...trip.activity],
+              earlierBefore: earlier.earlierBefore,
+            },
           };
-        }),
+        });
+      },
 
-      closePoll: (tripId, pollId) =>
-        updateTrip(tripId, (trip) => {
-          const poll = trip.polls.find((p) => p.id === pollId);
-          if (!poll || poll.status !== "open") return trip;
-          // Ties go to the option listed first.
-          const winner = poll.options.reduce((best, o) =>
-            o.votes > best.votes ? o : best,
+      searchMessages: chatService.search,
+
+      sendMessage: async (tripId, text) => {
+        await chatService.send(tripId, text);
+        await loadChat(tripId).catch(() => {});
+      },
+
+      postAnnouncement: async (tripId, announcement) => {
+        const notified = await chatService.announce(tripId, announcement);
+        noteActivity(tripId, "posted an announcement");
+        await loadChat(tripId).catch(() => {});
+        return notified;
+      },
+
+      unpinMessage: async (tripId, messageId) => {
+        await chatService.unpin(tripId, messageId);
+        await loadChat(tripId).catch(() => {});
+      },
+
+      setChatMuted: async (tripId, muted) => {
+        const show = (on: boolean) =>
+          updateTrip(tripId, (trip) =>
+            trip.chat ? { ...trip, chat: { ...trip.chat, muted: on } } : trip,
           );
-          return {
-            ...trip,
-            polls: trip.polls.map((p) =>
-              p.id === pollId
-                ? {
-                    ...p,
-                    status: "closed",
-                    closedOn: toISODate(startOfToday()),
-                    winnerAdded: !!p.planId,
-                  }
-                : p,
-            ),
-            plans: trip.plans.map((p) =>
-              p.id === poll.planId
-                ? {
-                    ...p,
-                    title: `${p.title} — ${winner.label}`,
-                    pricePerPerson: winner.pricePerPerson ?? 0,
-                    status: "held",
-                    pollId: undefined,
-                  }
-                : p,
-            ),
-            activity: [
-              activity(`closed “${poll.question}”: ${winner.label} won`),
-              ...trip.activity,
-            ],
-          };
-        }),
-
-      remindPollVoters: (tripId, pollId) =>
-        updateTrip(tripId, (trip) => {
-          const poll = trip.polls.find((p) => p.id === pollId);
-          if (!poll) return trip;
-          return {
-            ...trip,
-            activity: [
-              activity(`reminded the group to vote on “${poll.question}”`),
-              ...trip.activity,
-            ],
-          };
-        }),
-
-      sendMessage: (tripId, text) =>
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          messages: [...trip.messages, yourMessage(trip, { text })],
-        })),
-
-      postAnnouncement: (tripId, { audience, text, pin }) =>
-        updateTrip(tripId, (trip) => {
-          const message = yourMessage(trip, { text, announcement: audience });
-          return {
-            ...trip,
-            messages: [...trip.messages, message],
-            pinnedMessageId: pin ? message.id : trip.pinnedMessageId,
-            activity: [activity("posted an announcement"), ...trip.activity],
-          };
-        }),
-
-      unpinMessage: (tripId) =>
-        updateTrip(tripId, (trip) => ({ ...trip, pinnedMessageId: null })),
-
-      setChatMuted: (tripId, muted) =>
-        updateTrip(tripId, (trip) => ({ ...trip, chatMuted: muted })),
+        show(muted);
+        try {
+          await chatService.setMuted(tripId, muted);
+        } catch (error) {
+          show(!muted);
+          throw error;
+        }
+      },
 
       saveWallet: async (trip, input) => {
         const wallet = await moneyService.saveWallet(trip.id, input);
@@ -467,21 +518,14 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       },
 
       createSplit: async (tripId, input) => {
-        const splitId = await moneyService.createSplit(tripId, input);
-        updateTrip(tripId, (trip) => ({
-          ...trip,
-          messages: [
-            ...trip.messages,
-            yourMessage(trip, { text: "", splitId }),
-          ],
-          activity: [
-            activity(
-              `split ${input.title} · ${formatMoney(input.amount, trip.currency)}`,
-            ),
-            ...trip.activity,
-          ],
-        }));
-        await refresh(tripId);
+        await moneyService.createSplit(tripId, input);
+        const currency = getTrip(tripId)?.currency;
+        await refresh(
+          tripId,
+          `split ${input.title}${currency ? ` · ${formatMoney(input.amount, currency)}` : ""}`,
+        );
+        // The split is shared in the chat too.
+        if (getTrip(tripId)?.chat) void loadChat(tripId).catch(() => {});
       },
 
       markPaidBack: async (tripId, split, share) => {
@@ -574,14 +618,6 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
           settlement,
           status: "settled",
           settledAt: closedAt,
-          messages: [
-            ...t.messages,
-            {
-              id: newId("msg"),
-              text: "You closed the trip. Everyone was told it's settled.",
-              at: closedAt,
-            },
-          ],
         }));
         refreshList();
         await refresh(tripId, "closed the trip");
@@ -601,6 +637,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     noteActivity,
     dropLoads,
     loadSettlement,
+    loadChat,
+    markChatRead,
     logistics,
   ]);
 

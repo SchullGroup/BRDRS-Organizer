@@ -47,6 +47,13 @@ export const handles = {
     crumbs: () => [{ label: "My trips", to: "/trips" }, { label: "New trip" }],
     search: searchTrips,
   },
+  importTrip: {
+    crumbs: () => [
+      { label: "My trips", to: "/trips" },
+      { label: "Import itinerary" },
+    ],
+    search: searchTrips,
+  },
   overview: {
     crumbs: (trip) => [
       { label: "My trips", to: "/trips" },

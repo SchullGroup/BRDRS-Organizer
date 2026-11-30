@@ -13,14 +13,26 @@ import type {
   SavedRoom,
   TemplateResult,
 } from "@/services/logistics";
+import type { PlanInput, PollInput } from "@/lib/schemas/itinerary";
+import type {
+  ImportFrom,
+  ImportInput,
+  ImportPreview,
+  ImportResult,
+  ImportSource,
+  LockPreview,
+  LockResult,
+} from "@/services/itinerary";
 import type { Invitee, InviteResult, TripInput } from "@/services/trips";
 import type {
   AnnouncementAudience,
   AssignableRole,
+  ChatMessage,
   ChecklistItem,
   DocSettings,
   DocVisibility,
   LedgerSettings,
+  LockMode,
   Member,
   ReminderChannel,
   Room,
@@ -79,15 +91,55 @@ export interface TripsContextValue {
     reminder: PaymentReminder,
   ) => Promise<number>;
 
-  /** "now" charges the wallet; "auto" locks once payments clear. */
-  lockBookings: (tripId: string, planIds: string[], mode: LockMode) => void;
-  closePoll: (tripId: string, pollId: string) => void;
-  remindPollVoters: (tripId: string, pollId: string) => void;
+  addPlan: (tripId: string, plan: PlanInput) => Promise<void>;
+  startPoll: (tripId: string, poll: PollInput) => Promise<void>;
+  /** What locking these plans would cost, and whether the trip is ready. */
+  previewLock: (tripId: string, planIds: string[]) => Promise<LockPreview>;
+  /**
+   * "now" charges the wallet; "auto" locks once everyone going has paid.
+   * Plans that can't be booked are listed in what it resolves to.
+   */
+  lockBookings: (
+    tripId: string,
+    planIds: string[],
+    mode: LockMode,
+  ) => Promise<LockResult>;
+  /** Without an option, the one with the most votes wins. */
+  closePoll: (
+    tripId: string,
+    pollId: string,
+    optionId?: string,
+  ) => Promise<void>;
+  /** Resolves to how many people were reminded. */
+  remindPollVoters: (tripId: string, pollId: string) => Promise<number>;
+  /** The organizer signs off a plan a co-organizer added over the limit. */
+  approvePlan: (tripId: string, planId: string) => Promise<void>;
 
-  sendMessage: (tripId: string, text: string) => void;
-  postAnnouncement: (tripId: string, announcement: AnnouncementInput) => void;
-  unpinMessage: (tripId: string) => void;
-  setChatMuted: (tripId: string, muted: boolean) => void;
+  /** Your solo itineraries that can become a group trip. */
+  importSources: () => Promise<ImportSource[]>;
+  /** What importing an itinerary would bring over. Changes nothing. */
+  importPreview: (from: ImportFrom) => Promise<ImportPreview>;
+  /** Makes a draft trip from a solo itinerary, and selects it. */
+  importItinerary: (input: ImportInput) => Promise<ImportResult>;
+  /** Takes the imported plans and polls off the trip. */
+  undoImport: (tripId: string) => Promise<void>;
+
+  /** Gets the latest messages, keeping earlier ones already loaded. */
+  loadChat: (tripId: string) => Promise<void>;
+  loadEarlierMessages: (tripId: string) => Promise<void>;
+  /** Searches every message, not only those loaded. */
+  searchMessages: (tripId: string, query: string) => Promise<ChatMessage[]>;
+  /** You've seen the chat up to now. Failing is harmless. */
+  markChatRead: (tripId: string) => void;
+  sendMessage: (tripId: string, text: string) => Promise<void>;
+  /** Resolves to how many people were notified. */
+  postAnnouncement: (
+    tripId: string,
+    announcement: AnnouncementInput,
+  ) => Promise<number>;
+  unpinMessage: (tripId: string, messageId: string) => Promise<void>;
+  /** Shows the change right away, and takes it back if saving fails. */
+  setChatMuted: (tripId: string, muted: boolean) => Promise<void>;
 
   /** Sets up the wallet, or saves changes to it. */
   saveWallet: (trip: Trip, input: WalletInput) => Promise<void>;
@@ -196,8 +248,6 @@ export interface PaymentReminder {
   channels: ReminderChannel[];
   message: string;
 }
-
-export type LockMode = "now" | "auto";
 
 export const TripsContext = createContext<TripsContextValue | null>(null);
 

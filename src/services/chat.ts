@@ -1,0 +1,167 @@
+/**
+ * A trip's chat and announcements, from BRDRS-BACKEND's
+ * /group-trips/:id/chat and /group-trips/:id/announcements routes.
+ */
+import { api } from "@/services/api/client";
+import { tripUrl } from "@/services/trips";
+import type { AnnouncementAudience, ChatMessage, TripChat } from "@/types/trip";
+
+/* ---------- Backend shapes ---------- */
+
+type BackendAudience = "EVERYONE" | "GOING" | "UNPAID";
+
+interface BackendMessage {
+  id: string;
+  type: "TEXT" | "ANNOUNCEMENT" | "SYSTEM" | "SPLIT" | "FILE" | "LOCATION";
+  body: string | null;
+  deleted: boolean;
+  audience: BackendAudience | null;
+  metadata: Record<string, unknown> | null;
+  sender: { memberId: string | null; name: string } | null;
+  seenBy: number;
+  createdAt: string;
+}
+
+interface BackendChat {
+  muted: boolean;
+  pinned: BackendMessage | null;
+  messages: BackendMessage[];
+  nextBefore: string | null;
+}
+
+interface BackendShared {
+  files: number;
+  locations: number;
+}
+
+/* ---------- Mapping ---------- */
+
+const AUDIENCES: Record<BackendAudience, AnnouncementAudience> = {
+  EVERYONE: "everyone",
+  GOING: "going",
+  UNPAID: "unpaid",
+};
+
+const BACKEND_AUDIENCES = Object.fromEntries(
+  Object.entries(AUDIENCES).map(([backend, app]) => [app, backend]),
+) as Record<AnnouncementAudience, BackendAudience>;
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+function toMessage(message: BackendMessage): ChatMessage {
+  const meta = message.metadata ?? {};
+  const base: ChatMessage = {
+    id: message.id,
+    system: message.type === "SYSTEM",
+    authorId: message.sender?.memberId ?? undefined,
+    authorName: message.sender?.name,
+    text: message.body ?? "",
+    at: message.createdAt,
+    deleted: message.deleted,
+    seenBy: message.sender ? message.seenBy : undefined,
+    announcement: message.audience ? AUDIENCES[message.audience] : undefined,
+  };
+  if (message.deleted) return base;
+  if (message.type === "SPLIT" && !meta.removed) {
+    return { ...base, splitId: text(meta.splitId) || undefined };
+  }
+  if (message.type === "FILE") {
+    const size = Number(meta.size);
+    return {
+      ...base,
+      attachment: {
+        kind: "file",
+        name: text(meta.name) || "File",
+        url: text(meta.url),
+        sizeKb: size ? Math.max(1, Math.round(size / 1024)) : undefined,
+      },
+    };
+  }
+  if (message.type === "LOCATION") {
+    const lat = Number(meta.latitude);
+    const lng = Number(meta.longitude);
+    return {
+      ...base,
+      attachment: {
+        kind: "location",
+        name: text(meta.name) || "Location",
+        address: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+      },
+    };
+  }
+  return base;
+}
+
+/* ---------- Requests ---------- */
+
+const chatUrl = (tripId: string, path = "") => tripUrl(tripId, `/chat${path}`);
+
+const messageUrl = (tripId: string, messageId: string, path = "") =>
+  chatUrl(tripId, `/messages/${encodeURIComponent(messageId)}${path}`);
+
+/** Oldest first, as the chat shows them. */
+const page = (chat: BackendChat) => chat.messages.map(toMessage);
+
+export const chatService = {
+  /** The latest messages, and what the side panel shows. */
+  get: async (tripId: string): Promise<TripChat> => {
+    const [chat, shared] = await Promise.all([
+      api.get<BackendChat>(chatUrl(tripId)),
+      api.get<BackendShared>(chatUrl(tripId, "/shared")),
+    ]);
+    return {
+      messages: page(chat),
+      pinned: chat.pinned ? toMessage(chat.pinned) : null,
+      muted: chat.muted,
+      earlierBefore: chat.nextBefore,
+      files: shared.files,
+      locations: shared.locations,
+    };
+  },
+
+  /** The page of messages before `before`. */
+  earlier: async (tripId: string, before: string) => {
+    const chat = await api.get<BackendChat>(chatUrl(tripId), {
+      query: { before },
+    });
+    return { messages: page(chat), earlierBefore: chat.nextBefore };
+  },
+
+  /** Messages whose text has `query` in it, the latest 100. */
+  search: async (tripId: string, query: string) =>
+    page(
+      await api.get<BackendChat>(chatUrl(tripId), {
+        query: { q: query, limit: 100 },
+      }),
+    ),
+
+  send: async (tripId: string, body: string) => {
+    await api.post(chatUrl(tripId, "/messages"), { type: "TEXT", body });
+  },
+
+  /** Resolves to how many people were notified. */
+  announce: async (
+    tripId: string,
+    input: { audience: AnnouncementAudience; text: string; pin: boolean },
+  ) =>
+    (
+      await api.post<{ notified: number }>(tripUrl(tripId, "/announcements"), {
+        body: input.text,
+        audience: BACKEND_AUDIENCES[input.audience],
+        pin: input.pin,
+      })
+    ).notified,
+
+  unpin: async (tripId: string, messageId: string) => {
+    await api.delete(messageUrl(tripId, messageId, "/pin"));
+  },
+
+  setMuted: async (tripId: string, muted: boolean) => {
+    await api.put(chatUrl(tripId, "/mute"), { muted });
+  },
+
+  /** You've seen everything up to now. */
+  markRead: async (tripId: string) => {
+    await api.post(chatUrl(tripId, "/read"));
+  },
+};

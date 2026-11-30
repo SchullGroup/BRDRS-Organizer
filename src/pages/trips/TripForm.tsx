@@ -57,6 +57,8 @@ interface TripFormProps {
   /** Saves the trip and moves on. "trip" means everything is filled in. */
   onSave: (input: TripInput, kind: SaveKind) => Promise<void>;
   onCancel: () => void;
+  /** The step to open on: 2 when the details are already settled. */
+  initialStep?: 1 | 2;
 }
 
 /**
@@ -73,10 +75,11 @@ export const TripForm = ({
   submitError,
   onSave,
   onCancel,
+  initialStep = 1,
 }: TripFormProps) => {
   const { values, errors, setValue, validate } =
     useZodForm<TripFormValues>(initial);
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2>(initialStep);
   /** The heading of the step on show, to move focus to when it changes. */
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const { error, run } = useAction();

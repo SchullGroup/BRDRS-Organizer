@@ -3,7 +3,6 @@ import type {
   Installment,
   Member,
   Plan,
-  PlanStatus,
   ReadinessItem,
   Trip,
   TripBasics,
@@ -199,7 +198,7 @@ export function tripActionItems(trip: Trip): ActionItem[] {
       title: poll.closesOn
         ? `Poll closes ${formatShortDate(poll.closesOn)}`
         : "Poll is open",
-      detail: `${poll.question} · ${poll.voted} of ${tripStats(trip).going} voted`,
+      detail: `${poll.question} · ${poll.voted} of ${poll.voters} voted`,
       tone: "info",
       to: "itinerary",
     });
@@ -260,8 +259,6 @@ export function memberOwes(trip: Trip, member: Member) {
   return Math.max(0, memberShare(trip, member) - member.paid);
 }
 
-export type PlanDisplayStatus = PlanStatus | "needs-approval";
-
 const pollFor = (trip: Trip, plan: Plan) =>
   plan.pollId ? trip.polls.find((p) => p.id === plan.pollId) : undefined;
 
@@ -276,40 +273,14 @@ export function planPrice(trip: Trip, plan: Plan) {
   return { min: Math.min(...prices), max: Math.max(...prices) };
 }
 
-export function planTitle(trip: Trip, plan: Plan) {
-  const poll = plan.status === "in-poll" ? pollFor(trip, plan) : undefined;
-  if (!poll) return plan.title;
-  return `${plan.title} — ${poll.options.map((o) => o.label).join(" or ")}`;
-}
-
-export const planNeedsApproval = (trip: Trip, plan: Plan) =>
-  plan.status === "held" &&
-  !!trip.approvalThreshold &&
-  plan.pricePerPerson > trip.approvalThreshold;
-
-export const planDisplayStatus = (trip: Trip, plan: Plan): PlanDisplayStatus =>
-  planNeedsApproval(trip, plan) ? "needs-approval" : plan.status;
-
-/** What locking the plan charges the group wallet. */
-export const planTotal = (plan: Plan) => plan.pricePerPerson * plan.going;
+/** Plans waiting to be locked: held, or held until the organizer approves. */
+export const isLockable = (plan: Plan) =>
+  plan.status === "held" || plan.status === "needs-approval";
 
 export function bookingStats(trip: Trip) {
   return {
     total: trip.plans.length,
     locked: trip.plans.filter((p) => p.status === "locked").length,
-    held: trip.plans.filter((p) => p.status === "held"),
+    held: trip.plans.filter(isLockable),
   };
-}
-
-/**
- * When "wait for everyone" would lock: the next payment due date, or the
- * RSVP deadline if no payment is still to come.
- */
-export function autoLockDate(trip: Trip) {
-  const next = installmentStates(trip).find((s) => s.state === "next");
-  if (next) return next.installment.dueDate;
-  if (trip.rsvpDeadline && daysUntil(trip.rsvpDeadline) >= 0) {
-    return trip.rsvpDeadline;
-  }
-  return null;
 }

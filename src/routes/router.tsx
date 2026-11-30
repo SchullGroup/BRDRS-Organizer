@@ -28,6 +28,8 @@ import { WalletPage } from "@/pages/trip/WalletPage";
 import { TripLayout } from "@/pages/trip/TripLayout";
 import { TripOverviewPage } from "@/pages/trip/TripOverviewPage";
 import { CreateTripPage } from "@/pages/trips/CreateTripPage";
+import { ImportPage } from "@/pages/trips/import/ImportPage";
+import { IMPORT_PATH } from "@/pages/trips/import/import-path";
 import { MembersTripsPage } from "@/pages/trips/MembersTripsPage";
 import { MyTripsPage } from "@/pages/trips/MyTripsPage";
 import { handles } from "./route-handle";
@@ -55,6 +57,11 @@ const router = createBrowserRouter([
             path: "/trips/new",
             element: <CreateTripPage />,
             handle: handles.newTrip,
+          },
+          {
+            path: IMPORT_PATH,
+            element: <ImportPage />,
+            handle: handles.importTrip,
           },
           {
             path: MEMBERS_PATH,
