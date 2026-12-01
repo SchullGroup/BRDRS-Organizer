@@ -18,7 +18,8 @@ export const UPLOAD_PROJECT_NAME = "brdrs";
 
 /**
  * Where "Continue as Vendor" on the account picker sends people: the sign-in
- * page of the vendor app (brdrs-vendor). Falls back to its local dev server.
+ * page of the vendor app (brdrs-vendor).
  */
 export const VENDOR_LOGIN_URL =
-  import.meta.env.VITE_VENDOR_LOGIN_URL || "http://localhost:3000/login";
+  import.meta.env.VITE_VENDOR_LOGIN_URL ||
+  "https://brdrs-vendor.vercel.app/login";

@@ -572,6 +572,7 @@ const RecentSplits = ({
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
                   {payerLabel(trip, split)}
+                  {!split.receipt && " · No receipt"}
                 </p>
                 <div className="mt-2.5 flex items-center justify-between gap-3">
                   <Badge>{splitMethodLabel(split)}</Badge>

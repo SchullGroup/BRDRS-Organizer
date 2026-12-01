@@ -43,6 +43,7 @@ import type {
   LedgerSettings,
   LockMode,
   Member,
+  OfferingRef,
   Plan,
   Poll,
   Room,
@@ -118,7 +119,7 @@ export interface TripsContextValue {
   addPollOption: (
     tripId: string,
     poll: Poll,
-    option: { label: string; pricePerPerson?: number },
+    option: { label: string; pricePerPerson?: number; offering?: OfferingRef },
   ) => Promise<void>;
   /** What locking these plans would cost, and whether the trip is ready. */
   previewLock: (tripId: string, planIds: string[]) => Promise<LockPreview>;

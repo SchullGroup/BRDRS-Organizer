@@ -93,6 +93,8 @@ export function initialValues(
         dueDate: i.dueDate,
       })),
       spendLimit: spendLimitText(trip),
+      autoCharge: trip.wallet.autoCharge,
+      autoReminders: trip.wallet.autoReminders,
     };
   }
 
@@ -104,6 +106,9 @@ export function initialValues(
     required,
     schedule: perPerson ? suggestedSchedule(trip, perPerson) : [blankRow()],
     spendLimit: spendLimitText(trip),
+    // Both start on, as they do on the backend.
+    autoCharge: true,
+    autoReminders: true,
   };
 }
 

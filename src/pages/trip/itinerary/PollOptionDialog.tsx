@@ -14,8 +14,10 @@ import {
   parseAmount,
 } from "@/lib/format";
 import { tripDays } from "@/lib/itinerary";
+import { goingMembers } from "@/lib/schemas/itinerary";
 import { useTrips } from "@/stores/trips-context";
-import type { Poll, Trip } from "@/types/trip";
+import type { BrdrsOffering, Poll, Trip } from "@/types/trip";
+import { OfferingSearch } from "./OfferingSearch";
 
 /** The longest option the poll form takes. */
 const MAX_LABEL = 60;
@@ -59,14 +61,29 @@ const OptionForm = ({
   const { pending, error, run } = useAction();
   const [value, setValue] = useState("");
   const [price, setPrice] = useState("");
+  const [offering, setOffering] = useState<BrdrsOffering | null>(null);
   const [errors, setErrors] = useState<{ label?: string; price?: string }>({});
   const dates = poll.kind === "dates";
   const places = poll.kind === "places";
+  // The plan the poll fills, for when free cancellation ends.
+  const plan = trip.plans.find((p) => p.pollId === poll.id);
+
+  /** Fills in the option; picking it again unpicks it. */
+  const pick = (next: BrdrsOffering) => {
+    if (offering?.key === next.key) {
+      setOffering(null);
+      setValue("");
+      return;
+    }
+    setOffering(next);
+    setValue(next.title.slice(0, MAX_LABEL));
+    setPrice("");
+  };
 
   const submit = async () => {
     // Date options are saved the way Start a poll writes them.
     const label = dates ? (value ? formatShortDate(value) : "") : value.trim();
-    const amount = price ? parseAmount(price) : undefined;
+    const amount = price && !offering ? parseAmount(price) : undefined;
     const next: typeof errors = {};
     if (!label) next.label = dates ? "Choose a date" : "Write the option";
     else if (label.length > MAX_LABEL) {
@@ -84,7 +101,12 @@ const OptionForm = ({
 
     // If someone added it in the meantime, the backend says so.
     const done = await run(
-      () => addPollOption(trip.id, poll, { label, pricePerPerson: amount }),
+      () =>
+        addPollOption(trip.id, poll, {
+          label,
+          pricePerPerson: amount,
+          offering: offering ?? undefined,
+        }),
       "We couldn't add the option. Try again.",
     );
     if (done) onDone();
@@ -100,7 +122,24 @@ const OptionForm = ({
       className="mt-5 flex flex-col gap-5"
     >
       <FormAlert message={error} />
-      <Field label={dates ? "Date" : "Option"} error={errors.label}>
+      {places && (
+        <OfferingSearch
+          trip={trip}
+          label="Find it on BRDRS"
+          date={plan?.date ?? poll.date}
+          time={plan?.time ?? undefined}
+          going={goingMembers(trip).length}
+          picked={offering ? [offering.key] : []}
+          onPick={pick}
+        />
+      )}
+      <Field
+        label={dates ? "Date" : offering ? "Name it in the poll" : "Option"}
+        hint={
+          places && !offering ? "Or type in a place not on BRDRS" : undefined
+        }
+        error={errors.label}
+      >
         {(control) =>
           dates ? (
             <input
@@ -125,7 +164,7 @@ const OptionForm = ({
           )
         }
       </Field>
-      {places && (
+      {places && !offering && (
         <Field
           label="Price per person (optional)"
           hint="If it wins, the plan takes this price"
