@@ -1,6 +1,7 @@
 import { CalendarPlus, PencilLine } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Chip, Field, inputClass } from "@/components/form/Field";
+import { RadioOption } from "@/components/form/RadioOption";
 import { Select } from "@/components/form/Select";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { Avatar } from "@/components/ui/Avatar";
@@ -101,6 +102,7 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
       memberIds: all ? everyone : [],
       offering: null,
       holdSpots: false,
+      eachPays: plan.eachPays,
     };
   }
   return {
@@ -113,6 +115,7 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
     memberIds: everyone,
     offering: null,
     holdSpots: true,
+    eachPays: false,
   };
 }
 
@@ -324,6 +327,14 @@ const PlanForm = ({
         onMembers={(ids) => setValue("memberIds", ids)}
       />
 
+      <HowItsPaid
+        trip={trip}
+        total={total}
+        people={people}
+        eachPays={values.eachPays}
+        onChange={(each) => setValue("eachPays", each)}
+      />
+
       {offering ? (
         <div className="rounded-xl border border-slate-200 p-4">
           <ToggleRow
@@ -375,6 +386,59 @@ const PlanForm = ({
         </Button>
       </div>
     </form>
+  );
+};
+
+/** The group wallet pays when it's locked, or each person going does. */
+const HowItsPaid = ({
+  trip,
+  total,
+  people,
+  eachPays,
+  onChange,
+}: {
+  trip: Trip;
+  /** For everyone going; null while the price isn't a number. */
+  total: number | null;
+  people: number;
+  eachPays: boolean;
+  onChange: (eachPays: boolean) => void;
+}) => {
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const wallet = trip.wallet
+    ? [
+        total !== null &&
+          `${money(total)} for ${plural(people, "person", "people")}`,
+        `the wallet has ${money(trip.walletBalance)}`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "The group wallet isn't set up yet. Set it up before you lock this.";
+  const share = total !== null && people ? total / people : null;
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-1.5 text-sm text-slate-700">How it's paid</legend>
+      <RadioOption
+        name="plan-paid"
+        value="wallet"
+        checked={!eachPays}
+        onChange={() => onChange(false)}
+        label="From the group wallet"
+        description={`Charged when it's locked: ${wallet}`}
+      />
+      <RadioOption
+        name="plan-paid"
+        value="each"
+        checked={eachPays}
+        onChange={() => onChange(true)}
+        label="Each person pays their own"
+        description={
+          share === null
+            ? "When it's locked, each person going owes their share to whoever locked it, in the ledger"
+            : `When it's locked, adds ${money(share)} to each person's balance in the ledger, owed to whoever locked it`
+        }
+      />
+    </fieldset>
   );
 };
 

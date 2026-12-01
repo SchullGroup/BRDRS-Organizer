@@ -5,7 +5,12 @@ import {
   startOfToday,
   toISODate,
 } from "@/lib/format";
-import type { InstallmentDraft, WalletFormValues } from "@/lib/schemas/money";
+import {
+  walletSchema,
+  type InstallmentDraft,
+  type WalletFormValues,
+  type WalletInput,
+} from "@/lib/schemas/money";
 import { memberOverdue, memberOwes } from "@/lib/trip-stats";
 import type { Member, Trip } from "@/types/trip";
 
@@ -109,6 +114,22 @@ export function initialValues(
     // Both start on, as they do on the backend.
     autoCharge: true,
     autoReminders: true,
+  };
+}
+
+/**
+ * The wallet as it's saved, to send again with one thing changed: the
+ * backend replaces the whole wallet each time. Null, with the reason, when
+ * what's saved no longer passes the form's checks.
+ */
+export function savedWallet(
+  trip: Trip,
+): { input: WalletInput } | { problem: string } {
+  const parsed = walletSchema(trip).safeParse(initialValues(trip));
+  if (parsed.success) return { input: parsed.data };
+  return {
+    problem:
+      parsed.error.issues[0]?.message ?? "Check the wallet's settings first.",
   };
 }
 

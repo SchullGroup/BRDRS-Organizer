@@ -49,6 +49,7 @@ interface BackendPlan {
   perPerson: boolean;
   /** The plan's total for everyone going to it. */
   amount: number;
+  paymentMode: BackendPaymentMode;
   bookingRef: string | null;
   /** Who it's booked with, for a BRDRS offering. */
   sourceLabel: string | null;
@@ -371,6 +372,7 @@ function toPlan(
     bookedSpots: plan.bookedSpots,
     needsSpots: plan.needsSpots,
     supplier: plan.offeringId ? (plan.sourceLabel ?? "BRDRS") : undefined,
+    eachPays: plan.paymentMode === "EACH_PERSON",
   };
 }
 
@@ -614,7 +616,7 @@ export const itineraryService = {
           }
         : { unitPrice: input.pricePerPerson, perPerson: true }),
       attendeeMemberIds: input.memberIds,
-      paymentMode: "GROUP_WALLET",
+      paymentMode: input.eachPays ? "EACH_PERSON" : "GROUP_WALLET",
       // A hold lapses after 48 hours. A typed-in plan has no supplier to hold
       // it with, so it never has one.
       holdSpots: input.holdSpots,
@@ -636,6 +638,9 @@ export const itineraryService = {
     if (!sameAmount(input.pricePerPerson, plan.pricePerPerson)) {
       changes.unitPrice = input.pricePerPerson;
       changes.perPerson = true;
+    }
+    if (input.eachPays !== plan.eachPays) {
+      changes.paymentMode = input.eachPays ? "EACH_PERSON" : "GROUP_WALLET";
     }
     if (!Object.keys(changes).length) return;
     await api.patch(planUrl(tripId, plan.id), changes);

@@ -662,6 +662,20 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         if (failed) throw failed.reason;
       },
 
+      pauseAutoCharge: async (trip, saved, paused) => {
+        const wallet = await moneyService.saveWallet(trip.id, {
+          ...saved,
+          // Limits stay as they are.
+          coOrganizerSpendLimit: undefined,
+          autoChargePaused: paused,
+        });
+        updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
+        noteActivity(
+          trip.id,
+          paused ? "paused auto-charge" : "resumed auto-charge",
+        );
+      },
+
       updateLedger: async (trip, patch) => {
         const show = (settings: Partial<LedgerSettings>) =>
           updateTrip(trip.id, (t) => ({

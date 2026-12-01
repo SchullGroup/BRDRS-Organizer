@@ -411,9 +411,13 @@ const PlansTable = ({
                     {planName(trip, plan)}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {plan.supplier
-                      ? `${plan.category} · ${plan.supplier}`
-                      : plan.category}
+                    {[
+                      plan.category,
+                      plan.supplier,
+                      plan.eachPays && "each pays their own",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 text-[15px] tabular-nums text-slate-900">

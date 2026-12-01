@@ -225,6 +225,8 @@ export interface WalletSettings {
   coOrganizerSpendLimit: number | null;
   /** Members who opt in, in the BRDRS app, are charged on due dates. */
   autoCharge: boolean;
+  /** Nobody is charged until it's resumed; who opted in stays. */
+  autoChargePaused: boolean;
   /** Reminders 3 days before each due date, on it, then every 3 days. */
   autoReminders: boolean;
 }
@@ -536,6 +538,11 @@ export interface Plan {
   needsSpots: number;
   /** Who it's booked with, when it came from BRDRS. Its price is theirs. */
   supplier?: string;
+  /**
+   * Each person going pays their own share, through the ledger, instead of
+   * the group wallet paying for it.
+   */
+  eachPays: boolean;
 }
 
 /** Something bookable on BRDRS, at one of the supplier's locations. */
