@@ -44,6 +44,8 @@ interface BackendWallet {
       amount: number;
       dueDate: string;
     }[];
+    autoCharge: boolean;
+    autoReminders: boolean;
   };
   spendingRules: { coOrganizerSpendLimit: number | null };
 }
@@ -144,6 +146,8 @@ const toWallet = (wallet: BackendWallet): WalletPart => ({
     ? {
         mode: MODES[wallet.plan.contributionMode],
         coOrganizerSpendLimit: wallet.spendingRules.coOrganizerSpendLimit,
+        autoCharge: wallet.plan.autoCharge,
+        autoReminders: wallet.plan.autoReminders,
       }
     : null,
   walletBalance: wallet.available,
@@ -236,6 +240,10 @@ const toWalletBody = (input: WalletInput) => ({
     amount: i.amount,
     dueDate: endOfDay(i.dueDate),
   })),
+  // Everyone left out is marked as not required to pay.
+  requiredMemberIds: input.required,
+  autoCharge: input.autoCharge,
+  autoReminders: input.autoReminders,
   coOrganizerSpendLimit: input.coOrganizerSpendLimit,
 });
 

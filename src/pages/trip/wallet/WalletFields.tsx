@@ -168,7 +168,7 @@ export const AmountFields = ({
   );
 };
 
-/** The installments, and the automation that isn't running yet. */
+/** The installments, and what happens on their due dates. */
 export const ScheduleFields = ({
   trip,
   values,
@@ -303,19 +303,18 @@ export const ScheduleFields = ({
         </div>
       </fieldset>
 
-      {/* The backend saves these settings but doesn't act on them yet. */}
       <div className="flex flex-col gap-4 border-t border-slate-200 pt-5">
         <ToggleRow
           label="Auto-charge on due dates"
-          description="Coming soon: charges each member's BRDRS Wallet, then Card"
-          checked={false}
-          disabled
+          description="Charges the BRDRS Wallet of members who turn it on in the BRDRS app"
+          checked={values.autoCharge}
+          onChange={(on) => setValue("autoCharge", on)}
         />
         <ToggleRow
           label="Automatic reminders"
-          description="Coming soon: 3 days before, on the due date, then until paid"
-          checked={false}
-          disabled
+          description="3 days before each due date, on the day, then every 3 days until paid"
+          checked={values.autoReminders}
+          onChange={(on) => setValue("autoReminders", on)}
         />
       </div>
     </>

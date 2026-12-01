@@ -223,6 +223,10 @@ export interface WalletSettings {
   mode: ContributionMode;
   /** The most a co-organizer can spend from it at once; null for no limit. */
   coOrganizerSpendLimit: number | null;
+  /** Members who opt in, in the BRDRS app, are charged on due dates. */
+  autoCharge: boolean;
+  /** Reminders 3 days before each due date, on it, then every 3 days. */
+  autoReminders: boolean;
 }
 
 export type SplitMethod = "even" | "custom" | "by-room";

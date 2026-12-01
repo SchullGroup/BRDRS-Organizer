@@ -124,7 +124,8 @@ export const planSchema = (trip: Trip) =>
 /* ---------- Polls ---------- */
 
 export const MIN_OPTIONS = 2;
-export const MAX_OPTIONS = 6;
+/** The most the backend lets a poll have. */
+export const MAX_OPTIONS = 8;
 
 export interface PollOptionValues {
   /** For React keys only. */

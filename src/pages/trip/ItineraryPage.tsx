@@ -30,6 +30,7 @@ import {
   plural,
 } from "@/lib/format";
 import { timeLabel, tripDays } from "@/lib/itinerary";
+import { MAX_OPTIONS } from "@/lib/schemas/itinerary";
 import {
   bookingStats,
   isLockable,
@@ -742,9 +743,6 @@ function noClearWinner(leaders: PollOption[]) {
   return null;
 }
 
-/** The most options the backend lets a poll have. */
-const MAX_POLL_OPTIONS = 8;
-
 const PollCard = ({
   trip,
   poll,
@@ -765,7 +763,7 @@ const PollCard = ({
     isOpen &&
     canDelete &&
     !poll.votingEnded &&
-    poll.options.length < MAX_POLL_OPTIONS;
+    poll.options.length < MAX_OPTIONS;
   const topVotes = Math.max(...poll.options.map((o) => o.votes));
   const leaders = topVotes
     ? poll.options.filter((o) => o.votes === topVotes)
