@@ -25,6 +25,7 @@ import {
   PLAN_CATEGORIES,
   planSchema,
   type PlanFormValues,
+  type PlanGoing,
 } from "@/lib/schemas/itinerary";
 import { useTrips } from "@/stores/trips-context";
 import type { Plan, PlanCategory, Trip } from "@/types/trip";
@@ -80,17 +81,23 @@ export const PlanDialog = ({
 /** At most two decimals, as typed: a fixed price shared out may have more. */
 const amountText = (amount: number) => String(Math.round(amount * 100) / 100);
 
+/** Everyone going on the trip is going to it, as far as the count says. */
+const everyoneOn = (trip: Trip, plan: Plan) =>
+  plan.going === goingMembers(trip).length;
+
 function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
+  const everyone = goingMembers(trip).map((m) => m.id);
   if (plan) {
+    const all = everyoneOn(trip, plan);
     return {
       title: plan.title,
       category: plan.category,
       date: plan.date,
       time: plan.time ?? "",
       pricePerPerson: amountText(plan.pricePerPerson),
-      // Who's going is changed per person, so it isn't edited here.
-      everyone: true,
-      memberIds: [],
+      // The backend says how many are going, not who, unless it's everyone.
+      going: all ? "everyone" : "unchanged",
+      memberIds: all ? everyone : [],
     };
   }
   return {
@@ -99,8 +106,8 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
     date: tripDays(trip).includes(day) ? day : (daysAhead(trip)[0] ?? ""),
     time: "10:00",
     pricePerPerson: "",
-    everyone: true,
-    memberIds: goingMembers(trip).map((m) => m.id),
+    going: "everyone",
+    memberIds: everyone,
   };
 }
 
@@ -124,11 +131,12 @@ const PlanForm = ({
   );
   const going = goingMembers(trip);
   const money = (amount: number) => formatMoney(amount, trip.currency);
-  const people = plan
-    ? plan.going
-    : values.everyone
-      ? going.length
-      : values.memberIds.length;
+  const people =
+    values.going === "unchanged" && plan
+      ? plan.going
+      : values.going === "everyone"
+        ? going.length
+        : values.memberIds.length;
   const price = parseAmount(values.pricePerPerson);
   const total = Number.isNaN(price) ? null : price * people;
   // Only co-organizers need approval, for plans that cost more in all.
@@ -146,8 +154,7 @@ const PlanForm = ({
       : offered;
 
   const submit = async () => {
-    // Editing leaves who's going as it is, so nobody is needed for it.
-    const data = validate(planSchema(trip, { keepGoing: !!plan }));
+    const data = validate(planSchema(trip));
     if (!data) return;
     const done = await run(
       () => (plan ? updatePlan(trip.id, plan, data) : addPlan(trip.id, data)),
@@ -255,27 +262,26 @@ const PlanForm = ({
         </Field>
       </div>
 
-      {!plan && (
-        <>
-          <WhosGoing
-            trip={trip}
-            everyone={values.everyone}
-            memberIds={values.memberIds}
-            error={errors.memberIds}
-            onEveryone={(everyone) => setValue("everyone", everyone)}
-            onMembers={(ids) => setValue("memberIds", ids)}
-          />
+      <WhosGoing
+        trip={trip}
+        plan={plan}
+        going={values.going}
+        memberIds={values.memberIds}
+        error={errors.memberIds}
+        onGoing={(next) => setValue("going", next)}
+        onMembers={(ids) => setValue("memberIds", ids)}
+      />
 
-          {/* The backend can't add a plan as locked without charging for it. */}
-          <div className="rounded-xl border border-slate-200 p-4">
-            <ToggleRow
-              label="Already booked"
-              description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
-              checked={false}
-              disabled
-            />
-          </div>
-        </>
+      {!plan && (
+        // The backend can't add a plan as locked without charging for it.
+        <div className="rounded-xl border border-slate-200 p-4">
+          <ToggleRow
+            label="Already booked"
+            description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
+            checked={false}
+            disabled
+          />
+        </div>
       )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
@@ -307,20 +313,37 @@ const PlanForm = ({
 
 const WhosGoing = ({
   trip,
-  everyone,
+  plan,
+  going: choice,
   memberIds,
   error,
-  onEveryone,
+  onGoing,
   onMembers,
 }: {
   trip: Trip;
-  everyone: boolean;
+  /** The plan being edited. */
+  plan?: Plan;
+  going: PlanGoing;
   memberIds: string[];
   error?: string;
-  onEveryone: (everyone: boolean) => void;
+  onGoing: (going: PlanGoing) => void;
   onMembers: (ids: string[]) => void;
 }) => {
   const going = goingMembers(trip);
+  // Who's on it now is only known when it's everyone.
+  const unknown = !!plan && !everyoneOn(trip, plan);
+  const options: { value: PlanGoing; label: string }[] = [
+    ...(unknown
+      ? [
+          {
+            value: "unchanged" as const,
+            label: `As it is (${plan.going} of ${going.length})`,
+          },
+        ]
+      : []),
+    { value: "everyone", label: `Everyone going (${going.length})` },
+    { value: "some", label: "Only some people" },
+  ];
   return (
     <fieldset
       aria-describedby={error ? "plan-going-error" : undefined}
@@ -329,15 +352,18 @@ const WhosGoing = ({
       <legend className="mb-1.5 text-sm text-slate-700">Who's going</legend>
       <SegmentedTabs
         label="Who's going"
-        options={[
-          { value: "everyone", label: `Everyone going (${going.length})` },
-          { value: "some", label: "Only some people" },
-        ]}
-        value={everyone ? "everyone" : "some"}
-        onChange={(value) => onEveryone(value === "everyone")}
+        options={options}
+        value={choice}
+        onChange={onGoing}
         className="self-start"
       />
-      {!everyone &&
+      {unknown && choice === "some" && (
+        <p className="text-xs text-slate-500">
+          BRDRS shows how many are going, not who, so tick everyone who's going
+          to it.
+        </p>
+      )}
+      {choice === "some" &&
         (going.length ? (
           <ul
             data-field="memberIds"

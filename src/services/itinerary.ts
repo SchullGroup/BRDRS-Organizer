@@ -509,7 +509,7 @@ export const itineraryService = {
 
   /**
    * Sends only what changed. A new price makes it a price per person, as the
-   * form asks for one. Who's going is set per person, so it isn't sent.
+   * form asks for one. Who's going is set per person, with setAttendance.
    */
   updatePlan: async (tripId: string, plan: Plan, input: PlanInput) => {
     const changes: Record<string, unknown> = {};
@@ -525,6 +525,16 @@ export const itineraryService = {
     }
     if (!Object.keys(changes).length) return;
     await api.patch(planUrl(tripId, plan.id), changes);
+  },
+
+  /** Whether one member is going to a plan. Locked plans can't change. */
+  setAttendance: async (
+    tripId: string,
+    planId: string,
+    memberId: string,
+    going: boolean,
+  ) => {
+    await api.put(planUrl(tripId, planId, "/attendance"), { going, memberId });
   },
 
   /** Removing a plan in a poll deletes the poll too. Locked plans can't be. */
@@ -554,6 +564,22 @@ export const itineraryService = {
         category,
       })),
       autoAddWinner: input.autoAddWinner,
+    });
+  },
+
+  /**
+   * Adds a choice to an open poll. Its plan's title and price range follow.
+   * Fails with a 409 when the poll already has it.
+   */
+  addPollOption: async (
+    tripId: string,
+    pollId: string,
+    option: { label: string; pricePerPerson?: number; category?: PlanCategory },
+  ) => {
+    await api.post(pollUrl(tripId, pollId, "/options"), {
+      label: option.label,
+      priceFrom: option.pricePerPerson ?? null,
+      category: option.category && BACKEND_CATEGORIES[option.category],
     });
   },
 
