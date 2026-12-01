@@ -127,7 +127,15 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
         )}
       </div>
 
-      {split.receipt && <ReceiptLink receipt={split.receipt} />}
+      {split.receipt ? (
+        <ReceiptLink receipt={split.receipt} />
+      ) : (
+        // BRDRS can't add one to a split that's already made.
+        <p className="flex items-center gap-2 text-sm text-slate-500">
+          <Paperclip aria-hidden className="size-4 shrink-0 text-slate-400" />
+          No receipt. It can only be added when a split is made.
+        </p>
+      )}
 
       <FormAlert message={error} />
       <p role="status" className="sr-only">

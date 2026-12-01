@@ -30,6 +30,7 @@ import {
   memberShare,
   tripStats,
 } from "@/lib/trip-stats";
+import { ApiError } from "@/services/api/client";
 import type { AuthUser } from "@/services/session";
 import { useAuth } from "@/stores/auth-context";
 import { useTrips } from "@/stores/trips-context";
@@ -46,6 +47,7 @@ import {
 import {
   initialValues,
   sameValues,
+  savedWallet,
   type SetupStart,
 } from "./wallet/wallet-form";
 import { WalletSetupDialog } from "./wallet/WalletSetupDialog";
@@ -175,8 +177,10 @@ const WalletForm = ({
   notice: string;
   onSaved: (notice: string) => void;
 }) => {
-  const { saveWallet } = useTrips();
+  const { saveWallet, pauseAutoCharge } = useTrips();
   const { pending, error, run } = useAction();
+  const pausing = useAction();
+  const [pauseNotice, setPauseNotice] = useState("");
   const latest = initialValues(trip);
   const [base, setBase] = useState(latest);
   const { values, errors, setValue, setValues, validate } =
@@ -190,6 +194,30 @@ const WalletForm = ({
 
   const locked = lockedReason(trip);
   const dirty = !sameValues(values, latest);
+  const paused = !!trip.wallet?.autoChargePaused;
+  // Pausing only matters while auto-charge is on.
+  const canPause = !!trip.wallet?.autoCharge && !locked;
+
+  /** Saves straight away, leaving any edits on the page unsaved. */
+  const togglePause = async () => {
+    setPauseNotice("");
+    const done = await pausing.run(
+      async () => {
+        const saved = savedWallet(trip);
+        if ("problem" in saved) {
+          throw new ApiError(
+            `Fix the wallet and save it first. ${saved.problem}`,
+            400,
+          );
+        }
+        await pauseAutoCharge(trip, saved.input, !paused);
+      },
+      `We couldn't ${paused ? "resume" : "pause"} auto-charge. Try again.`,
+    );
+    if (done) {
+      setPauseNotice(paused ? "Auto-charge resumed" : "Auto-charge paused");
+    }
+  };
 
   const submit = async () => {
     const data = validate(walletSchema(trip));
@@ -210,10 +238,22 @@ const WalletForm = ({
           <>
             <span
               role="status"
-              className={notice ? "text-sm text-green-700" : "sr-only"}
+              className={
+                notice || pauseNotice ? "text-sm text-green-700" : "sr-only"
+              }
             >
-              {notice}
+              {notice || pauseNotice}
             </span>
+            {canPause && (
+              <Button
+                type="button"
+                variant="outline"
+                isLoading={pausing.pending}
+                onClick={() => void togglePause()}
+              >
+                {paused ? "Resume auto-charge" : "Pause auto-charge"}
+              </Button>
+            )}
             <Button
               type="submit"
               form="wallet-form"
@@ -227,6 +267,13 @@ const WalletForm = ({
       />
 
       <FrozenNotice trip={trip} />
+      {paused && trip.wallet?.autoCharge && (
+        <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+          Auto-charge is paused. Nobody is charged on due dates until it's
+          resumed, and who turned it on stays as it is.
+        </p>
+      )}
+      <FormAlert message={pausing.error} />
       {locked && (
         <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
           {locked}

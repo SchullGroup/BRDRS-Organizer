@@ -341,8 +341,14 @@ const Review = ({
             value={`${money(amountOf(row.amount))} · ${row.dueDate ? formatShortDate(row.dueDate) : "—"}`}
           />
         ))}
-        <ReviewRow label="Auto-charge" value="Off · coming soon" />
-        <ReviewRow label="Automatic reminders" value="Off · coming soon" />
+        <ReviewRow
+          label="Auto-charge"
+          value={values.autoCharge ? "On, for members who turn it on" : "Off"}
+        />
+        <ReviewRow
+          label="Automatic reminders"
+          value={values.autoReminders ? "On" : "Off"}
+        />
       </ReviewSection>
 
       <ReviewSection title="Spending rules">
