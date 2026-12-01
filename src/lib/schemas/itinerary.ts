@@ -1,0 +1,233 @@
+import { z } from "zod";
+import type { PlanCategory, PollKind, Trip } from "@/types/trip";
+import {
+  formatShortDate,
+  parseAmount,
+  startOfToday,
+  toISODate,
+} from "../format";
+import { tripDays } from "../itinerary";
+
+/** The kinds of plan the forms offer. */
+export const PLAN_CATEGORIES = [
+  "Experience",
+  "Food",
+  "Nightlife",
+  "Transport",
+  "Stay",
+] as const satisfies readonly PlanCategory[];
+
+/** What Add plan saves. */
+export interface PlanInput {
+  title: string;
+  category: PlanCategory;
+  /** YYYY-MM-DD, and which day of the trip that is, from 1. */
+  date: string;
+  day: number;
+  /** "HH:MM", or null for all day. */
+  time: string | null;
+  pricePerPerson: number;
+  /** Only these people; null for everyone going. */
+  memberIds: string[] | null;
+}
+
+export interface PlanFormValues {
+  title: string;
+  category: PlanCategory;
+  /** A day of the trip, YYYY-MM-DD. */
+  date: string;
+  /** 24-hour "HH:MM", or empty for all day. */
+  time: string;
+  /** As typed, without grouping; the input adds it. */
+  pricePerPerson: string;
+  /** Everyone who's going, or only `memberIds`. */
+  everyone: boolean;
+  memberIds: string[];
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const onTrip = (trip: Trip) => {
+  const days = tripDays(trip);
+  return z
+    .string()
+    .refine((day) => days.includes(day), "Choose a day of the trip");
+};
+
+/** Members going on the trip, who plans are for. */
+export const goingMembers = (trip: Trip) =>
+  trip.members.filter((m) => m.rsvp === "going");
+
+/**
+ * `keepGoing` is for editing, which leaves who's going as it is.
+ */
+export const planSchema = (trip: Trip, { keepGoing = false } = {}) =>
+  z
+    .object({
+      title: z
+        .string()
+        .trim()
+        .min(1, "Say what the plan is, like “Beach day”")
+        .max(80, "Keep it under 80 characters"),
+      // Chips offer the form's kinds, and an imported plan keeps its own.
+      category: z.custom<PlanCategory>((v) => typeof v === "string"),
+      date: onTrip(trip),
+      time: z
+        .string()
+        .refine((time) => !time || TIME.test(time), "Choose a time"),
+      pricePerPerson: z
+        .string()
+        .min(1, "Enter the price per person, or 0 if it's free")
+        .transform(parseAmount)
+        .pipe(z.number({ error: "Enter numbers only" }).min(0)),
+      everyone: z.boolean(),
+      memberIds: z.array(z.string()),
+    })
+    .transform((values, ctx): PlanInput => {
+      const going = values.everyone
+        ? goingMembers(trip).length
+        : values.memberIds.length;
+      if (!going && !keepGoing) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["memberIds"],
+          message: values.everyone
+            ? "Nobody has said they're going yet. Pick people instead."
+            : "Pick at least one person",
+        });
+        return z.NEVER;
+      }
+      return {
+        title: values.title,
+        category: values.category,
+        date: values.date,
+        day: tripDays(trip).indexOf(values.date) + 1,
+        time: values.time || null,
+        pricePerPerson: values.pricePerPerson,
+        memberIds: values.everyone ? null : values.memberIds,
+      };
+    });
+
+/* ---------- Polls ---------- */
+
+export const MIN_OPTIONS = 2;
+export const MAX_OPTIONS = 6;
+
+export interface PollOptionValues {
+  /** For React keys only. */
+  key: string;
+  /** A name, or for dates, YYYY-MM-DD. */
+  label: string;
+  /** As typed; places only, and optional. */
+  price: string;
+}
+
+export interface PollFormValues {
+  question: string;
+  kind: PollKind;
+  options: PollOptionValues[];
+  /** Add the top choice when voting closes, or close it yourself. */
+  addWinner: boolean;
+  /** Places only. */
+  category: PlanCategory;
+  /** The day whose plan it decides, YYYY-MM-DD. */
+  date: string;
+  /** Places only. */
+  time: string;
+  closesOn: string;
+}
+
+/** What Start a poll saves. */
+export interface PollInput {
+  question: string;
+  kind: PollKind;
+  /** YYYY-MM-DD, and which day of the trip that is, from 1. */
+  date: string;
+  day: number;
+  /** When the winning place is; others have none. */
+  time?: string;
+  category: PlanCategory;
+  closesOn: string;
+  options: { label: string; pricePerPerson?: number }[];
+  autoAddWinner: boolean;
+}
+
+export const pollSchema = (trip: Trip) =>
+  z
+    .object({
+      question: z
+        .string()
+        .trim()
+        .min(3, "Ask the group a question")
+        .max(120, "Keep it under 120 characters"),
+      kind: z.enum(["places", "dates", "other"]),
+      options: z.array(
+        z.object({
+          key: z.string(),
+          label: z.string().trim(),
+          price: z.string(),
+        }),
+      ),
+      addWinner: z.boolean(),
+      category: z.enum(PLAN_CATEGORIES),
+      date: z.string(),
+      time: z.string(),
+      closesOn: z.iso.date({ error: "Choose when voting closes" }),
+    })
+    .transform((values, ctx): PollInput => {
+      const issue = (path: keyof PollFormValues, message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
+      const places = values.kind === "places";
+      const days = tripDays(trip);
+
+      const filled = values.options.filter((o) => o.label);
+      const labels = filled.map((o) =>
+        values.kind === "dates" ? formatShortDate(o.label) : o.label,
+      );
+      const prices = filled.map((o) =>
+        places && o.price ? parseAmount(o.price) : undefined,
+      );
+      if (filled.length < MIN_OPTIONS) {
+        issue("options", `Add at least ${MIN_OPTIONS} options`);
+      } else if (filled.length < values.options.length) {
+        issue("options", "Fill in every option, or remove the empty ones");
+      } else if (labels.some((l) => l.length > 60)) {
+        issue("options", "Keep each option under 60 characters");
+      } else if (
+        new Set(labels.map((l) => l.toLowerCase())).size < labels.length
+      ) {
+        issue("options", "Two options are the same");
+      } else if (prices.some((p) => Number.isNaN(p))) {
+        issue("options", "Enter prices in numbers only");
+      }
+
+      // Every poll holds a place on the itinerary, which the winner fills.
+      const date = values.date;
+      if (!days.includes(date)) issue("date", "Choose a day of the trip");
+      if (places && !TIME.test(values.time)) issue("time", "Choose a time");
+
+      const today = toISODate(startOfToday());
+      if (values.closesOn < today) {
+        issue("closesOn", "Choose today or a later date");
+      } else if (date && values.closesOn > date) {
+        issue(
+          "closesOn",
+          `Close voting by ${formatShortDate(date)}, the day it's for`,
+        );
+      }
+
+      return {
+        question: values.question,
+        kind: values.kind,
+        date,
+        day: days.indexOf(date) + 1,
+        time: places ? values.time : undefined,
+        category: places ? values.category : "Other",
+        closesOn: values.closesOn,
+        options: labels.map((label, i) => ({
+          label,
+          pricePerPerson: prices[i],
+        })),
+        autoAddWinner: values.addWinner,
+      };
+    });
