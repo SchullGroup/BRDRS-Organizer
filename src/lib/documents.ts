@@ -83,12 +83,30 @@ export const fileLink = (doc: TripDocument) =>
 export const uploaderName = (doc: TripDocument) =>
   doc.uploadedBy === null ? "Someone who left" : shortName(doc.uploadedBy);
 
+/** Only people going are asked for documents, as the backend's status says. */
+export const canBeAsked = (member: Member) =>
+  member.rsvp === "going" && !member.isYou;
+
+/** Why someone missing a document can't be asked for it, if they can't. */
+export function cantAskReason(member: Member) {
+  if (member.isYou) return "That's you";
+  if (!member.hasAccount) return "Hasn't joined";
+  if (member.rsvp !== "going") return "Not going yet";
+  return null;
+}
+
+/** What a document request says unless it's changed. */
+export const docRequestMessage = (uploadBy: boolean) =>
+  uploadBy
+    ? "Hi {first name}, please upload your {documents} by {date} so we can finish check-in details."
+    : "Hi {first name}, please upload your {documents} so we can finish check-in details.";
+
 export interface RequirementProgress {
   docType: string;
   label: string;
   uploaded: Member[];
   missing: Member[];
-  /** Those missing it who can be asked: not you, or anyone yet to join. */
+  /** Those missing it who can be asked: people going, besides you. */
   canAsk: Member[];
   total: number;
 }
@@ -105,7 +123,7 @@ function progressOf(
     label: docLabel(docType),
     uploaded: pick(uploaded),
     missing: missingMembers,
-    canAsk: missingMembers.filter((m) => m.hasAccount && !m.isYou),
+    canAsk: missingMembers.filter(canBeAsked),
     total: uploaded.length + missing.length,
   };
 }

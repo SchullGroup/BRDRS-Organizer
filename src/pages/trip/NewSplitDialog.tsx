@@ -18,6 +18,8 @@ import {
   listNames,
   parseAmount,
   sameAmount,
+  startOfToday,
+  toISODate,
 } from "@/lib/format";
 import { evenShares, payBackLabel } from "@/lib/ledger";
 import {
@@ -76,6 +78,7 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     method: trip.ledger.defaultMethod === "custom" ? "custom" : "even",
     memberIds: going.map((m) => m.id),
     custom: {},
+    spentOn: toISODate(startOfToday()),
     receipt: null,
   });
 
@@ -129,7 +132,7 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       async () =>
         createSplit(trip.id, {
           ...data,
-          receiptUrl: values.receipt
+          receiptKey: values.receipt
             ? await uploadReceipt(values.receipt)
             : undefined,
         }),
@@ -148,19 +151,34 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       className="mt-5 flex flex-col gap-5"
     >
       <FormAlert message={error} />
-      <Field label="What was it for" error={errors.title}>
-        {(control) => (
-          <input
-            {...control}
-            data-field="title"
-            placeholder="Snacks & drinks run"
-            value={values.title}
-            maxLength={60}
-            onChange={(e) => setValue("title", e.target.value)}
-            className={inputClass}
-          />
-        )}
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
+        <Field label="What was it for" error={errors.title}>
+          {(control) => (
+            <input
+              {...control}
+              data-field="title"
+              placeholder="Snacks & drinks run"
+              value={values.title}
+              maxLength={60}
+              onChange={(e) => setValue("title", e.target.value)}
+              className={inputClass}
+            />
+          )}
+        </Field>
+        <Field label="Date" error={errors.spentOn}>
+          {(control) => (
+            <input
+              {...control}
+              data-field="spentOn"
+              type="date"
+              max={toISODate(startOfToday())}
+              value={values.spentOn}
+              onChange={(e) => setValue("spentOn", e.target.value)}
+              className={inputClass}
+            />
+          )}
+        </Field>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Amount" error={errors.amount}>

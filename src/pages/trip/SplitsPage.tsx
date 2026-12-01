@@ -18,12 +18,12 @@ import {
   formatMoney,
   formatShortDate,
   formatSignedMoney,
-  localDay,
   plural,
 } from "@/lib/format";
 import {
   memberBalance,
   payerLabel,
+  splitDay,
   splitMethodLabel,
   splitProgress,
 } from "@/lib/ledger";
@@ -140,7 +140,7 @@ function ledgerCsv(trip: Trip, walletCsv: string) {
     ...trip.splits.map((s) => {
       const progress = splitProgress(s);
       return [
-        localDay(s.createdAt),
+        splitDay(s),
         s.title,
         s.amount,
         s.fromWallet

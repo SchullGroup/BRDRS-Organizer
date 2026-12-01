@@ -109,7 +109,7 @@ export const ReceiptPicker = ({
             Add receipt
           </span>
           <span id={hintId} className="block text-xs text-slate-500">
-            Photo or PDF, up to 10 MB. Anyone with its link can open it.
+            Photo or PDF, up to 10 MB. Only people on the trip can open it.
           </span>
         </span>
       </button>

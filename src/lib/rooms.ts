@@ -3,21 +3,39 @@ import { parseISODate } from "./format";
 
 const DAY_MS = 86_400_000;
 
-/** Nights between the trip's start and end dates. A day trip counts as one. */
-export function tripNights(trip: Trip) {
-  if (!trip.startDate || !trip.endDate) return 1;
-  return Math.max(
+/** Nights from one day to another, YYYY-MM-DD. A day trip counts as one. */
+export const nightsBetween = (from: string, to: string) =>
+  Math.max(
     1,
     Math.round(
-      (parseISODate(trip.endDate).getTime() -
-        parseISODate(trip.startDate).getTime()) /
-        DAY_MS,
+      (parseISODate(to).getTime() - parseISODate(from).getTime()) / DAY_MS,
     ),
   );
+
+/** Nights between the trip's start and end dates. */
+export function tripNights(trip: Trip) {
+  if (!trip.startDate || !trip.endDate) return 1;
+  return nightsBetween(trip.startDate, trip.endDate);
+}
+
+/** A stay that isn't the whole trip, if the room has one. */
+export const ownStay = (trip: Trip, room: Room) =>
+  room.checkIn &&
+  room.checkOut &&
+  (room.checkIn !== trip.startDate || room.checkOut !== trip.endDate)
+    ? { checkIn: room.checkIn, checkOut: room.checkOut }
+    : null;
+
+/** Nights in the room: its own stay, or the whole trip. */
+export function roomNights(trip: Trip, room: Room) {
+  if (room.checkIn && room.checkOut) {
+    return nightsBetween(room.checkIn, room.checkOut);
+  }
+  return tripNights(trip);
 }
 
 export const roomTotal = (trip: Trip, room: Room) =>
-  room.pricePerNight * tripNights(trip);
+  room.pricePerNight * roomNights(trip, room);
 
 /** What each person in the room pays; the whole room when it's empty. */
 export const roomCostEach = (trip: Trip, room: Room) =>

@@ -92,6 +92,7 @@ export function initialValues(
         amount: String(i.amount),
         dueDate: i.dueDate,
       })),
+      spendLimit: spendLimitText(trip),
     };
   }
 
@@ -102,8 +103,14 @@ export function initialValues(
     shares: shares(perPerson),
     required,
     schedule: perPerson ? suggestedSchedule(trip, perPerson) : [blankRow()],
+    spendLimit: spendLimitText(trip),
   };
 }
+
+const spendLimitText = (trip: Trip) => {
+  const limit = trip.wallet?.coOrganizerSpendLimit;
+  return limit === null || limit === undefined ? "" : String(Math.round(limit));
+};
 
 /** Whether the form would save the same thing. Row ids aren't part of it. */
 export function sameValues(a: WalletFormValues, b: WalletFormValues) {

@@ -31,6 +31,7 @@ const PARTS = Object.keys(LOADERS) as Part[];
 type LogisticsActions = Pick<
   TripsContextValue,
   | "saveRoom"
+  | "roomOptions"
   | "deleteRoom"
   | "assignRoom"
   | "setRoomSplit"
@@ -217,6 +218,7 @@ export function useLogistics({
         ),
 
       documentLink: documentsService.link,
+      roomOptions: roomsService.options,
 
       setDocVisibility: (tripId, doc, visibleTo) => {
         const set =
@@ -249,49 +251,43 @@ export function useLogistics({
           documentsService.dismissReport(tripId, docId),
         ),
 
-      requestDocuments: async (trip, requests) => {
-        // One request for each type; a failed one doesn't stop the others.
-        const types = [...new Set(requests.map((r) => r.docType))];
-        const results = await Promise.allSettled(
-          types.map((docType) =>
-            documentsService.request(
-              trip.id,
-              docType,
-              requests
-                .filter((r) => r.docType === docType)
-                .map((r) => r.memberId),
-            ),
-          ),
-        );
-        const sent = types.filter((_, i) => {
-          const result = results[i];
-          return result.status === "fulfilled" && result.value > 0;
-        });
-
-        if (sent.length) {
-          const at = new Date().toISOString();
-          const asked = requests.filter((r) => sent.includes(r.docType));
-          const people = [...new Set(asked.map((r) => r.memberId))];
-          const only = trip.members.find((m) => m.id === people[0]);
-          const who =
-            people.length === 1 && only
-              ? shortName(only.name)
-              : plural(people.length, "person", "people");
-          const what = sent.map((t) => docLabel(t).toLowerCase()).join(" and ");
-          updateTrip(trip.id, (t) => ({
-            ...t,
-            docRequests: [
-              ...t.docRequests,
-              ...asked.map((r) => ({ ...r, at })),
-            ],
-          }));
-          noteActivity(trip.id, `asked ${who} for their ${what}`);
+      requestDocuments: async (trip, input) => {
+        try {
+          await documentsService.request(trip.id, input);
+        } finally {
+          // Someone may have uploaded one since the page loaded.
+          void reload(trip.id, "documents");
         }
-        // Someone may have uploaded one since the page loaded.
-        void reload(trip.id, "documents");
-
-        const failed = results.find((r) => r.status === "rejected");
-        if (failed) throw failed.reason;
+        // Who was asked for what: only what each person was missing.
+        const at = new Date().toISOString();
+        const asked = trip.requirements
+          .filter((r) => input.docTypes.includes(r.docType))
+          .flatMap((r) =>
+            r.missing
+              .filter((id) => input.memberIds.includes(id))
+              .map((memberId) => ({ docType: r.docType, memberId, at })),
+          );
+        updateTrip(trip.id, (t) => ({
+          ...t,
+          docRequests: [...t.docRequests, ...asked],
+        }));
+        const people = [...new Set(asked.map((r) => r.memberId))];
+        const only = trip.members.find((m) => m.id === people[0]);
+        const who =
+          people.length === 1 && only
+            ? shortName(only.name)
+            : plural(
+                people.length || input.memberIds.length,
+                "person",
+                "people",
+              );
+        const what = input.docTypes
+          .map((t) => docLabel(t).toLowerCase())
+          .join(" and ");
+        const repeat = input.repeatEveryDays
+          ? `, asking again every ${plural(input.repeatEveryDays, "day")}`
+          : "";
+        noteActivity(trip.id, `asked ${who} for their ${what}${repeat}`);
       },
 
       addChecklistItem: (tripId, input) =>

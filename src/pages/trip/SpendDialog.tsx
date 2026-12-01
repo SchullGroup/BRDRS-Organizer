@@ -78,7 +78,7 @@ const SpendForm = ({
         recordSpend(trip.id, {
           description: data.description,
           amount: data.amount,
-          receiptUrl: data.receipt
+          receiptKey: data.receipt
             ? await uploadReceipt(data.receipt)
             : undefined,
         }),

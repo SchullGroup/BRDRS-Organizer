@@ -1,20 +1,35 @@
 import { useState } from "react";
 import { Check, Send } from "lucide-react";
-import { Chip } from "@/components/form/Field";
+import { Chip, Field, inputClass } from "@/components/form/Field";
+import { Select } from "@/components/form/Select";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
+import { Switch } from "@/components/ui/Switch";
 import { useAction } from "@/hooks/useAction";
 import {
+  cantAskReason,
+  docRequestMessage,
   lastAsked,
   requirementProgress,
   type RequirementProgress,
 } from "@/lib/documents";
-import { firstName, plural } from "@/lib/format";
+import { firstName, plural, startOfToday, toISODate } from "@/lib/format";
+import { REPEAT_DAYS } from "@/lib/schemas/members";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
-import type { Member, Trip } from "@/types/trip";
+import type { Member, ReminderChannel, Trip } from "@/types/trip";
+
+const CHANNELS = [
+  { value: "push", label: "In-app push" },
+  { value: "email", label: "Email" },
+  { value: "sms", label: "SMS" },
+] as const;
+
+/** The most types one request can ask for. */
+const MAX_TYPES = 10;
+const MAX_MESSAGE = 500;
 
 interface RequestDocsDialogProps {
   trip: Trip;
@@ -58,13 +73,18 @@ const STATUS_TEXT: Record<Status, { label: string; tone: string }> = {
   none: { label: "—", tone: "text-slate-400" },
 };
 
+const toggle = <T,>(list: T[], value: T) =>
+  list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+
 const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const { requestDocuments } = useTrips();
   const { pending, error, run } = useAction();
   const progress = requirementProgress(trip);
   const gaps = progress.filter((p) => p.canAsk.length > 0);
   const complete = progress.every((p) => !p.missing.length);
-  const [chosen, setChosen] = useState(gaps.map((g) => g.docType));
+  const [chosen, setChosen] = useState(
+    gaps.slice(0, MAX_TYPES).map((g) => g.docType),
+  );
   const picked = gaps.filter((g) => chosen.includes(g.docType));
 
   /** Who can be asked for at least one of the documents picked. */
@@ -84,19 +104,40 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const asking = people.filter((m) => askable(m) && selected.includes(m.id));
   const others = people.filter((m) => askable(m) && !selected.includes(m.id));
 
-  const requests = picked.flatMap((g) =>
-    g.canAsk
-      .filter((m) => asking.some((a) => a.id === m.id))
-      .map((m) => ({ docType: g.docType, memberId: m.id })),
-  );
-
-  const toggle = <T,>(list: T[], value: T) =>
-    list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+  const [uploadBy, setUploadBy] = useState("");
+  const [channels, setChannels] = useState<ReminderChannel[]>(["push"]);
+  /** Null until it's edited, so it follows whether there's a date. */
+  const [message, setMessage] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState(false);
+  const [everyDays, setEveryDays] = useState("3");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const text = message ?? docRequestMessage(!!uploadBy);
+  const clearError = (key: string) =>
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  const today = toISODate(startOfToday());
 
   const submit = async () => {
+    const next: Record<string, string> = {};
+    if (uploadBy && uploadBy < today) next.uploadBy = "Choose today or later";
+    if (!channels.length) next.channels = "Choose at least one way to send it";
+    if (!text.trim()) next.message = "Write a message";
+    setErrors(next);
+    if (Object.keys(next).length) return;
     const done = await run(
-      () => requestDocuments(trip, requests),
-      "We couldn't send every request. Try again.",
+      () =>
+        requestDocuments(trip, {
+          docTypes: picked.map((g) => g.docType),
+          memberIds: asking.map((m) => m.id),
+          uploadBy: uploadBy || undefined,
+          channels,
+          message: text.trim(),
+          repeatEveryDays: repeat ? Number(everyDays) : null,
+        }),
+      "We couldn't send the request. Try again.",
     );
     if (done) onDone();
   };
@@ -109,7 +150,7 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             ? "Nothing's required yet. Pick documents under “Required from every member” first."
             : complete
               ? "Everyone has uploaded every required document."
-              : "There's no one to ask: people who haven't joined yet can't be notified."}
+              : "There's no one to ask yet: people are asked once they're going."}
         </p>
         <div className="flex justify-end">
           <Button onClick={onDone}>Done</Button>
@@ -127,6 +168,7 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
 
   return (
     <form
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -146,6 +188,7 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
               <Chip
                 key={gap.docType}
                 selected={on}
+                disabled={!on && chosen.length >= MAX_TYPES}
                 onClick={() => setChosen((list) => toggle(list, gap.docType))}
               >
                 <span className="flex items-center gap-1.5">
@@ -175,15 +218,11 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             </button>
           )}
         </div>
-        <ul className="flex max-h-72 flex-col divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
+        <ul className="flex max-h-64 flex-col divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
           {people.map((member) => {
             const id = `ask-${member.id}`;
             const can = askable(member);
-            const why = member.isYou
-              ? "That's you"
-              : !member.hasAccount
-                ? "Hasn't joined yet, so can't be notified"
-                : undefined;
+            const why = can ? null : cantAskReason(member);
             return (
               <li
                 key={member.id}
@@ -214,7 +253,11 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
                     {member.isYou ? `${member.name} (you)` : member.name}
                   </span>
                   {why && (
-                    <span className="block text-xs text-slate-500">{why}</span>
+                    <span className="block text-xs text-slate-500">
+                      {why === "Not going yet"
+                        ? "Can be asked once they're going"
+                        : why}
+                    </span>
                   )}
                 </label>
                 <dl className="flex shrink-0 flex-col items-end gap-0.5 text-xs sm:flex-row sm:gap-3">
@@ -234,10 +277,108 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         </ul>
       </fieldset>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p className="mr-auto text-xs text-slate-500">
-          They get a notification in the BRDRS app
-        </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Upload by (optional)"
+          error={errors.uploadBy}
+          hint={uploadBy ? undefined : "Leave empty for no date"}
+        >
+          {(control) => (
+            <input
+              {...control}
+              type="date"
+              min={today}
+              value={uploadBy}
+              onChange={(e) => {
+                setUploadBy(e.target.value);
+                clearError("uploadBy");
+              }}
+              className={inputClass}
+            />
+          )}
+        </Field>
+        <Field group label="Send via" error={errors.channels}>
+          {() => (
+            <div className="flex flex-wrap gap-2">
+              {CHANNELS.map((channel) => (
+                <Chip
+                  key={channel.value}
+                  selected={channels.includes(channel.value)}
+                  onClick={() => {
+                    setChannels((list) => toggle(list, channel.value));
+                    clearError("channels");
+                  }}
+                >
+                  {channel.label}
+                </Chip>
+              ))}
+            </div>
+          )}
+        </Field>
+      </div>
+
+      <Field
+        label="Message"
+        error={errors.message}
+        hint={
+          uploadBy
+            ? "{documents} becomes what each person is still missing, and {date} the upload-by date."
+            : "{documents} becomes what each person is still missing."
+        }
+      >
+        {(control) => (
+          <textarea
+            {...control}
+            rows={3}
+            maxLength={MAX_MESSAGE}
+            value={text}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              clearError("message");
+            }}
+            className={cn(inputClass, "h-auto resize-y py-2.5")}
+          />
+        )}
+      </Field>
+
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start justify-between gap-4">
+          <label htmlFor="docs-repeat" className="min-w-0">
+            <span className="block text-[15px] text-slate-900">
+              Reminders go out until it's uploaded
+            </span>
+            <span className="block text-xs text-slate-500">
+              {uploadBy
+                ? "Each person is asked again until they've uploaded everything, or the upload-by date passes"
+                : "Each person is asked again until they've uploaded everything"}
+            </span>
+          </label>
+          <Switch
+            id="docs-repeat"
+            checked={repeat}
+            onCheckedChange={setRepeat}
+          />
+        </div>
+        {repeat && (
+          <Field label="Ask again every" className="sm:max-w-56">
+            {(control) => (
+              <Select
+                {...control}
+                value={everyDays}
+                onChange={(e) => setEveryDays(e.target.value)}
+              >
+                {REPEAT_DAYS.map((days) => (
+                  <option key={days} value={days}>
+                    {plural(days, "day")}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-5">
         <Button
           type="button"
           variant="outline"
@@ -246,7 +387,11 @@ const RequestForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         >
           Cancel
         </Button>
-        <Button type="submit" isLoading={pending} disabled={!requests.length}>
+        <Button
+          type="submit"
+          isLoading={pending}
+          disabled={!picked.length || !asking.length}
+        >
           {sendLabel}
         </Button>
       </div>

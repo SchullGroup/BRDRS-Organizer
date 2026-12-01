@@ -42,9 +42,13 @@ export function splitProgress(split: Split) {
   };
 }
 
+/** The day it was spent, or the day it was added when that wasn't given. */
+export const splitDay = (split: Split) =>
+  split.spentOn ?? localDay(split.createdAt);
+
 /** "Paid by Ada · Wed, Nov 25" */
 export function payerLabel(trip: Trip, split: Split) {
-  const day = formatWeekdayDate(localDay(split.createdAt));
+  const day = formatWeekdayDate(splitDay(split));
   if (split.fromWallet) return `Paid from wallet · ${day}`;
   const payer = trip.members.find((m) => m.id === split.paidBy);
   const name = payer

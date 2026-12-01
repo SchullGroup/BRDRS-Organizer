@@ -1,18 +1,27 @@
 import { Plus, UserPlus, X } from "lucide-react";
-import { inputClass } from "@/components/form/Field";
+import { Field, inputClass } from "@/components/form/Field";
+import { Select } from "@/components/form/Select";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FieldError } from "@/components/ui/FieldError";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
-import { plural } from "@/lib/format";
+import {
+  formatWeekdayDate,
+  plural,
+  startOfToday,
+  toISODate,
+} from "@/lib/format";
 import {
   inviteSchema,
+  lastRsvpDay,
+  MAX_INVITE_MESSAGE,
   MAX_INVITEES,
   type InviteeDraft,
   type InviteFormValues,
 } from "@/lib/schemas/members";
+import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
 import { InviteLink } from "./InviteLink";
@@ -81,12 +90,13 @@ export const InviteForm = ({
   const { pending, error, run } = useAction();
   const { values, errors, setValue, validate } = useZodForm<InviteFormValues>({
     invitees: [blankRow()],
+    role: "invitee",
+    rsvpBy: "",
+    message: "",
   });
   const rows = values.invitees;
-  // Anything typed without an @ goes in as a phone number.
-  const hasPhones = rows.some(
-    (r) => r.contact.trim() && !r.contact.includes("@"),
-  );
+  const isOrganizer = trip.myRole === "organizer";
+  const deadline = trip.rsvpDeadline;
 
   const setRow = (id: string, patch: Partial<InviteeDraft>) =>
     setValue(
@@ -95,14 +105,18 @@ export const InviteForm = ({
     );
 
   const submit = async () => {
-    const invitees = validate(inviteSchema(trip));
-    if (!invitees) return;
+    const input = validate(inviteSchema(trip));
+    if (!input) return;
     const done = await run(async () => {
       const { invited, skippedDuplicates } = await inviteMembers(
         trip.id,
-        invitees,
+        input,
       );
-      const parts = [`Invited ${plural(invited, "person", "people")}`];
+      const parts = [
+        input.role === "co-organizer"
+          ? `Invited ${plural(invited, "co-organizer")}`
+          : `Invited ${plural(invited, "person", "people")}`,
+      ];
       if (skippedDuplicates) {
         parts.push(`${skippedDuplicates} already on the trip`);
       }
@@ -185,11 +199,79 @@ export const InviteForm = ({
         <Plus className="size-3.5" /> Add another person
       </Button>
 
+      <div className={cn("grid gap-4", isOrganizer && "sm:grid-cols-2")}>
+        {isOrganizer && (
+          <Field
+            label="Add them as"
+            hint={
+              values.role === "co-organizer"
+                ? "They can manage the trip with you once they join."
+                : undefined
+            }
+          >
+            {(control) => (
+              <Select
+                {...control}
+                value={values.role}
+                onChange={(e) =>
+                  setValue("role", e.target.value as InviteFormValues["role"])
+                }
+              >
+                <option value="invitee">Invitees</option>
+                <option value="co-organizer">Co-organizers</option>
+              </Select>
+            )}
+          </Field>
+        )}
+        <Field
+          label="RSVP by"
+          error={errors.rsvpBy}
+          hint={
+            values.rsvpBy
+              ? undefined
+              : deadline
+                ? `Leave empty for the trip's deadline, ${formatWeekdayDate(deadline)}`
+                : "Leave empty for no deadline"
+          }
+        >
+          {(control) => (
+            <input
+              {...control}
+              data-field="rsvpBy"
+              type="date"
+              min={toISODate(startOfToday())}
+              max={lastRsvpDay(trip)}
+              value={values.rsvpBy}
+              onChange={(e) => setValue("rsvpBy", e.target.value)}
+              className={inputClass}
+            />
+          )}
+        </Field>
+      </div>
+
+      <Field
+        label="Message (optional)"
+        error={errors.message}
+        hint="Sent with the invite. Leave empty for the standard one."
+      >
+        {(control) => (
+          <textarea
+            {...control}
+            data-field="message"
+            rows={3}
+            maxLength={MAX_INVITE_MESSAGE}
+            placeholder={`Come with us to ${trip.destination || trip.name}!`}
+            value={values.message}
+            onChange={(e) => setValue("message", e.target.value)}
+            className={cn(inputClass, "h-auto resize-none py-2.5")}
+          />
+        )}
+      </Field>
+
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="mr-auto min-w-0 text-xs text-slate-500">
-          {hasPhones
-            ? "We can't text people yet, so send people with a phone number the link too."
-            : "They get an email with the trip and a link to RSVP."}
+          They get an email or a text with a link to RSVP, or a notification if
+          they use BRDRS.
         </p>
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel}>

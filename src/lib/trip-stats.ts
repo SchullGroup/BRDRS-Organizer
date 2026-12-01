@@ -284,3 +284,14 @@ export function bookingStats(trip: Trip) {
     held: trip.plans.filter(isLockable),
   };
 }
+
+/** Hasn't said yes or no: no answer yet, or a maybe. */
+export const isUnanswered = (member: Member) =>
+  member.rsvp === "pending" || member.rsvp === "maybe";
+
+/** Who a reminder of this kind is for, besides you. */
+export const reminderCandidates = (trip: Trip, kind: "payment" | "rsvp") =>
+  trip.members.filter(
+    (m) =>
+      !m.isYou && (kind === "rsvp" ? isUnanswered(m) : memberOwes(trip, m) > 0),
+  );

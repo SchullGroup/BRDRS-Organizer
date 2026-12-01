@@ -21,7 +21,9 @@ import {
 import {
   memberStatus,
   openSpots,
+  ownStay,
   roomCostEach,
+  roomNights,
   roomOf,
   roomTotal,
   tripNights,
@@ -73,7 +75,7 @@ function exportRoomingList(trip: Trip) {
       room.type,
       room.bookingRef ?? "",
       room.pricePerNight,
-      tripNights(trip),
+      roomNights(trip, room),
       roomTotal(trip, room),
       room.occupantIds.map(name).join("; "),
       room.occupantIds.length ? roomCostEach(trip, room) : "",
@@ -381,6 +383,7 @@ const RoomCard = ({
   onEdit: () => void;
 }) => {
   const spots = openSpots(room);
+  const stay = ownStay(trip, room);
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const occupants = room.occupantIds
     .map((id) => members.get(id))
@@ -412,6 +415,14 @@ const RoomCard = ({
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+            {stay && (
+              <p className="truncate text-xs text-slate-500">
+                {formatDateRange(stay.checkIn, stay.checkOut, {
+                  withYear: false,
+                })}{" "}
+                · {plural(roomNights(trip, room), "night")}
+              </p>
+            )}
           </div>
           <button
             type="button"

@@ -6,13 +6,13 @@ import { uploadFile } from "@/services/upload";
 const RECEIPT_FOLDER = "groupTripReceipts";
 
 /**
- * Uploads a receipt as a public file with a random name: the backend only
- * takes a link for it. Trying again doesn't send the same file twice, and
+ * Uploads a receipt as a private file and returns its key: only people on
+ * the trip can open it. Trying again doesn't send the same file twice, and
  * leaving the form stops an upload under way.
  */
 export function useReceiptUpload() {
   const upload = useRef<AbortController | null>(null);
-  const uploaded = useRef<{ file: File; url: string } | null>(null);
+  const uploaded = useRef<{ file: File; key: string } | null>(null);
   const [progress, setProgress] = useState(0);
 
   useEffect(() => () => upload.current?.abort(), []);
@@ -23,15 +23,15 @@ export function useReceiptUpload() {
       upload.current = new AbortController();
       const result = await uploadFile(file, {
         folder: RECEIPT_FOLDER,
-        randomName: true,
+        visibility: "private",
         maxBytes: RECEIPT_MAX_BYTES,
         onProgress: setProgress,
         signal: upload.current.signal,
       });
-      if (result.visibility !== "public") throw new Error("No link to save");
-      uploaded.current = { file, url: result.url };
+      if (result.visibility !== "private") throw new Error("No key to save");
+      uploaded.current = { file, key: result.key };
     }
-    return uploaded.current.url;
+    return uploaded.current.key;
   };
 
   return { progress, uploadReceipt };

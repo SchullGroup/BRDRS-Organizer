@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Wallet } from "lucide-react";
+import { AffixInput } from "@/components/form/AffixInput";
+import { Field } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -7,9 +9,12 @@ import { Stepper } from "@/components/ui/Stepper";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
+  CURRENCY_SYMBOLS,
   formatMoney,
   formatShortDate,
+  groupDigits,
   listNames,
+  onlyDigits,
   plural,
   shortName,
 } from "@/lib/format";
@@ -34,6 +39,7 @@ const STEPS = ["Contributions", "Payment schedule", "Review"] as const;
 const STEP_FIELDS: (keyof WalletFormValues)[][] = [
   ["mode", "perPerson", "shares", "required"],
   ["schedule"],
+  ["spendLimit"],
 ];
 
 interface WalletSetupDialogProps {
@@ -181,7 +187,32 @@ const SetupForm = ({
       )}
 
       {step === 3 && (
-        <Review trip={trip} values={values} onEdit={(to) => setStep(to)} />
+        <Review
+          trip={trip}
+          values={values}
+          onEdit={(to) => setStep(to)}
+          spendLimit={
+            trip.myRole === "organizer" ? (
+              <Field
+                label="Co-organizers can spend up to"
+                hint="At once, from the wallet. Leave empty for no limit."
+                error={errors.spendLimit}
+              >
+                {(control) => (
+                  <AffixInput
+                    {...control}
+                    data-field="spendLimit"
+                    prefix={CURRENCY_SYMBOLS[trip.currency]}
+                    inputMode="numeric"
+                    placeholder="No limit"
+                    value={groupDigits(values.spendLimit)}
+                    onChange={(v) => setValue("spendLimit", onlyDigits(v))}
+                  />
+                )}
+              </Field>
+            ) : undefined
+          }
+        />
       )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
@@ -257,10 +288,13 @@ const Review = ({
   trip,
   values,
   onEdit,
+  spendLimit,
 }: {
   trip: Trip;
   values: WalletFormValues;
   onEdit: (step: number) => void;
+  /** The organizer's field for it; others see what it is. */
+  spendLimit?: ReactNode;
 }) => {
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const perPerson = amountOf(values.perPerson);
@@ -320,10 +354,12 @@ const Review = ({
               : money(trip.approvalThreshold)
           }
         />
-        <ReviewRow
-          label="Co-organizers can spend up to"
-          value={limit === null ? "No limit" : money(limit)}
-        />
+        {spendLimit ?? (
+          <ReviewRow
+            label="Co-organizers can spend up to"
+            value={limit === null ? "No limit" : money(limit)}
+          />
+        )}
         <ReviewRow
           label="Currencies accepted"
           value={trip.currencies.join(", ")}

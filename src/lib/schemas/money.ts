@@ -5,6 +5,8 @@ import {
   parseAmount,
   sameAmount,
   shortName,
+  startOfToday,
+  toISODate,
 } from "@/lib/format";
 import { evenShares } from "@/lib/ledger";
 import {
@@ -37,6 +39,8 @@ export interface WalletFormValues {
   /** Going members who must pay in. */
   required: string[];
   schedule: InstallmentDraft[];
+  /** What a co-organizer can spend at once, digits only; empty for no limit. */
+  spendLimit: string;
 }
 
 export interface MemberAmount {
@@ -51,6 +55,8 @@ export interface WalletInput {
   shares?: MemberAmount[];
   required: string[];
   schedule: { label: string; amount: number; dueDate: string }[];
+  /** Null for no limit. Left out, it stays as it is. */
+  coOrganizerSpendLimit?: number | null;
 }
 
 /**
@@ -92,6 +98,13 @@ export const walletSchema = (trip: Trip) => {
           dueDate: z.string(),
         }),
       ),
+      spendLimit: z
+        .string()
+        .regex(/^\d*$/, "Enter numbers only")
+        .refine(
+          (value) => Number(value || 0) <= 1_000_000_000,
+          "That's more than the wallet can hold",
+        ),
     })
     .superRefine((values, ctx) => {
       const issue = (path: string, message: string) =>
@@ -173,6 +186,13 @@ export const walletSchema = (trip: Trip) => {
           amount: parseAmount(row.amount),
           dueDate: row.dueDate,
         })),
+      // Only the organizer sets limits for co-organizers.
+      coOrganizerSpendLimit:
+        trip.myRole === "organizer"
+          ? values.spendLimit
+            ? Number(values.spendLimit)
+            : null
+          : undefined,
     }));
 };
 
@@ -189,6 +209,8 @@ export interface SplitFormValues {
   memberIds: string[];
   /** By member id; used for custom splits. */
   custom: Record<string, string>;
+  /** YYYY-MM-DD, today or earlier. */
+  spentOn: string;
   receipt: File | null;
 }
 
@@ -200,8 +222,10 @@ export interface SplitInput {
   method: "even" | "custom";
   /** Everyone in it. The backend works out the amounts of an even split. */
   shares: MemberAmount[];
-  /** A link to the receipt, once it's uploaded. */
-  receiptUrl?: string;
+  /** YYYY-MM-DD. */
+  spentOn: string;
+  /** The receipt's private file key, once it's uploaded. */
+  receiptKey?: string;
 }
 
 /** A custom split leaves out anyone whose part is nothing. */
@@ -244,6 +268,13 @@ export const splitSchema = (trip: Trip) => {
       method: z.enum(["even", "custom"]),
       memberIds: z.array(z.string()).min(1, "Choose who's splitting it"),
       custom: z.record(z.string(), z.string()),
+      spentOn: z
+        .string()
+        .min(1, "Choose the day it was spent")
+        .refine(
+          (day) => day <= toISODate(startOfToday()),
+          "Choose today or earlier",
+        ),
       receipt: receiptSchema,
     })
     .superRefine((values, ctx) => {
@@ -285,6 +316,7 @@ export const splitSchema = (trip: Trip) => {
       paidBy: values.paidBy === WALLET_PAYER ? null : values.paidBy,
       method: values.method,
       shares: splitShares(values.amount, values),
+      spentOn: values.spentOn,
     }));
 };
 
@@ -363,8 +395,8 @@ export interface SpendFormValues {
 export interface SpendInput {
   description: string;
   amount: number;
-  /** A link to the receipt, once it's uploaded. */
-  receiptUrl?: string;
+  /** The receipt's private file key, once it's uploaded. */
+  receiptKey?: string;
 }
 
 /**

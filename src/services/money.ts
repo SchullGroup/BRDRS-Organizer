@@ -72,6 +72,9 @@ interface BackendSplit {
   /** Null when the member who paid has been removed. */
   paidBy: "WALLET" | { id: string } | null;
   createdAt: string;
+  spentOn: string | null;
+  /** A short-lived link for a private file; null url when it can't be made. */
+  receipt: { url: string | null; isPrivate: boolean } | null;
   shares: {
     id: string;
     memberId: string;
@@ -199,6 +202,8 @@ const toSplit = (split: BackendSplit): Split => ({
     settled: !!share.settledAt,
   })),
   createdAt: split.createdAt,
+  spentOn: split.spentOn ? toDay(split.spentOn) : undefined,
+  receipt: split.receipt && { url: split.receipt.url },
 });
 
 const toSettlement = (report: BackendSettlement): Settlement => ({
@@ -231,6 +236,7 @@ const toWalletBody = (input: WalletInput) => ({
     amount: i.amount,
     dueDate: endOfDay(i.dueDate),
   })),
+  coOrganizerSpendLimit: input.coOrganizerSpendLimit,
 });
 
 const toSplitBody = (input: SplitInput) => ({
@@ -239,7 +245,9 @@ const toSplitBody = (input: SplitInput) => ({
   method: BACKEND_METHODS[input.method],
   paidFromWallet: input.paidBy === null,
   paidByMemberId: input.paidBy ?? undefined,
-  receiptUrl: input.receiptUrl,
+  receiptKey: input.receiptKey,
+  // A plain day: the backend refuses one in the future.
+  spentOn: input.spentOn,
   // Splits go in the trip chat, so people see what they owe.
   shareInChat: true,
   ...(input.method === "custom"
@@ -350,7 +358,7 @@ export const moneyService = {
     await api.post(tripUrl(tripId, "/wallet/spend"), {
       amount: input.amount,
       description: input.description,
-      receiptUrl: input.receiptUrl,
+      receiptKey: input.receiptKey,
     });
   },
 

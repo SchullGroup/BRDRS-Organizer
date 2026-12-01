@@ -262,17 +262,62 @@ export type InviteBy = "email" | "phone";
 export type Invitee =
   { name: string; email: string } | { name: string; phoneNumber: string };
 
+/** The invite form: who, and what applies to all of them. */
+export interface InviteInput {
+  invitees: Invitee[];
+  role: "invitee" | "co-organizer";
+  /** Their own RSVP date, YYYY-MM-DD, instead of the trip's. */
+  rsvpBy?: string;
+  /** Sent instead of the standard invite text. */
+  message?: string;
+}
+
 export interface InviteResult {
   invited: number;
   /** People who were already on the trip. */
   skippedDuplicates: number;
 }
 
+/** Asks people to pay their share, or to answer the RSVP. */
+export type ReminderKind = "payment" | "rsvp";
+
 export interface ReminderInput {
+  kind: ReminderKind;
+  /** RSVP reminders only go to those of them who haven't answered. */
   memberIds: string[];
   channels: ReminderChannel[];
   message: string;
+  /**
+   * Sends again this often to anyone who still hasn't paid or answered;
+   * null to send once.
+   */
+  repeatEveryDays: number | null;
+  /** The last day it repeats, YYYY-MM-DD. */
+  stopOn?: string;
 }
+
+/** Who a reminder would go to, and what the first few would get. */
+export interface ReminderPreview {
+  count: number;
+  messages: { memberId: string; name: string; text: string; sms: string }[];
+}
+
+const toReminderBody = ({
+  kind,
+  memberIds,
+  channels,
+  message,
+  repeatEveryDays,
+  stopOn,
+}: ReminderInput) => ({
+  kind: kind === "rsvp" ? "RSVP" : "PAYMENT",
+  memberIds,
+  onlyUnanswered: kind === "rsvp",
+  channels: channels.map((c) => CHANNELS[c]),
+  message,
+  repeatEveryDays,
+  stopAt: repeatEveryDays && stopOn ? endOfDay(stopOn) : undefined,
+});
 
 /** The most trips the list returns at once. */
 const PAGE_SIZE = 100;
@@ -408,13 +453,21 @@ export const tripsService = {
   },
 
   /**
-   * The backend sends email invites, but has no SMS provider yet: people
-   * invited by phone are added to the trip and sent nothing.
+   * Emails or texts each person, or notifies them in the app when they have
+   * an account. One channel per request.
    */
-  invite: (tripId: string, invitees: Invitee[], by: InviteBy) =>
+  invite: (
+    tripId: string,
+    { invitees, role, rsvpBy, message }: InviteInput,
+    by: InviteBy,
+  ) =>
     api.post<InviteResult>(tripUrl(tripId, "/members"), {
       invitees,
       channel: by === "phone" ? "SMS" : "EMAIL",
+      // Left out, they're a plain invitee until they answer.
+      role: role === "co-organizer" ? "CO_ORGANIZER" : undefined,
+      rsvpBy: rsvpBy ? endOfDay(rsvpBy) : undefined,
+      message,
     }),
 
   /** Only the organizer can change roles. */
@@ -474,16 +527,21 @@ export const tripsService = {
 
   /**
    * Sends a reminder and returns how many people it went to. {first name},
-   * {amount owed} and {due date} in the message are filled in for each person.
+   * {amount owed}, {due date} and {deadline} in the message are filled in
+   * for each person.
    */
-  sendReminder: async (
-    tripId: string,
-    { memberIds, channels, message }: ReminderInput,
-  ) => {
+  sendReminder: async (tripId: string, reminder: ReminderInput) => {
     const { sentTo } = await api.post<{ sentTo: number }>(
       tripUrl(tripId, "/reminders"),
-      { memberIds, channels: channels.map((c) => CHANNELS[c]), message },
+      toReminderBody(reminder),
     );
     return sentTo;
   },
+
+  /** Sends nothing. */
+  previewReminder: (tripId: string, reminder: ReminderInput) =>
+    api.post<ReminderPreview>(
+      tripUrl(tripId, "/reminders/preview"),
+      toReminderBody(reminder),
+    ),
 };

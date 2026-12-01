@@ -321,7 +321,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         );
       },
 
-      inviteMembers: async (tripId, invitees) => {
+      inviteMembers: async (tripId, { invitees, ...options }) => {
         // The backend takes one channel at a time: emails, then phones.
         const groups = [
           { by: "email" as const, list: invitees.filter((i) => "email" in i) },
@@ -333,7 +333,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         const result = { invited: 0, skippedDuplicates: 0 };
         try {
           for (const { by, list } of groups) {
-            const sent = await tripsService.invite(tripId, list, by);
+            const sent = await tripsService.invite(
+              tripId,
+              { ...options, invitees: list },
+              by,
+            );
             result.invited += sent.invited;
             result.skippedDuplicates += sent.skippedDuplicates;
           }
@@ -397,15 +401,22 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         noteActivity(tripId, "reset the invite link");
       },
 
-      sendPaymentReminder: async (tripId, reminder) => {
+      sendReminder: async (tripId, reminder) => {
         const sentTo = await tripsService.sendReminder(tripId, reminder);
         const who =
           reminder.memberIds.length === 1
             ? nameOf(tripId, reminder.memberIds[0])
             : plural(sentTo, "member");
-        noteActivity(tripId, `sent a payment reminder to ${who}`);
+        const what =
+          reminder.kind === "rsvp" ? "an RSVP reminder" : "a payment reminder";
+        const repeat = reminder.repeatEveryDays
+          ? `, repeating every ${plural(reminder.repeatEveryDays, "day")}`
+          : "";
+        noteActivity(tripId, `sent ${what} to ${who}${repeat}`);
         return sentTo;
       },
+
+      previewReminder: tripsService.previewReminder,
 
       addPlan: async (tripId, input) => {
         await itineraryService.addPlan(tripId, input);
@@ -703,7 +714,9 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
               trip.currency,
             );
             return tripsService.sendReminder(trip.id, {
+              kind: "payment",
               memberIds: [member.id],
+              repeatEveryDays: null,
               channels: ["push"],
               message: `Hi {first name}, you owe ${amount} for ${trip.name}. Tap Pay now to settle up.`,
             });

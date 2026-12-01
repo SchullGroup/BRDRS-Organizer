@@ -13,6 +13,9 @@ export interface RoomFormValues {
   pricePerNight: string;
   /** Digits only. */
   beds: string;
+  /** Its own stay, YYYY-MM-DD; both empty for the whole trip. */
+  checkIn: string;
+  checkOut: string;
 }
 
 export const MAX_BEDS = 20;
@@ -38,6 +41,8 @@ export const roomSchema = (trip: Trip, room?: Room) => {
             .number({ error: "Enter numbers only" })
             .min(min, `Enter at least ${formatMoney(min, trip.currency)}`),
         ),
+      checkIn: z.string(),
+      checkOut: z.string(),
       beds: z
         .string()
         .min(1, "Enter how many people it sleeps")
@@ -63,6 +68,20 @@ export const roomSchema = (trip: Trip, room?: Room) => {
           message: `There's already a ${clash.name}`,
         });
       }
+      const { checkIn, checkOut } = values;
+      const dateIssue = (path: "checkIn" | "checkOut", message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
+      if (checkIn || checkOut) {
+        if (!checkIn) dateIssue("checkIn", "Add the check-in day too");
+        else if (!checkOut) dateIssue("checkOut", "Add the check-out day too");
+        else if (checkOut <= checkIn) {
+          dateIssue("checkOut", "Choose a day after check-in");
+        } else if (trip.startDate && checkIn < trip.startDate) {
+          dateIssue("checkIn", "Choose a day during the trip");
+        } else if (trip.endDate && checkOut > trip.endDate) {
+          dateIssue("checkOut", "Choose a day during the trip");
+        }
+      }
       const people = room?.occupantIds.length ?? 0;
       if (values.beds < people) {
         ctx.addIssue({
@@ -72,7 +91,14 @@ export const roomSchema = (trip: Trip, room?: Room) => {
         });
       }
     })
-    .transform((values): RoomInput => values);
+    .transform(({ checkIn, checkOut, ...values }): RoomInput => {
+      if (checkIn && checkOut) return { ...values, checkIn, checkOut };
+      // The backend can't clear a room's dates, so the whole trip is sent.
+      if (room?.checkIn && trip.startDate && trip.endDate) {
+        return { ...values, checkIn: trip.startDate, checkOut: trip.endDate };
+      }
+      return values;
+    });
 };
 
 /* ---------- Documents ---------- */

@@ -4,17 +4,31 @@
  */
 import { localDay } from "@/lib/format";
 import { api, ApiError } from "@/services/api/client";
-import { tripUrl } from "@/services/trips";
+import { endOfDay, toDay, tripUrl } from "@/services/trips";
 import type {
   ChecklistItem,
   ChecklistTemplate,
   DocSettings,
   DocVisibility,
   FileType,
+  ReminderChannel,
   Room,
   TripDocument,
   TripLogisticsParts,
 } from "@/types/trip";
+
+/** "Request documents": what to ask for, from whom, and how. */
+export interface DocRequestInput {
+  docTypes: string[];
+  memberIds: string[];
+  /** YYYY-MM-DD. Repeats stop after it. */
+  uploadBy?: string;
+  channels: ReminderChannel[];
+  /** {first name}, {documents} and {date} are filled in for each person. */
+  message: string;
+  /** Asks again this often until they've uploaded it all; null for once. */
+  repeatEveryDays: number | null;
+}
 
 /* ---------- Backend shapes ---------- */
 
@@ -30,7 +44,25 @@ interface BackendRooms {
     pricePerNight: number;
     capacity: number;
     bookingRef: string | null;
+    offeringId: string | null;
+    checkIn: string | null;
+    checkOut: string | null;
     occupants: { id: string }[];
+  }[];
+}
+
+interface BackendRoomOptions {
+  hotels: {
+    planId: string;
+    name: string;
+    roomTypes: {
+      offeringId: string;
+      name: string;
+      bedType: string | null;
+      sleeps: number | null;
+      pricePerNight: number;
+      roomsLeft: number | null;
+    }[];
   }[];
 }
 
@@ -109,6 +141,9 @@ const toRoom = (room: BackendRooms["rooms"][number]): Room => ({
   beds: room.capacity,
   bookingRef: room.bookingRef ?? undefined,
   occupantIds: room.occupants.map((member) => member.id),
+  checkIn: room.checkIn ? toDay(room.checkIn) : undefined,
+  checkOut: room.checkOut ? toDay(room.checkOut) : undefined,
+  fromBooking: room.offeringId !== null,
 });
 
 const toDocument = (
@@ -155,6 +190,24 @@ export interface RoomInput {
   beds: number;
   /** Who to put in a new room once it's added. */
   occupantIds?: string[];
+  /** Its own stay, YYYY-MM-DD; both or neither. */
+  checkIn?: string;
+  checkOut?: string;
+  /** A room type from a hotel booked through BRDRS, for a new room. */
+  fromBooking?: { planId: string; offeringId: string };
+}
+
+/** A room type that can be added from a hotel on the itinerary. */
+export interface RoomOption {
+  planId: string;
+  offeringId: string;
+  hotel: string;
+  name: string;
+  bedType: string | null;
+  sleeps: number | null;
+  pricePerNight: number;
+  /** The hotel's stated count, less this trip's; not live availability. */
+  roomsLeft: number | null;
 }
 
 export interface SavedRoom {
@@ -198,6 +251,9 @@ const toRoomBody = (input: RoomInput) => ({
   roomType: input.type || null,
   pricePerNight: input.pricePerNight,
   capacity: input.beds,
+  // Saved as dates, so a plain day is enough.
+  checkIn: input.checkIn,
+  checkOut: input.checkOut,
 });
 
 /** Deletes something, or finds that someone else already has. */
@@ -218,13 +274,36 @@ export const roomsService = {
     };
   },
 
-  /** Returns the new room's id. */
+  /**
+   * Returns the new room's id. From a booking, its type and price come from
+   * the hotel.
+   */
   create: async (tripId: string, input: RoomInput) => {
-    const room = await api.post<{ id: string }>(
-      tripUrl(tripId, "/rooms"),
-      toRoomBody(input),
-    );
+    const room = await api.post<{ id: string }>(tripUrl(tripId, "/rooms"), {
+      ...toRoomBody(input),
+      offeringId: input.fromBooking?.offeringId,
+      itineraryItemId: input.fromBooking?.planId,
+    });
     return room.id;
+  },
+
+  /** Room types of the hotels on the itinerary booked through BRDRS. */
+  options: async (tripId: string): Promise<RoomOption[]> => {
+    const { hotels } = await api.get<BackendRoomOptions>(
+      tripUrl(tripId, "/rooms/options"),
+    );
+    return hotels.flatMap((hotel) =>
+      hotel.roomTypes.map((type) => ({
+        planId: hotel.planId,
+        offeringId: type.offeringId,
+        hotel: hotel.name,
+        name: type.name,
+        bedType: type.bedType,
+        sleeps: type.sleeps,
+        pricePerNight: type.pricePerNight,
+        roomsLeft: type.roomsLeft,
+      })),
+    );
   },
 
   /** Fails with a 400 if it'd sleep fewer people than are in it. */
@@ -320,15 +399,18 @@ export const documentsService = {
   },
 
   /**
-   * Returns how many people were asked: it skips anyone who has uploaded one
-   * or has no account.
+   * One request for every type. Each person is asked only for what they're
+   * missing, and it fails when nobody is missing anything.
    */
-  request: async (tripId: string, docType: string, memberIds: string[]) => {
-    const { requested } = await api.post<{ requested: number }>(
-      tripUrl(tripId, "/documents/request"),
-      { docType, memberIds },
-    );
-    return requested;
+  request: async (tripId: string, input: DocRequestInput) => {
+    await api.post(tripUrl(tripId, "/documents/request"), {
+      docTypes: input.docTypes,
+      memberIds: input.memberIds,
+      uploadBy: input.uploadBy ? endOfDay(input.uploadBy) : undefined,
+      channels: input.channels.map((c) => c.toUpperCase()),
+      message: input.message,
+      repeatEveryDays: input.repeatEveryDays,
+    });
   },
 };
 

@@ -17,6 +17,8 @@ import {
   docStatus,
   FILE_LABELS,
   isProtected,
+  cantAskReason,
+  docRequestMessage,
   lastAsked,
   pluralDoc,
   requirementProgress,
@@ -589,18 +591,15 @@ const RequirementCard = ({
                   <dd
                     className={cn(
                       "shrink-0",
-                      !m.hasAccount
+                      !m.isYou && cantAskReason(m)
                         ? "text-slate-500"
                         : asked
                           ? "text-amber-700"
                           : "text-red-600",
                     )}
                   >
-                    {!m.hasAccount
-                      ? "Hasn't joined"
-                      : asked
-                        ? "Asked today"
-                        : "Missing"}
+                    {(!m.isYou && cantAskReason(m)) ||
+                      (asked ? "Asked today" : "Missing")}
                   </dd>
                 </div>
               );
@@ -615,10 +614,13 @@ const RequirementCard = ({
               onClick={() =>
                 void run(
                   () =>
-                    requestDocuments(
-                      trip,
-                      toAsk.map((m) => ({ docType, memberId: m.id })),
-                    ),
+                    requestDocuments(trip, {
+                      docTypes: [docType],
+                      memberIds: toAsk.map((m) => m.id),
+                      channels: ["push"],
+                      message: docRequestMessage(false),
+                      repeatEveryDays: null,
+                    }),
                   "We couldn't ask them. Try again.",
                 )
               }

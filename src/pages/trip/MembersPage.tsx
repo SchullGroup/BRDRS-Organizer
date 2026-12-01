@@ -30,12 +30,14 @@ import {
 import { hasOpenSplits } from "@/lib/ledger";
 import {
   canChangeMoney,
+  isUnanswered,
   memberOverdue,
-  memberOwes,
   memberShare,
+  reminderCandidates,
   tripStats,
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
+import type { ReminderKind } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type {
   AssignableRole,
@@ -48,7 +50,7 @@ import { inviteUrl } from "./invite";
 import { InviteDialog } from "./InviteDialog";
 import { InviteLink } from "./InviteLink";
 import { InviteLinkSettings } from "./InviteLinkSettings";
-import { PaymentReminderDialog } from "./PaymentReminderDialog";
+import { ReminderDialog } from "./ReminderDialog";
 import { useTripOutlet } from "./trip-outlet";
 
 const TABS = [
@@ -105,8 +107,13 @@ export const MembersPage = () => {
   const { setMemberRole } = useTrips();
   const [params, setParams] = useSearchParams();
   const [selected, setSelected] = useState<string[]>([]);
-  /** Who the reminder dialog starts with; null while it's closed. */
-  const [reminderFor, setReminderFor] = useState<string[] | null>(null);
+  /** The reminder dialog's kind and who it starts with; null while closed. */
+  const [reminder, setReminder] = useState<{
+    kind: ReminderKind;
+    memberIds: string[];
+  } | null>(null);
+  /** Kept while the dialog closes, so its title doesn't change. */
+  const [reminderKind, setReminderKind] = useState<ReminderKind>("payment");
   /** How the invite dialog asks for people; null while it's closed. */
   const [inviting, setInviting] = useState(false);
   const { pending, error, run } = useAction();
@@ -146,7 +153,18 @@ export const MembersPage = () => {
   const selectedIds = selected.filter((id) =>
     trip.members.some((m) => m.id === id),
   );
-  const owing = invited.filter((m) => memberOwes(trip, m) > 0);
+  /** Opens the reminder dialog, for the selected people or everyone it's for. */
+  const remind = (kind: ReminderKind, memberIds?: string[]) => {
+    setReminderKind(kind);
+    setReminder({
+      kind,
+      memberIds:
+        memberIds ??
+        (selectedIds.length
+          ? selectedIds
+          : reminderCandidates(trip, kind).map((m) => m.id)),
+    });
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -161,22 +179,7 @@ export const MembersPage = () => {
             >
               {notice}
             </span>
-            <Button
-              variant="outline"
-              disabled={!owing.length && !selectedIds.length}
-              title={
-                owing.length || selectedIds.length
-                  ? undefined
-                  : "Nobody owes anything right now"
-              }
-              onClick={() =>
-                setReminderFor(
-                  selectedIds.length ? selectedIds : owing.map((m) => m.id),
-                )
-              }
-            >
-              Send reminder
-            </Button>
+            <ReminderMenu trip={trip} selected={selectedIds} onPick={remind} />
             <Button onClick={() => setInviting(true)}>Invite people</Button>
           </>
         }
@@ -186,7 +189,15 @@ export const MembersPage = () => {
 
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1fr)]">
         <InviteLinkCard trip={trip} onInvite={() => setInviting(true)} />
-        <RsvpCard trip={trip} />
+        <RsvpCard
+          trip={trip}
+          onRemind={() =>
+            remind(
+              "rsvp",
+              reminderCandidates(trip, "rsvp").map((m) => m.id),
+            )
+          }
+        />
         <JoinRequestsCard trip={trip} />
       </div>
 
@@ -197,11 +208,12 @@ export const MembersPage = () => {
         onInvited={setNotice}
       />
 
-      <PaymentReminderDialog
+      <ReminderDialog
         trip={trip}
-        open={reminderFor !== null}
-        onOpenChange={(open) => !open && setReminderFor(null)}
-        memberIds={reminderFor ?? []}
+        kind={reminder?.kind ?? reminderKind}
+        open={reminder !== null}
+        onOpenChange={(open) => !open && setReminder(null)}
+        memberIds={reminder?.memberIds ?? []}
         onSent={(sentTo) =>
           setNotice(`Reminder sent to ${plural(sentTo, "member")}`)
         }
@@ -230,13 +242,12 @@ export const MembersPage = () => {
                   {selectedIds.length} selected
                 </span>
               )}
-              <Button
-                variant="outline"
-                disabled={!selectedIds.length}
-                onClick={() => setReminderFor(selectedIds)}
-              >
-                Send reminder
-              </Button>
+              <ReminderMenu
+                trip={trip}
+                selected={selectedIds}
+                onPick={remind}
+                needsSelection
+              />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   asChild
@@ -280,7 +291,7 @@ export const MembersPage = () => {
             members={visible}
             selected={selectedIds}
             onSelectedChange={setSelected}
-            onRemind={(id) => setReminderFor([id])}
+            onRemind={(id, kind) => remind(kind, [id])}
             busy={pending}
             run={run}
           />
@@ -348,8 +359,9 @@ const InviteLinkCard = ({
   </SectionCard>
 );
 
-const RsvpCard = ({ trip }: { trip: Trip }) => {
+const RsvpCard = ({ trip, onRemind }: { trip: Trip; onRemind: () => void }) => {
   const stats = tripStats(trip);
+  const unanswered = reminderCandidates(trip, "rsvp").length;
   const days = trip.rsvpDeadline ? daysUntil(trip.rsvpDeadline) : null;
   const segments = [
     { key: "going", count: stats.going, label: "going", color: "bg-green-500" },
@@ -423,7 +435,66 @@ const RsvpCard = ({ trip }: { trip: Trip }) => {
           </li>
         ))}
       </ul>
+      {unanswered > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRemind}
+          className="mt-4 w-full"
+        >
+          Remind {plural(unanswered, "person", "people")} who haven't answered
+        </Button>
+      )}
     </SectionCard>
+  );
+};
+
+/** "Send reminder", for payments or RSVPs. */
+const ReminderMenu = ({
+  trip,
+  selected,
+  onPick,
+  needsSelection,
+}: {
+  trip: Trip;
+  selected: string[];
+  onPick: (kind: ReminderKind) => void;
+  /** Only for the people selected in the table. */
+  needsSelection?: boolean;
+}) => {
+  const owing = reminderCandidates(trip, "payment").length;
+  const unanswered = reminderCandidates(trip, "rsvp").length;
+  const some = selected.length > 0;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={needsSelection && !some}>
+        <Button variant="outline">
+          Send reminder <ChevronDown className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-64">
+        <DropdownMenuItem
+          disabled={!some && !owing}
+          onSelect={() => onPick("payment")}
+        >
+          {some
+            ? "Payment reminder"
+            : owing
+              ? `Payment reminder · ${plural(owing, "person", "people")} owe`
+              : "Payment reminder · nobody owes"}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={!some && !unanswered}
+          onSelect={() => onPick("rsvp")}
+        >
+          {some
+            ? "RSVP reminder"
+            : unanswered
+              ? `RSVP reminder · ${plural(unanswered, "person", "people")} haven't answered`
+              : "RSVP reminder · everyone answered"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
 
@@ -520,7 +591,7 @@ const MembersTable = ({
   members: Member[];
   selected: string[];
   onSelectedChange: (ids: string[]) => void;
-  onRemind: (memberId: string) => void;
+  onRemind: (memberId: string, kind: ReminderKind) => void;
   /** A change is being saved. */
   busy: boolean;
   run: RunAction;
@@ -592,7 +663,7 @@ const MembersTable = ({
               trip={trip}
               member={member}
               selected={selected.includes(member.id)}
-              onRemind={() => onRemind(member.id)}
+              onRemind={(kind) => onRemind(member.id, kind)}
               busy={busy}
               run={run}
               onToggle={() =>
@@ -623,7 +694,7 @@ const MemberRow = ({
   member: Member;
   selected: boolean;
   onToggle: () => void;
-  onRemind: () => void;
+  onRemind: (kind: ReminderKind) => void;
   busy: boolean;
   run: RunAction;
 }) => {
@@ -755,7 +826,7 @@ const MemberMenu = ({
 }: {
   trip: Trip;
   member: Member;
-  onRemind: () => void;
+  onRemind: (kind: ReminderKind) => void;
   busy: boolean;
   run: RunAction;
 }) => {
@@ -793,9 +864,15 @@ const MemberMenu = ({
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={member.exempt || member.paid >= memberShare(trip, member)}
-            onSelect={onRemind}
+            onSelect={() => onRemind("payment")}
           >
             Send payment reminder
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!isUnanswered(member)}
+            onSelect={() => onRemind("rsvp")}
+          >
+            Ask to answer the RSVP
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => navigate(tripPath(trip.id, "rooms"))}

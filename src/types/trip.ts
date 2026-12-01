@@ -247,6 +247,13 @@ export interface Split {
   method: SplitMethod;
   shares: SplitShare[];
   createdAt: string;
+  /** The day the money was spent, YYYY-MM-DD, when it was given. */
+  spentOn?: string;
+  /**
+   * Its receipt, if it has one. A private file's link only works for a few
+   * minutes after the splits load; null when it can't be opened.
+   */
+  receipt: { url: string | null } | null;
 }
 
 /** Where a member stands across the wallet and splits. */
@@ -283,6 +290,11 @@ export interface Room {
   beds: number;
   bookingRef?: string;
   occupantIds: string[];
+  /** Its own stay, YYYY-MM-DD; without them it's the whole trip. */
+  checkIn?: string;
+  checkOut?: string;
+  /** Added from a room type on a hotel booked through BRDRS. */
+  fromBooking: boolean;
 }
 
 /* ---------- Documents & checklist ---------- */

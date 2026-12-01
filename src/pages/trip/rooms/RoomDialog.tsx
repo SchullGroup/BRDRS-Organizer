@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BedDouble } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
+import { Select } from "@/components/form/Select";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -13,20 +14,27 @@ import {
   cleanAmount,
   CURRENCY_SYMBOLS,
   firstName,
+  formatDateRange,
   formatMoney,
   groupAmount,
   onlyDigits,
   parseAmount,
   plural,
 } from "@/lib/format";
-import { memberStatus, tripNights, unassignedMembers } from "@/lib/rooms";
+import {
+  memberStatus,
+  nightsBetween,
+  ownStay,
+  tripNights,
+  unassignedMembers,
+} from "@/lib/rooms";
 import {
   MAX_BEDS,
   roomSchema,
   type RoomFormValues,
 } from "@/lib/schemas/logistics";
 import { cn } from "@/lib/utils";
-import type { SavedRoom } from "@/services/logistics";
+import type { RoomOption, SavedRoom } from "@/services/logistics";
 import { useTrips } from "@/stores/trips-context";
 import type { Room, Trip } from "@/types/trip";
 
@@ -80,11 +88,15 @@ export const RoomDialog = ({
 
 function initialValues(trip: Trip, room?: Room): RoomFormValues {
   if (room) {
+    // Dates that match the trip's are shown as the whole trip.
+    const stay = ownStay(trip, room);
     return {
       name: room.name,
       type: room.type,
       pricePerNight: String(room.pricePerNight),
       beds: String(room.beds),
+      checkIn: stay?.checkIn ?? "",
+      checkOut: stay?.checkOut ?? "",
     };
   }
   const last = trip.rooms.at(-1);
@@ -93,7 +105,43 @@ function initialValues(trip: Trip, room?: Room): RoomFormValues {
     type: last?.type ?? "",
     pricePerNight: last ? String(last.pricePerNight) : "",
     beds: String(last?.beds ?? 2),
+    checkIn: "",
+    checkOut: "",
   };
+}
+
+/**
+ * "Deluxe Twin · ₦30,000/night · sleeps 2". How many are left isn't shown:
+ * it's the hotel's stated count less this trip's, not live availability.
+ */
+function optionLabel(trip: Trip, option: RoomOption) {
+  return [
+    option.name,
+    `${formatMoney(option.pricePerNight, trip.currency)}/night`,
+    option.sleeps ? `sleeps ${option.sleeps}` : null,
+    option.roomsLeft === 0 ? "none left" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** The hotel room types a new room can come from; empty when there are none. */
+function useRoomOptions(trip: Trip, adding: boolean) {
+  const { roomOptions } = useTrips();
+  const [options, setOptions] = useState<RoomOption[]>([]);
+  useEffect(() => {
+    if (!adding) return;
+    let current = true;
+    // Without them the room is typed in, as before.
+    roomOptions(trip.id).then(
+      (list) => current && setOptions(list),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [trip.id, adding, roomOptions]);
+  return options;
 }
 
 const RoomForm = ({
@@ -113,6 +161,20 @@ const RoomForm = ({
     initialValues(trip, room),
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const options = useRoomOptions(trip, !room);
+  const [optionId, setOptionId] = useState("");
+  const option = options.find((o) => o.offeringId === optionId);
+  const hotels = [...new Set(options.map((o) => o.hotel))];
+
+  const chooseOption = (id: string) => {
+    setOptionId(id);
+    const chosen = options.find((o) => o.offeringId === id);
+    if (!chosen) return;
+    // The backend takes the type and price from the hotel.
+    setValue("type", chosen.name);
+    setValue("pricePerNight", String(chosen.pricePerNight));
+    if (chosen.sleeps) setValue("beds", String(chosen.sleeps));
+  };
   const people = room?.occupantIds.length ?? 0;
 
   // Only a new room takes people here; the board moves them after that.
@@ -128,7 +190,10 @@ const RoomForm = ({
   const inRoom = occupantIds.slice(0, beds);
   const [split, setSplit] = useState(trip.roomSplit);
 
-  const nights = tripNights(trip);
+  const ownDates = values.checkIn && values.checkOut > values.checkIn;
+  const nights = ownDates
+    ? nightsBetween(values.checkIn, values.checkOut)
+    : tripNights(trip);
   const total = (parseAmount(values.pricePerNight) || 0) * nights;
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const nameOf = (id: string) =>
@@ -149,7 +214,14 @@ const RoomForm = ({
       if (split !== trip.roomSplit) await setRoomSplit(trip.id, split);
       saved = await saveRoom(
         trip.id,
-        { ...data, occupantIds: inRoom },
+        {
+          ...data,
+          occupantIds: inRoom,
+          fromBooking: option && {
+            planId: option.planId,
+            offeringId: option.offeringId,
+          },
+        },
         room?.id,
       );
     }, "We couldn't save the room. Try again.");
@@ -213,6 +285,41 @@ const RoomForm = ({
       className="mt-5 flex flex-col gap-5"
     >
       <FormAlert message={error} />
+      {options.length > 0 && (
+        <Field
+          label="From your booking"
+          hint={
+            option
+              ? `Its type and price come from ${option.hotel}`
+              : "Pick a room type from a hotel on the itinerary, or type one in"
+          }
+        >
+          {(control) => (
+            <Select
+              {...control}
+              value={optionId}
+              onChange={(e) => chooseOption(e.target.value)}
+            >
+              <option value="">Type in a room</option>
+              {hotels.map((hotel) => (
+                <optgroup key={hotel} label={hotel}>
+                  {options
+                    .filter((o) => o.hotel === hotel)
+                    .map((o) => (
+                      <option
+                        key={o.offeringId}
+                        value={o.offeringId}
+                        disabled={o.roomsLeft === 0}
+                      >
+                        {optionLabel(trip, o)}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </Select>
+          )}
+        </Field>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" error={errors.name}>
           {(control) => (
@@ -234,6 +341,7 @@ const RoomForm = ({
               data-field="type"
               maxLength={60}
               placeholder="Deluxe Twin"
+              disabled={!!option}
               value={values.type}
               onChange={(e) => setValue("type", e.target.value)}
               className={inputClass}
@@ -252,6 +360,7 @@ const RoomForm = ({
               prefix={CURRENCY_SYMBOLS[trip.currency]}
               inputMode="decimal"
               placeholder="30,000"
+              disabled={!!option}
               value={groupAmount(values.pricePerNight)}
               onChange={(v) => setValue("pricePerNight", cleanAmount(v))}
             />
@@ -268,6 +377,42 @@ const RoomForm = ({
               maxLength={2}
               value={values.beds}
               onChange={(v) => setValue("beds", onlyDigits(v).slice(0, 2))}
+            />
+          )}
+        </Field>
+        <Field
+          label="Check-in (optional)"
+          error={errors.checkIn}
+          hint={
+            values.checkIn || values.checkOut
+              ? undefined
+              : `Leave both empty for the whole trip, ${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`
+          }
+        >
+          {(control) => (
+            <input
+              {...control}
+              data-field="checkIn"
+              type="date"
+              min={trip.startDate ?? undefined}
+              max={trip.endDate ?? undefined}
+              value={values.checkIn}
+              onChange={(e) => setValue("checkIn", e.target.value)}
+              className={inputClass}
+            />
+          )}
+        </Field>
+        <Field label="Check-out (optional)" error={errors.checkOut}>
+          {(control) => (
+            <input
+              {...control}
+              data-field="checkOut"
+              type="date"
+              min={values.checkIn || trip.startDate || undefined}
+              max={trip.endDate ?? undefined}
+              value={values.checkOut}
+              onChange={(e) => setValue("checkOut", e.target.value)}
+              className={inputClass}
             />
           )}
         </Field>

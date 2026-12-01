@@ -8,8 +8,10 @@ import type {
 import type {
   ChecklistInput,
   ChecklistPatch,
+  DocRequestInput,
   DocumentInput,
   RoomInput,
+  RoomOption,
   SavedRoom,
   TemplateResult,
 } from "@/services/logistics";
@@ -23,7 +25,13 @@ import type {
   LockPreview,
   LockResult,
 } from "@/services/itinerary";
-import type { Invitee, InviteResult, TripInput } from "@/services/trips";
+import type {
+  InviteInput,
+  InviteResult,
+  ReminderInput,
+  ReminderPreview,
+  TripInput,
+} from "@/services/trips";
 import type {
   AnnouncementAudience,
   AssignableRole,
@@ -36,7 +44,6 @@ import type {
   LockMode,
   Member,
   Plan,
-  ReminderChannel,
   Room,
   Split,
   SplitShare,
@@ -72,8 +79,8 @@ export interface TripsContextValue {
   /** Saves a trip's settings, and makes a draft live with `publish`. */
   saveTrip: (trip: Trip, input: TripInput, publish?: boolean) => Promise<void>;
 
-  /** Emails get an invite; people with only a phone number aren't told. */
-  inviteMembers: (tripId: string, invitees: Invitee[]) => Promise<InviteResult>;
+  /** Emails, texts, or notifies them in the app if they have an account. */
+  inviteMembers: (tripId: string, input: InviteInput) => Promise<InviteResult>;
   approveJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   denyJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   setMemberRole: (
@@ -91,10 +98,12 @@ export interface TripsContextValue {
   /** The old link stops working straight away. */
   resetInviteLink: (tripId: string) => Promise<void>;
   /** Resolves to how many people it went to. */
-  sendPaymentReminder: (
+  sendReminder: (tripId: string, reminder: ReminderInput) => Promise<number>;
+  /** Who it would go to and what they'd get. Sends nothing. */
+  previewReminder: (
     tripId: string,
-    reminder: PaymentReminder,
-  ) => Promise<number>;
+    reminder: ReminderInput,
+  ) => Promise<ReminderPreview>;
 
   addPlan: (tripId: string, plan: PlanInput) => Promise<void>;
   /** Plans that are locked or in a poll can't be changed. */
@@ -205,6 +214,8 @@ export interface TripsContextValue {
     input: RoomInput,
     roomId?: string,
   ) => Promise<SavedRoom>;
+  /** Room types of the hotels on the itinerary booked through BRDRS. */
+  roomOptions: (tripId: string) => Promise<RoomOption[]>;
   /** Its occupants go back to "Not in a room". */
   deleteRoom: (tripId: string, room: Room) => Promise<void>;
   /**
@@ -237,11 +248,8 @@ export interface TripsContextValue {
   deleteDocument: (tripId: string, doc: TripDocument) => Promise<void>;
   /** Keeps a reported document and clears the report. */
   dismissReport: (tripId: string, docId: string) => Promise<void>;
-  /** Asks each member to upload each required document they're missing. */
-  requestDocuments: (
-    trip: Trip,
-    requests: { docType: string; memberId: string }[],
-  ) => Promise<void>;
+  /** Asks each of them for whichever of these documents they're missing. */
+  requestDocuments: (trip: Trip, input: DocRequestInput) => Promise<void>;
 
   addChecklistItem: (tripId: string, input: ChecklistInput) => Promise<void>;
   /** Shows the change right away, and takes it back if saving fails. */
@@ -267,12 +275,6 @@ export interface AnnouncementInput {
   audience: AnnouncementAudience;
   text: string;
   pin: boolean;
-}
-
-export interface PaymentReminder {
-  memberIds: string[];
-  channels: ReminderChannel[];
-  message: string;
 }
 
 export const TripsContext = createContext<TripsContextValue | null>(null);

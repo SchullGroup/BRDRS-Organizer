@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ReceiptText } from "lucide-react";
+import { Check, Paperclip, ReceiptText } from "lucide-react";
 import { PinInput } from "@/components/form/PinInput";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useAction } from "@/hooks/useAction";
+import { webLink } from "@/lib/documents";
 import { firstName, formatMoney } from "@/lib/format";
 import {
   canMarkPaidBack,
@@ -40,6 +41,32 @@ export const SplitDialog = ({ trip, split, onClose }: SplitDialogProps) => (
     {split && <SplitDetails key={split.id} trip={trip} split={split} />}
   </Dialog>
 );
+
+/** A private receipt's link lasts a few minutes after the splits load. */
+const ReceiptLink = ({
+  receipt,
+}: {
+  receipt: NonNullable<Split["receipt"]>;
+}) => {
+  const href = webLink(receipt.url);
+  return (
+    <p className="flex items-center gap-2 text-sm text-slate-600">
+      <Paperclip aria-hidden className="size-4 shrink-0 text-slate-400" />
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-blue-600 hover:underline"
+        >
+          View receipt
+        </a>
+      ) : (
+        "Receipt attached, but it can't be opened right now"
+      )}
+    </p>
+  );
+};
 
 const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
   const { markPaidBack, payBack } = useTrips();
@@ -99,6 +126,8 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
           />
         )}
       </div>
+
+      {split.receipt && <ReceiptLink receipt={split.receipt} />}
 
       <FormAlert message={error} />
       <p role="status" className="sr-only">

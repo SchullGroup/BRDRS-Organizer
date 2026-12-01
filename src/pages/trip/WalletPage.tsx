@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Wallet } from "lucide-react";
+import { AffixInput } from "@/components/form/AffixInput";
+import { Field } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -8,7 +10,14 @@ import { SectionCard } from "@/components/ui/SectionCard";
 import { StatGroup, type Stat } from "@/components/ui/StatGroup";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm, type FieldErrors } from "@/hooks/useZodForm";
-import { daysUntil, formatMoney, plural } from "@/lib/format";
+import {
+  CURRENCY_SYMBOLS,
+  daysUntil,
+  formatMoney,
+  groupDigits,
+  onlyDigits,
+  plural,
+} from "@/lib/format";
 import {
   NO_PIN_MESSAGE,
   walletSchema,
@@ -255,7 +264,33 @@ const WalletForm = ({
             disabled={!!locked || pending}
             onChange={(ids) => setValue("required", ids)}
           />
-          {trip.wallet && <SpendingRules trip={trip} />}
+          {trip.wallet && (
+            <SpendingRules
+              trip={trip}
+              limitField={
+                trip.myRole === "organizer" ? (
+                  <Field
+                    label="Co-organizers can spend up to"
+                    hint="At once, from the wallet. Leave empty for no limit. Saved with your other changes."
+                    error={errors.spendLimit}
+                  >
+                    {(control) => (
+                      <AffixInput
+                        {...control}
+                        data-field="spendLimit"
+                        prefix={CURRENCY_SYMBOLS[trip.currency]}
+                        inputMode="numeric"
+                        placeholder="No limit"
+                        disabled={!!locked || pending}
+                        value={groupDigits(values.spendLimit)}
+                        onChange={(v) => setValue("spendLimit", onlyDigits(v))}
+                      />
+                    )}
+                  </Field>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       </div>
     </div>
@@ -405,7 +440,14 @@ function spendBlocked(trip: Trip) {
   return null;
 }
 
-const SpendingRules = ({ trip }: { trip: Trip }) => {
+const SpendingRules = ({
+  trip,
+  limitField,
+}: {
+  trip: Trip;
+  /** The organizer's field for the co-organizer limit. */
+  limitField?: ReactNode;
+}) => {
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const blocked = spendBlocked(trip);
@@ -423,15 +465,19 @@ const SpendingRules = ({ trip }: { trip: Trip }) => {
             ? formatMoney(trip.approvalThreshold, trip.currency)
             : "Every booking",
     },
-    {
-      label: "Co-organizers can spend up to",
-      value:
-        limit === null
-          ? "No limit"
-          : limit
-            ? formatMoney(limit, trip.currency)
-            : "Nothing",
-    },
+    ...(limitField
+      ? []
+      : [
+          {
+            label: "Co-organizers can spend up to",
+            value:
+              limit === null
+                ? "No limit"
+                : limit
+                  ? formatMoney(limit, trip.currency)
+                  : "Nothing",
+          },
+        ]),
     { label: "Currencies accepted", value: trip.currencies.join(", ") },
   ];
   return (
@@ -462,6 +508,7 @@ const SpendingRules = ({ trip }: { trip: Trip }) => {
           </div>
         ))}
       </dl>
+      {limitField && <div className="mt-4">{limitField}</div>}
       {blocked && (
         <p className="mt-3 text-xs text-slate-500">
           {blocked}, so nothing can be spent from it.
