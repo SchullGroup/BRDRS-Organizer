@@ -27,9 +27,18 @@ export interface PlanInput {
   /** "HH:MM", or null for all day. */
   time: string | null;
   pricePerPerson: number;
-  /** Only these people; null for everyone going. */
-  memberIds: string[] | null;
+  /**
+   * Only these people; null for everyone going. Left out when editing
+   * leaves who's going as it is.
+   */
+  memberIds?: string[] | null;
 }
+
+/**
+ * Who's going: everyone going on the trip, only some of them, or, when
+ * editing, whoever it is now. The backend says how many, not who.
+ */
+export type PlanGoing = "everyone" | "some" | "unchanged";
 
 export interface PlanFormValues {
   title: string;
@@ -40,8 +49,8 @@ export interface PlanFormValues {
   time: string;
   /** As typed, without grouping; the input adds it. */
   pricePerPerson: string;
-  /** Everyone who's going, or only `memberIds`. */
-  everyone: boolean;
+  going: PlanGoing;
+  /** Used for "some". */
   memberIds: string[];
 }
 
@@ -58,10 +67,7 @@ const onTrip = (trip: Trip) => {
 export const goingMembers = (trip: Trip) =>
   trip.members.filter((m) => m.rsvp === "going");
 
-/**
- * `keepGoing` is for editing, which leaves who's going as it is.
- */
-export const planSchema = (trip: Trip, { keepGoing = false } = {}) =>
+export const planSchema = (trip: Trip) =>
   z
     .object({
       title: z
@@ -80,20 +86,22 @@ export const planSchema = (trip: Trip, { keepGoing = false } = {}) =>
         .min(1, "Enter the price per person, or 0 if it's free")
         .transform(parseAmount)
         .pipe(z.number({ error: "Enter numbers only" }).min(0)),
-      everyone: z.boolean(),
+      going: z.enum(["everyone", "some", "unchanged"]),
       memberIds: z.array(z.string()),
     })
     .transform((values, ctx): PlanInput => {
-      const going = values.everyone
-        ? goingMembers(trip).length
-        : values.memberIds.length;
-      if (!going && !keepGoing) {
+      const going =
+        values.going === "everyone"
+          ? goingMembers(trip).length
+          : values.memberIds.length;
+      if (values.going !== "unchanged" && !going) {
         ctx.addIssue({
           code: "custom",
           path: ["memberIds"],
-          message: values.everyone
-            ? "Nobody has said they're going yet. Pick people instead."
-            : "Pick at least one person",
+          message:
+            values.going === "everyone"
+              ? "Nobody has said they're going yet. Pick people instead."
+              : "Pick at least one person",
         });
         return z.NEVER;
       }
@@ -104,7 +112,12 @@ export const planSchema = (trip: Trip, { keepGoing = false } = {}) =>
         day: tripDays(trip).indexOf(values.date) + 1,
         time: values.time || null,
         pricePerPerson: values.pricePerPerson,
-        memberIds: values.everyone ? null : values.memberIds,
+        memberIds:
+          values.going === "unchanged"
+            ? undefined
+            : values.going === "everyone"
+              ? null
+              : values.memberIds,
       };
     });
 

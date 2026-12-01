@@ -44,6 +44,7 @@ import type {
   LockMode,
   Member,
   Plan,
+  Poll,
   Room,
   Split,
   SplitShare,
@@ -113,6 +114,12 @@ export interface TripsContextValue {
   startPoll: (tripId: string, poll: PollInput) => Promise<void>;
   /** An open poll takes its plan with it; a closed one leaves it. */
   deletePoll: (tripId: string, pollId: string) => Promise<void>;
+  /** Another choice for an open poll; the votes so far stay. */
+  addPollOption: (
+    tripId: string,
+    poll: Poll,
+    option: { label: string; pricePerPerson?: number },
+  ) => Promise<void>;
   /** What locking these plans would cost, and whether the trip is ready. */
   previewLock: (tripId: string, planIds: string[]) => Promise<LockPreview>;
   /**
