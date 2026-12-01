@@ -645,12 +645,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
         refreshList();
 
-        // The wallet is saved; what it doesn't cover takes its own requests.
-        const changes = trip.members
-          .filter((m) => m.rsvp === "going" && m.role !== "organizer")
-          .map((m) => ({ ...m, pays: input.required.includes(m.id) }))
-          .filter((m) => m.pays === !!m.exempt)
-          .map((m) => tripsService.setMemberExempt(trip.id, m.id, !m.pays));
+        // Who must pay in is saved with the wallet; the standard share isn't.
+        const changes: Promise<unknown>[] = [];
         if (
           input.mode === "custom" &&
           !sameAmount(input.perPerson, trip.budgetPerPerson)
@@ -664,6 +660,20 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         );
         const failed = results.find((r) => r.status === "rejected");
         if (failed) throw failed.reason;
+      },
+
+      pauseAutoCharge: async (trip, saved, paused) => {
+        const wallet = await moneyService.saveWallet(trip.id, {
+          ...saved,
+          // Limits stay as they are.
+          coOrganizerSpendLimit: undefined,
+          autoChargePaused: paused,
+        });
+        updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
+        noteActivity(
+          trip.id,
+          paused ? "paused auto-charge" : "resumed auto-charge",
+        );
       },
 
       updateLedger: async (trip, patch) => {

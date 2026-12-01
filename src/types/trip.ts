@@ -223,6 +223,12 @@ export interface WalletSettings {
   mode: ContributionMode;
   /** The most a co-organizer can spend from it at once; null for no limit. */
   coOrganizerSpendLimit: number | null;
+  /** Members who opt in, in the BRDRS app, are charged on due dates. */
+  autoCharge: boolean;
+  /** Nobody is charged until it's resumed; who opted in stays. */
+  autoChargePaused: boolean;
+  /** Reminders 3 days before each due date, on it, then every 3 days. */
+  autoReminders: boolean;
 }
 
 export type SplitMethod = "even" | "custom" | "by-room";
@@ -530,7 +536,43 @@ export interface Plan {
   bookedSpots: number;
   /** Spots still to add for everyone going. */
   needsSpots: number;
+  /** Who it's booked with, when it came from BRDRS. Its price is theirs. */
+  supplier?: string;
+  /**
+   * Each person going pays their own share, through the ledger, instead of
+   * the group wallet paying for it.
+   */
+  eachPays: boolean;
 }
+
+/** Something bookable on BRDRS, at one of the supplier's locations. */
+export interface BrdrsOffering {
+  /** The same offering can be sold at several locations. */
+  key: string;
+  offeringId: string;
+  branchId: string;
+  title: string;
+  supplier: string;
+  category: PlanCategory;
+  /** What's included, or its description. */
+  summary: string | null;
+  imageUrl: string | null;
+  location: string;
+  price: number;
+  /** Per head; otherwise a fixed price, like a room for a night. */
+  perPerson: boolean;
+  /** "per person", "per night" */
+  unit: string;
+  /** For the people it was searched for. */
+  total: number;
+  /** YYYY-MM-DD, when it was searched for a day. */
+  freeCancellationUntil: string | null;
+  /** Over your approval limit, so the organizer would have to approve it. */
+  overApprovalLimit: boolean;
+}
+
+/** Which BRDRS offering, and where. */
+export type OfferingRef = Pick<BrdrsOffering, "offeringId" | "branchId">;
 
 export interface PollOption {
   id: string;

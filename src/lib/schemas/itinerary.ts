@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { PlanCategory, PollKind, Trip } from "@/types/trip";
+import type {
+  BrdrsOffering,
+  OfferingRef,
+  PlanCategory,
+  PollKind,
+  Trip,
+} from "@/types/trip";
 import {
   formatShortDate,
   parseAmount,
@@ -26,7 +32,17 @@ export interface PlanInput {
   day: number;
   /** "HH:MM", or null for all day. */
   time: string | null;
+  /** Typed in; a BRDRS offering brings its own. */
   pricePerPerson: number;
+  /** Booked on BRDRS, rather than typed in. */
+  offering?: OfferingRef;
+  /** Hold it with the supplier for 48 hours. */
+  holdSpots: boolean;
+  /**
+   * Locking it shares the cost between the people going, through the
+   * ledger, instead of the group wallet paying.
+   */
+  eachPays: boolean;
   /**
    * Only these people; null for everyone going. Left out when editing
    * leaves who's going as it is.
@@ -52,6 +68,11 @@ export interface PlanFormValues {
   going: PlanGoing;
   /** Used for "some". */
   memberIds: string[];
+  /** Picked from BRDRS; its price and kind come with it. */
+  offering: BrdrsOffering | null;
+  holdSpots: boolean;
+  /** How it's paid: each person, or the group wallet. */
+  eachPays: boolean;
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -88,6 +109,9 @@ export const planSchema = (trip: Trip) =>
         .pipe(z.number({ error: "Enter numbers only" }).min(0)),
       going: z.enum(["everyone", "some", "unchanged"]),
       memberIds: z.array(z.string()),
+      offering: z.custom<BrdrsOffering | null>(),
+      holdSpots: z.boolean(),
+      eachPays: z.boolean(),
     })
     .transform((values, ctx): PlanInput => {
       const going =
@@ -112,6 +136,14 @@ export const planSchema = (trip: Trip) =>
         day: tripDays(trip).indexOf(values.date) + 1,
         time: values.time || null,
         pricePerPerson: values.pricePerPerson,
+        offering: values.offering
+          ? {
+              offeringId: values.offering.offeringId,
+              branchId: values.offering.branchId,
+            }
+          : undefined,
+        holdSpots: !!values.offering && values.holdSpots,
+        eachPays: values.eachPays,
         memberIds:
           values.going === "unchanged"
             ? undefined
@@ -124,7 +156,8 @@ export const planSchema = (trip: Trip) =>
 /* ---------- Polls ---------- */
 
 export const MIN_OPTIONS = 2;
-export const MAX_OPTIONS = 6;
+/** The most the backend lets a poll have. */
+export const MAX_OPTIONS = 8;
 
 export interface PollOptionValues {
   /** For React keys only. */
@@ -133,6 +166,8 @@ export interface PollOptionValues {
   label: string;
   /** As typed; places only, and optional. */
   price: string;
+  /** Picked from BRDRS, which sets its price. */
+  offering?: BrdrsOffering;
 }
 
 export interface PollFormValues {
@@ -161,7 +196,11 @@ export interface PollInput {
   time?: string;
   category: PlanCategory;
   closesOn: string;
-  options: { label: string; pricePerPerson?: number }[];
+  options: {
+    label: string;
+    pricePerPerson?: number;
+    offering?: OfferingRef;
+  }[];
   autoAddWinner: boolean;
 }
 
@@ -179,6 +218,7 @@ export const pollSchema = (trip: Trip) =>
           key: z.string(),
           label: z.string().trim(),
           price: z.string(),
+          offering: z.custom<BrdrsOffering>().optional(),
         }),
       ),
       addWinner: z.boolean(),
@@ -198,7 +238,7 @@ export const pollSchema = (trip: Trip) =>
         values.kind === "dates" ? formatShortDate(o.label) : o.label,
       );
       const prices = filled.map((o) =>
-        places && o.price ? parseAmount(o.price) : undefined,
+        places && o.price && !o.offering ? parseAmount(o.price) : undefined,
       );
       if (filled.length < MIN_OPTIONS) {
         issue("options", `Add at least ${MIN_OPTIONS} options`);
@@ -237,10 +277,17 @@ export const pollSchema = (trip: Trip) =>
         time: places ? values.time : undefined,
         category: places ? values.category : "Other",
         closesOn: values.closesOn,
-        options: labels.map((label, i) => ({
-          label,
-          pricePerPerson: prices[i],
-        })),
+        options: labels.map((label, i) => {
+          const offering = places ? filled[i].offering : undefined;
+          return {
+            label,
+            pricePerPerson: prices[i],
+            offering: offering && {
+              offeringId: offering.offeringId,
+              branchId: offering.branchId,
+            },
+          };
+        }),
         autoAddWinner: values.addWinner,
       };
     });

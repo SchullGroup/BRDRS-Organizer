@@ -43,6 +43,7 @@ import type {
   LedgerSettings,
   LockMode,
   Member,
+  OfferingRef,
   Plan,
   Poll,
   Room,
@@ -118,7 +119,7 @@ export interface TripsContextValue {
   addPollOption: (
     tripId: string,
     poll: Poll,
-    option: { label: string; pricePerPerson?: number },
+    option: { label: string; pricePerPerson?: number; offering?: OfferingRef },
   ) => Promise<void>;
   /** What locking these plans would cost, and whether the trip is ready. */
   previewLock: (tripId: string, planIds: string[]) => Promise<LockPreview>;
@@ -180,6 +181,15 @@ export interface TripsContextValue {
 
   /** Sets up the wallet, or saves changes to it. */
   saveWallet: (trip: Trip, input: WalletInput) => Promise<void>;
+  /**
+   * Stops or restarts auto-charge. The backend replaces the whole wallet, so
+   * it takes the wallet as saved.
+   */
+  pauseAutoCharge: (
+    trip: Trip,
+    saved: WalletInput,
+    paused: boolean,
+  ) => Promise<void>;
   /** Shows the change right away, and takes it back if saving fails. */
   updateLedger: (trip: Trip, patch: Partial<LedgerSettings>) => Promise<void>;
   /** Records the split and shares it in the chat. */

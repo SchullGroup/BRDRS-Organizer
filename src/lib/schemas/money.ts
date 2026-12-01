@@ -41,6 +41,8 @@ export interface WalletFormValues {
   schedule: InstallmentDraft[];
   /** What a co-organizer can spend at once, digits only; empty for no limit. */
   spendLimit: string;
+  autoCharge: boolean;
+  autoReminders: boolean;
 }
 
 export interface MemberAmount {
@@ -53,10 +55,15 @@ export interface WalletInput {
   perPerson: number;
   /** Everyone's share, in custom mode. */
   shares?: MemberAmount[];
+  /** Everyone on the trip who must pay in, not only people going. */
   required: string[];
   schedule: { label: string; amount: number; dueDate: string }[];
   /** Null for no limit. Left out, it stays as it is. */
   coOrganizerSpendLimit?: number | null;
+  autoCharge: boolean;
+  /** Left out, it stays as it is. */
+  autoChargePaused?: boolean;
+  autoReminders: boolean;
 }
 
 /**
@@ -105,6 +112,8 @@ export const walletSchema = (trip: Trip) => {
           (value) => Number(value || 0) <= 1_000_000_000,
           "That's more than the wallet can hold",
         ),
+      autoCharge: z.boolean(),
+      autoReminders: z.boolean(),
     })
     .superRefine((values, ctx) => {
       const issue = (path: string, message: string) =>
@@ -178,7 +187,17 @@ export const walletSchema = (trip: Trip) => {
               amount: customShare(m, values) || 0,
             }))
           : undefined,
-      required: values.required,
+      // The form only asks about people going. The organizer always pays,
+      // and anyone else keeps what they had.
+      required: trip.members
+        .filter((m) =>
+          m.role === "organizer"
+            ? true
+            : m.rsvp === "going"
+              ? values.required.includes(m.id)
+              : !m.exempt,
+        )
+        .map((m) => m.id),
       schedule: [...values.schedule]
         .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
         .map((row) => ({
@@ -193,6 +212,8 @@ export const walletSchema = (trip: Trip) => {
             ? Number(values.spendLimit)
             : null
           : undefined,
+      autoCharge: values.autoCharge,
+      autoReminders: values.autoReminders,
     }));
 };
 
