@@ -1,7 +1,12 @@
+import { AuthProvider } from "./stores/AuthProvider";
 import { AppRouter } from "./routes";
 
 function App() {
-  return <AppRouter />;
+  return (
+    <AuthProvider>
+      <AppRouter />
+    </AuthProvider>
+  );
 }
 
 export default App;
