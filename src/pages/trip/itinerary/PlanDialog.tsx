@@ -28,7 +28,8 @@ import {
   type PlanGoing,
 } from "@/lib/schemas/itinerary";
 import { useTrips } from "@/stores/trips-context";
-import type { Plan, PlanCategory, Trip } from "@/types/trip";
+import type { BrdrsOffering, Plan, PlanCategory, Trip } from "@/types/trip";
+import { OfferingSearch } from "./OfferingSearch";
 
 interface PlanDialogProps {
   trip: Trip;
@@ -64,7 +65,7 @@ export const PlanDialog = ({
     description={
       plan
         ? "Changes show on the shared itinerary straight away."
-        : "Something to do, eat or book. It goes on the shared itinerary."
+        : "Book it on BRDRS or type it in. It goes on the shared itinerary."
     }
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
@@ -98,6 +99,8 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
       // The backend says how many are going, not who, unless it's everyone.
       going: all ? "everyone" : "unchanged",
       memberIds: all ? everyone : [],
+      offering: null,
+      holdSpots: false,
     };
   }
   return {
@@ -108,6 +111,8 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
     pricePerPerson: "",
     going: "everyone",
     memberIds: everyone,
+    offering: null,
+    holdSpots: true,
   };
 }
 
@@ -137,8 +142,17 @@ const PlanForm = ({
       : values.going === "everyone"
         ? going.length
         : values.memberIds.length;
+  const { offering } = values;
   const price = parseAmount(values.pricePerPerson);
-  const total = Number.isNaN(price) ? null : price * people;
+  // A fixed price, like a room's, is the same however many go.
+  const total =
+    offering && !offering.perPerson
+      ? offering.price
+      : Number.isNaN(price)
+        ? null
+        : price * people;
+  // Its price is the supplier's, from BRDRS.
+  const supplier = offering?.supplier ?? plan?.supplier;
   // Only co-organizers need approval, for plans that cost more in all.
   const overLimit =
     trip.myRole !== "organizer" &&
@@ -152,6 +166,18 @@ const PlanForm = ({
     plan && !offered.includes(plan.category)
       ? [...offered, plan.category]
       : offered;
+
+  /** Fills in the plan from what was picked; picking it again unpicks it. */
+  const pick = (next: BrdrsOffering) => {
+    if (offering?.key === next.key) {
+      setValue("offering", null);
+      return;
+    }
+    setValue("offering", next);
+    setValue("title", next.title.slice(0, 80));
+    setValue("category", next.category);
+    setValue("pricePerPerson", amountText(next.price));
+  };
 
   const submit = async () => {
     const data = validate(planSchema(trip));
@@ -178,7 +204,25 @@ const PlanForm = ({
     >
       <FormAlert message={error} />
 
-      <Field label="What's the plan" error={errors.title}>
+      {!plan && (
+        <OfferingSearch
+          trip={trip}
+          label="Find something to book on BRDRS"
+          date={values.date}
+          time={values.time}
+          going={people}
+          picked={offering ? [offering.key] : []}
+          onPick={pick}
+        />
+      )}
+
+      <Field
+        label={offering ? "Name it on the itinerary" : "What's the plan"}
+        hint={
+          plan || offering ? undefined : "Or type in something not on BRDRS"
+        }
+        error={errors.title}
+      >
         {(control) => (
           <input
             {...control}
@@ -193,22 +237,25 @@ const PlanForm = ({
         )}
       </Field>
 
-      <Field group label="Kind of plan" error={errors.category}>
-        {() => (
-          <div className="flex flex-wrap gap-2">
-            {categories.map((category, index) => (
-              <Chip
-                key={category}
-                data-field={index === 0 ? "category" : undefined}
-                selected={values.category === category}
-                onClick={() => setValue("category", category)}
-              >
-                {category}
-              </Chip>
-            ))}
-          </div>
-        )}
-      </Field>
+      {/* What's picked from BRDRS is its own kind. */}
+      {!offering && (
+        <Field group label="Kind of plan" error={errors.category}>
+          {() => (
+            <div className="flex flex-wrap gap-2">
+              {categories.map((category, index) => (
+                <Chip
+                  key={category}
+                  data-field={index === 0 ? "category" : undefined}
+                  selected={values.category === category}
+                  onClick={() => setValue("category", category)}
+                >
+                  {category}
+                </Chip>
+              ))}
+            </div>
+          )}
+        </Field>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Day" error={errors.date}>
@@ -240,11 +287,15 @@ const PlanForm = ({
           )}
         </Field>
         <Field
-          label="Price per person"
+          label={offering && !offering.perPerson ? "Price" : "Price per person"}
           hint={
             overLimit
               ? `Over the ${formatMoneyShort(trip.approvalThreshold ?? 0, trip.currency)} approval limit in all, so the organizer has to approve it`
-              : "0 if it's free"
+              : offering
+                ? `${offering.unit}, set by ${offering.supplier}`
+                : supplier
+                  ? `Set by ${supplier}`
+                  : "0 if it's free"
           }
           error={errors.pricePerPerson}
         >
@@ -255,6 +306,7 @@ const PlanForm = ({
               prefix={CURRENCY_SYMBOLS[trip.currency]}
               inputMode="decimal"
               placeholder="25,000"
+              disabled={!!supplier}
               value={groupAmount(values.pricePerPerson)}
               onChange={(v) => setValue("pricePerPerson", cleanAmount(v))}
             />
@@ -272,16 +324,31 @@ const PlanForm = ({
         onMembers={(ids) => setValue("memberIds", ids)}
       />
 
-      {!plan && (
-        // The backend can't add a plan as locked without charging for it.
+      {offering ? (
         <div className="rounded-xl border border-slate-200 p-4">
           <ToggleRow
-            label="Already booked"
-            description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
-            checked={false}
-            disabled
+            label={`Hold ${plural(people, "spot")} now`}
+            description={
+              values.holdSpots
+                ? `${offering.supplier} holds it for 48 hours. Nothing is charged until you lock it. If it isn't locked by then, it comes off the itinerary.`
+                : "It stays on the itinerary without a hold. Nothing is charged until you lock it."
+            }
+            checked={values.holdSpots}
+            onChange={(on) => setValue("holdSpots", on)}
           />
         </div>
+      ) : (
+        !plan && (
+          // The backend can't add a plan as locked without charging for it.
+          <div className="rounded-xl border border-slate-200 p-4">
+            <ToggleRow
+              label="Already booked"
+              description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
+              checked={false}
+              disabled
+            />
+          </div>
+        )
       )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">

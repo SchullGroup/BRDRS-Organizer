@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ChartNoAxesColumn, Plus, X } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/format";
 import { dayLabel, timeLabel, tripDays } from "@/lib/itinerary";
 import {
+  goingMembers,
   MAX_OPTIONS,
   MIN_OPTIONS,
   PLAN_CATEGORIES,
@@ -28,7 +30,8 @@ import {
 } from "@/lib/schemas/itinerary";
 import { newId } from "@/stores/trip-helpers";
 import { useTrips } from "@/stores/trips-context";
-import type { PlanCategory, PollKind, Trip } from "@/types/trip";
+import type { BrdrsOffering, PlanCategory, PollKind, Trip } from "@/types/trip";
+import { OfferingSearch, PickedOffering } from "./OfferingSearch";
 
 const KINDS: { value: PollKind; label: string }[] = [
   { value: "places", label: "Places" },
@@ -112,6 +115,10 @@ const PollForm = ({
     initialValues(trip, day),
   );
   const places = values.kind === "places";
+  const [searching, setSearching] = useState(false);
+  const picked = values.options.flatMap((o) =>
+    o.offering ? [o.offering.key] : [],
+  );
   // Those going, or maybe.
   const voters = trip.members.filter(
     (m) => m.rsvp === "going" || m.rsvp === "maybe",
@@ -128,6 +135,38 @@ const PollForm = ({
       "options",
       values.options.map((o) => (o.key === key ? { ...o, ...patch } : o)),
     );
+
+  /**
+   * Puts an offering in the first empty option, or a new one. Picking one
+   * that's there takes it out again.
+   */
+  const pick = (offering: BrdrsOffering) => {
+    const { options } = values;
+    if (picked.includes(offering.key)) {
+      const rest = options.filter((o) => o.offering?.key !== offering.key);
+      setValue(
+        "options",
+        rest.length < MIN_OPTIONS ? [...rest, emptyOption()] : rest,
+      );
+      return;
+    }
+    const option = {
+      key: newId("opt"),
+      label: offering.title.slice(0, 60),
+      price: "",
+      offering,
+    };
+    const empty = options.findIndex((o) => !o.label && !o.price);
+    setValue(
+      "options",
+      empty === -1
+        ? [...options, option]
+        : options.map((o, i) => (i === empty ? option : o)),
+    );
+  };
+  const full =
+    values.options.length >= MAX_OPTIONS &&
+    values.options.every((o) => o.label || o.price);
 
   const submit = async () => {
     const data = validate(pollSchema(trip));
@@ -175,10 +214,17 @@ const PollForm = ({
           value={values.kind}
           onChange={(kind) => {
             setValue("kind", kind);
-            // Names and dates don't carry over between the two.
+            // Names and dates don't carry over between the two, and only
+            // places come from BRDRS.
             if ((kind === "dates") !== (values.kind === "dates")) {
               setValue("options", [emptyOption(), emptyOption()]);
+            } else if (kind !== "places" && picked.length) {
+              setValue(
+                "options",
+                values.options.map((o) => ({ ...o, offering: undefined })),
+              );
             }
+            if (kind !== "places") setSearching(false);
           }}
           className="self-start"
         />
@@ -188,11 +234,40 @@ const PollForm = ({
         aria-describedby={errors.options ? "poll-options-error" : undefined}
         className="flex flex-col gap-2"
       >
-        <legend className="mb-1.5 text-sm text-slate-700">Options</legend>
+        <legend className="mb-1.5 flex w-full items-center justify-between gap-3 text-sm text-slate-700">
+          Options
+          {places && (
+            <button
+              type="button"
+              aria-expanded={searching}
+              onClick={() => setSearching((on) => !on)}
+              className="cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              {searching ? "Done searching" : "Search BRDRS"}
+            </button>
+          )}
+        </legend>
+        {places && searching && (
+          <div className="mb-2 rounded-xl bg-slate-50 p-3">
+            <OfferingSearch
+              trip={trip}
+              label="Add places from BRDRS"
+              date={values.date}
+              time={values.time}
+              going={goingMembers(trip).length}
+              picked={picked}
+              onPick={pick}
+              multiple
+              full={full}
+            />
+          </div>
+        )}
         <ul className="flex flex-col gap-2">
           {values.options.map((option, index) => (
             <li key={option.key} className="flex items-center gap-2">
-              {values.kind === "dates" ? (
+              {places && option.offering ? (
+                <PickedOffering trip={trip} offering={option.offering} />
+              ) : values.kind === "dates" ? (
                 <input
                   data-field={index === 0 ? "options" : undefined}
                   aria-label={`Option ${index + 1}`}
@@ -220,7 +295,7 @@ const PollForm = ({
                   className={inputClass}
                 />
               )}
-              {places && (
+              {places && !option.offering && (
                 <AffixInput
                   aria-label={`Option ${index + 1} price per person (optional)`}
                   prefix={CURRENCY_SYMBOLS[trip.currency]}
@@ -269,7 +344,7 @@ const PollForm = ({
         >
           {errors.options ??
             (places
-              ? `${MIN_OPTIONS} to ${MAX_OPTIONS} options. Prices are per person and optional.`
+              ? `${MIN_OPTIONS} to ${MAX_OPTIONS} options. Prices are per person and optional; places from BRDRS come with theirs.`
               : `${MIN_OPTIONS} to ${MAX_OPTIONS} options`)}
         </p>
       </fieldset>

@@ -534,7 +534,38 @@ export interface Plan {
   bookedSpots: number;
   /** Spots still to add for everyone going. */
   needsSpots: number;
+  /** Who it's booked with, when it came from BRDRS. Its price is theirs. */
+  supplier?: string;
 }
+
+/** Something bookable on BRDRS, at one of the supplier's locations. */
+export interface BrdrsOffering {
+  /** The same offering can be sold at several locations. */
+  key: string;
+  offeringId: string;
+  branchId: string;
+  title: string;
+  supplier: string;
+  category: PlanCategory;
+  /** What's included, or its description. */
+  summary: string | null;
+  imageUrl: string | null;
+  location: string;
+  price: number;
+  /** Per head; otherwise a fixed price, like a room for a night. */
+  perPerson: boolean;
+  /** "per person", "per night" */
+  unit: string;
+  /** For the people it was searched for. */
+  total: number;
+  /** YYYY-MM-DD, when it was searched for a day. */
+  freeCancellationUntil: string | null;
+  /** Over your approval limit, so the organizer would have to approve it. */
+  overApprovalLimit: boolean;
+}
+
+/** Which BRDRS offering, and where. */
+export type OfferingRef = Pick<BrdrsOffering, "offeringId" | "branchId">;
 
 export interface PollOption {
   id: string;

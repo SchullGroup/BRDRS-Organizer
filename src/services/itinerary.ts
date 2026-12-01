@@ -2,13 +2,15 @@
  * A trip's itinerary plans, polls and locking, from BRDRS-BACKEND's
  * /group-trips/:id/itinerary and /group-trips/:id/polls routes.
  */
-import { sameAmount } from "@/lib/format";
+import { sameAmount, toISODate } from "@/lib/format";
 import type { PlanInput, PollInput } from "@/lib/schemas/itinerary";
 import { api } from "@/services/api/client";
 import { endOfDay, toDay, tripUrl } from "@/services/trips";
 import type {
+  BrdrsOffering,
   Currency,
   LockMode,
+  OfferingRef,
   Plan,
   PlanCategory,
   PlanStatus,
@@ -48,6 +50,9 @@ interface BackendPlan {
   /** The plan's total for everyone going to it. */
   amount: number;
   bookingRef: string | null;
+  /** Who it's booked with, for a BRDRS offering. */
+  sourceLabel: string | null;
+  offeringId: string | null;
   pollId: string | null;
   holdExpiresAt: string | null;
   autoLock: boolean;
@@ -130,6 +135,24 @@ interface BackendPoll {
   }[];
 }
 
+interface BackendOffering {
+  offeringId: string;
+  vendorName: string;
+  branchId: string;
+  title: string;
+  category: "FOOD" | "STAY" | "EXPERIENCE";
+  summary: string | null;
+  imageUrl: string | null;
+  location: string;
+  unitPrice: number;
+  /** "PER_PERSON", "PER_NIGHT", "PER_PORTION" */
+  priceUnit: string;
+  perPerson: boolean;
+  total: number;
+  freeCancellationUntil: string | null;
+  overApprovalLimit: boolean;
+}
+
 interface BackendLockPreview {
   bookings: {
     id: string;
@@ -159,6 +182,18 @@ interface BackendLockResult {
 }
 
 /* ---------- App shapes ---------- */
+
+/** What to look for on BRDRS. */
+export interface BrdrsSearch {
+  query: string;
+  /** The trip day it's for, from 1, for when free cancellation ends. */
+  day?: number;
+  time?: string;
+  /** How many people the totals are for. */
+  going?: number;
+  /** Only near the trip's destination and cities. */
+  nearTrip: boolean;
+}
 
 /** What locking a booking would cost, from the backend's own quote. */
 export interface LockQuote {
@@ -335,8 +370,56 @@ function toPlan(
     heldUntil: plan.holdExpiresAt ?? undefined,
     bookedSpots: plan.bookedSpots,
     needsSpots: plan.needsSpots,
+    supplier: plan.offeringId ? (plan.sourceLabel ?? "BRDRS") : undefined,
   };
 }
+
+/** "PER_NIGHT" → "per night" */
+const unitLabel = (offering: BackendOffering) =>
+  offering.perPerson
+    ? "per person"
+    : offering.priceUnit.startsWith("PER_")
+      ? offering.priceUnit.toLowerCase().replace(/_/g, " ")
+      : "in all";
+
+const toOffering = (offering: BackendOffering): BrdrsOffering => ({
+  key: `${offering.offeringId}:${offering.branchId}`,
+  offeringId: offering.offeringId,
+  branchId: offering.branchId,
+  title: offering.title,
+  supplier: offering.vendorName,
+  category: CATEGORIES[offering.category],
+  summary: offering.summary,
+  imageUrl: offering.imageUrl,
+  location: offering.location,
+  price: offering.unitPrice,
+  perPerson: offering.perPerson,
+  unit: unitLabel(offering),
+  total: offering.total,
+  freeCancellationUntil: offering.freeCancellationUntil
+    ? toISODate(new Date(offering.freeCancellationUntil))
+    : null,
+  overApprovalLimit: offering.overApprovalLimit,
+});
+
+/** A poll option, from BRDRS or typed in. */
+const toOptionBody = (
+  option: { label: string; pricePerPerson?: number; offering?: OfferingRef },
+  category?: BackendCategory,
+) =>
+  option.offering
+    ? {
+        // BRDRS fills in the price and location from the offering.
+        label: option.label,
+        offeringId: option.offering.offeringId,
+        branchId: option.offering.branchId,
+        category,
+      }
+    : {
+        label: option.label,
+        priceFrom: option.pricePerPerson ?? null,
+        category,
+      };
 
 /** One of your own itineraries, or a share link pasted as is. */
 const fromBody = (from: ImportFrom) =>
@@ -491,19 +574,50 @@ export const itineraryService = {
     await api.post(tripUrl(tripId, "/import/undo"));
   },
 
+  /**
+   * Food, stays and experiences sold on BRDRS, in the trip's currency, one
+   * row per location.
+   */
+  searchBrdrs: async (
+    tripId: string,
+    search: BrdrsSearch,
+    signal?: AbortSignal,
+  ): Promise<BrdrsOffering[]> =>
+    (
+      await api.get<{ items: BackendOffering[] }>(
+        tripUrl(tripId, "/itinerary/search"),
+        {
+          query: {
+            q: search.query.trim(),
+            day: search.day,
+            time: search.time,
+            going: search.going,
+            nearTrip: search.nearTrip,
+            limit: 30,
+          },
+          signal,
+        },
+      )
+    ).items.map(toOffering),
+
   addPlan: async (tripId: string, input: PlanInput) => {
     await api.post(tripUrl(tripId, "/itinerary/items"), {
       day: input.day,
       time: input.time,
       title: input.title,
       category: BACKEND_CATEGORIES[input.category],
-      unitPrice: input.pricePerPerson,
-      perPerson: true,
+      // A BRDRS offering brings its own price, which always wins.
+      ...(input.offering
+        ? {
+            offeringId: input.offering.offeringId,
+            branchId: input.offering.branchId,
+          }
+        : { unitPrice: input.pricePerPerson, perPerson: true }),
       attendeeMemberIds: input.memberIds,
       paymentMode: "GROUP_WALLET",
-      // A hold lapses after 48 hours, and a typed-in plan has no supplier to
-      // hold it with.
-      holdSpots: false,
+      // A hold lapses after 48 hours. A typed-in plan has no supplier to hold
+      // it with, so it never has one.
+      holdSpots: input.holdSpots,
     });
   },
 
@@ -558,11 +672,7 @@ export const itineraryService = {
       day: input.day,
       time: input.time ?? null,
       closesAt: endOfDay(input.closesOn),
-      options: input.options.map((o) => ({
-        label: o.label,
-        priceFrom: o.pricePerPerson ?? null,
-        category,
-      })),
+      options: input.options.map((o) => toOptionBody(o, category)),
       autoAddWinner: input.autoAddWinner,
     });
   },
@@ -574,13 +684,20 @@ export const itineraryService = {
   addPollOption: async (
     tripId: string,
     pollId: string,
-    option: { label: string; pricePerPerson?: number; category?: PlanCategory },
+    option: {
+      label: string;
+      pricePerPerson?: number;
+      offering?: OfferingRef;
+      category?: PlanCategory;
+    },
   ) => {
-    await api.post(pollUrl(tripId, pollId, "/options"), {
-      label: option.label,
-      priceFrom: option.pricePerPerson ?? null,
-      category: option.category && BACKEND_CATEGORIES[option.category],
-    });
+    await api.post(
+      pollUrl(tripId, pollId, "/options"),
+      toOptionBody(
+        option,
+        option.category && BACKEND_CATEGORIES[option.category],
+      ),
+    );
   },
 
   /** Without an option, the one with the most votes wins. */
