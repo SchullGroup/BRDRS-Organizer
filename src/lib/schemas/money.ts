@@ -61,6 +61,8 @@ export interface WalletInput {
   /** Null for no limit. Left out, it stays as it is. */
   coOrganizerSpendLimit?: number | null;
   autoCharge: boolean;
+  /** Left out, it stays as it is. */
+  autoChargePaused?: boolean;
   autoReminders: boolean;
 }
 

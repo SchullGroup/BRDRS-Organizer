@@ -306,7 +306,11 @@ export const ScheduleFields = ({
       <div className="flex flex-col gap-4 border-t border-slate-200 pt-5">
         <ToggleRow
           label="Auto-charge on due dates"
-          description="Charges the BRDRS Wallet of members who turn it on in the BRDRS app"
+          description={
+            trip.wallet?.autoChargePaused
+              ? "Paused. Resume it at the top of the page."
+              : "Charges the BRDRS Wallet of members who turn it on in the BRDRS app"
+          }
           checked={values.autoCharge}
           onChange={(on) => setValue("autoCharge", on)}
         />

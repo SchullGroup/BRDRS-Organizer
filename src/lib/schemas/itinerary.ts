@@ -39,6 +39,11 @@ export interface PlanInput {
   /** Hold it with the supplier for 48 hours. */
   holdSpots: boolean;
   /**
+   * Locking it shares the cost between the people going, through the
+   * ledger, instead of the group wallet paying.
+   */
+  eachPays: boolean;
+  /**
    * Only these people; null for everyone going. Left out when editing
    * leaves who's going as it is.
    */
@@ -66,6 +71,8 @@ export interface PlanFormValues {
   /** Picked from BRDRS; its price and kind come with it. */
   offering: BrdrsOffering | null;
   holdSpots: boolean;
+  /** How it's paid: each person, or the group wallet. */
+  eachPays: boolean;
 }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -104,6 +111,7 @@ export const planSchema = (trip: Trip) =>
       memberIds: z.array(z.string()),
       offering: z.custom<BrdrsOffering | null>(),
       holdSpots: z.boolean(),
+      eachPays: z.boolean(),
     })
     .transform((values, ctx): PlanInput => {
       const going =
@@ -135,6 +143,7 @@ export const planSchema = (trip: Trip) =>
             }
           : undefined,
         holdSpots: !!values.offering && values.holdSpots,
+        eachPays: values.eachPays,
         memberIds:
           values.going === "unchanged"
             ? undefined
