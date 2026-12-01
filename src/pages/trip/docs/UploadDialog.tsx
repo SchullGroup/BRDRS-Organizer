@@ -6,7 +6,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
-import { docLabel, isProtected, OTHER_DOC, pluralDoc } from "@/lib/documents";
+import { docLabel, isProtected, OTHER_DOC } from "@/lib/documents";
 import { formatFileSize, plural, shortName } from "@/lib/format";
 import {
   fileTypeOf,
@@ -61,8 +61,8 @@ interface Item {
   docType: string;
   /** 0–100. */
   progress: number;
-  /** Set once the file is on the bucket. */
-  url?: string;
+  /** The private file's key, once it's on the bucket. */
+  key?: string;
   /** Why it can't be uploaded, or why uploading it failed. */
   problem?: string;
 }
@@ -91,8 +91,8 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const uploads = useRef(
     new Map<string, { controller: AbortController; done: Promise<void> }>(),
   );
-  /** Links to the files that have finished uploading, by item id. */
-  const urls = useRef(new Map<string, string>());
+  /** Keys of the files that have finished uploading, by item id. */
+  const keys = useRef(new Map<string, string>());
 
   useEffect(() => {
     const current = uploads.current;
@@ -101,31 +101,31 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
 
   const you = trip.members.find((m) => m.isYou);
   const required = trip.docSettings.required;
-  const unavailable = required.filter(isProtected);
   const typeOptions = [
     { value: BOOKING, label: "Booking confirmation" },
     { value: TICKET, label: "Ticket" },
     ...required
-      .filter((t) => !isProtected(t) && t !== BOOKING && t !== TICKET)
+      .filter((t) => t !== BOOKING && t !== TICKET)
       .map((t) => ({ value: t, label: `Your ${docLabel(t).toLowerCase()}` })),
     { value: OTHER_DOC, label: "Other" },
   ];
+  const someProtected = items.some((i) => isProtected(i.docType));
 
   const update = (id: string, patch: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.id === id ? { ...i, ...patch } : i)));
 
   const startUpload = (item: Item) => {
     const controller = new AbortController();
+    // Private, so a file opens only for people allowed to see it.
     const done = uploadFile(item.file, {
       folder: DOCUMENT_FOLDER,
-      randomName: true,
+      visibility: "private",
       onProgress: (progress) => update(item.id, { progress }),
       signal: controller.signal,
     })
-      .then((result) => {
-        if (result.visibility !== "public") throw new Error("No link to save");
-        urls.current.set(item.id, result.url);
-        update(item.id, { url: result.url, progress: 100 });
+      .then(({ key }) => {
+        keys.current.set(item.id, key);
+        update(item.id, { key, progress: 100 });
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
@@ -159,7 +159,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const remove = (id: string) => {
     uploads.current.get(id)?.controller.abort();
     uploads.current.delete(id);
-    urls.current.delete(id);
+    keys.current.delete(id);
     setItems((all) => all.filter((i) => i.id !== id));
   };
 
@@ -195,13 +195,13 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     // The list can't change while saving, so it's the one shown now.
     const saved: string[] = [];
     for (const item of items) {
-      const url = urls.current.get(item.id);
-      if (!url) continue;
+      const objectKey = keys.current.get(item.id);
+      if (!objectKey) continue;
       try {
         await addDocument(trip.id, {
           name: nameFor(item),
           fileType: fileTypeOf(item.file),
-          url,
+          objectKey,
           docType: item.docType,
           visibleTo,
         });
@@ -216,7 +216,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       onDone();
       return;
     }
-    saved.forEach((id) => urls.current.delete(id));
+    saved.forEach((id) => keys.current.delete(id));
     setItems((all) => all.filter((i) => !saved.includes(i.id)));
     setError(
       saved.length
@@ -225,7 +225,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     );
   };
 
-  const uploading = items.filter((i) => !i.url && !i.problem).length;
+  const uploading = items.filter((i) => !i.key && !i.problem).length;
   const footer = items.length
     ? [
         plural(items.length, "file"),
@@ -245,10 +245,6 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       className="mt-5 flex flex-col gap-5"
     >
       <FormAlert message={error} />
-      <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
-        Anyone who gets hold of a file's link can open it, even if it's for
-        organizers only. Don't upload passports or IDs here.
-      </p>
 
       <div
         onDragOver={(e) => {
@@ -306,12 +302,6 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
           ))}
         </ul>
       )}
-      {unavailable.length > 0 && (
-        <p className="-mt-2 text-xs text-slate-500">
-          {unavailable.map((t) => pluralDoc(docLabel(t))).join(" and ")} can't
-          be uploaded here yet.
-        </p>
-      )}
 
       <div className="flex flex-col gap-1.5">
         <p aria-hidden className="text-sm text-slate-700">
@@ -327,7 +317,9 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         <p className="text-xs text-slate-500">
           {visibleTo === "everyone"
             ? "Everyone on the trip can open them."
-            : "Only organizers see them in the list."}
+            : "Only organizers can see and open them."}
+          {someProtected &&
+            " Passports and visas are only ever shown to organizers."}
         </p>
       </div>
 
@@ -368,7 +360,7 @@ const FileRow = ({
   onRemove,
   onRetry,
 }: FileRowProps) => {
-  const { file, problem, url, progress } = item;
+  const { file, problem, key, progress } = item;
   const canRetry = !!problem && !uploadProblem(file);
   return (
     <li
@@ -392,7 +384,7 @@ const FileRow = ({
             {" · "}
             {problem ? (
               <span className="text-red-600">{problem}</span>
-            ) : url ? (
+            ) : key ? (
               <span className="text-green-600">Uploaded</span>
             ) : (
               <span className="text-slate-500">
@@ -438,7 +430,7 @@ const FileRow = ({
           <X className="size-4" />
         </button>
       </div>
-      {!url && !problem && (
+      {!key && !problem && (
         <ProgressBar value={progress / 100} label={`Uploading ${file.name}`} />
       )}
     </li>

@@ -1,8 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellOff,
+  CircleAlert,
+  Clock,
   CloudOff,
+  EllipsisVertical,
   FileText,
   MapPin,
   Megaphone,
@@ -17,6 +26,7 @@ import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -52,6 +62,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   Member,
+  OutgoingMessage,
   Trip,
   TripChat,
 } from "@/types/trip";
@@ -179,8 +190,34 @@ function useMessageSearch(tripId: string, query: string) {
   return found.query === query ? found : { messages: null, error: "" };
 }
 
+/** What an organizer can do to a message in the chat. */
+interface MessageActions {
+  pinnedId: string | undefined;
+  onPin: (message: ChatMessage) => void;
+  onUnpin: (message: ChatMessage) => void;
+  onDelete: (message: ChatMessage) => void;
+}
+
+/** Your messages that aren't saved yet, and what you can do to them. */
+interface Outbox {
+  messages: OutgoingMessage[];
+  onResend: (message: OutgoingMessage) => void;
+  onDiscard: (message: OutgoingMessage) => void;
+}
+
 const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
-  const { setChatMuted, unpinMessage, loadEarlierMessages } = useTrips();
+  const {
+    setChatMuted,
+    pinMessage,
+    unpinMessage,
+    deleteMessage,
+    loadEarlierMessages,
+    resendMessage,
+    discardMessage,
+  } = useTrips();
+  /** Kept while the dialog closes, so its text doesn't change. */
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [params] = useSearchParams();
   const rawQuery = params.get("q") ?? "";
   const query = rawQuery.trim();
@@ -189,6 +226,29 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
   const members = new Map(trip.members.map((m) => [m.id, m]));
   const pinned = chat.pinned;
   const shown = query ? (search.messages ?? []) : chat.messages;
+  const actions: MessageActions = {
+    pinnedId: pinned?.id,
+    onPin: (message) =>
+      void run(
+        () => pinMessage(trip.id, message.id),
+        "We couldn't pin the message. Try again.",
+      ),
+    onUnpin: (message) =>
+      void run(
+        () => unpinMessage(trip.id, message.id),
+        "We couldn't unpin the message. Try again.",
+      ),
+    onDelete: (message) => {
+      setDeleting(message);
+      setDeleteOpen(true);
+    },
+  };
+  const outbox: Outbox = {
+    // Search results are only saved messages.
+    messages: query ? [] : chat.outgoing,
+    onResend: (message) => resendMessage(trip.id, message.localId),
+    onDiscard: (message) => discardMessage(trip.id, message.localId),
+  };
 
   return (
     <section
@@ -245,12 +305,7 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
           <button
             type="button"
             disabled={pending}
-            onClick={() =>
-              void run(
-                () => unpinMessage(trip.id, pinned.id),
-                "We couldn't unpin the message. Try again.",
-              )
-            }
+            onClick={() => actions.onUnpin(pinned)}
             className="shrink-0 cursor-pointer rounded-md p-1 text-slate-500 hover:bg-blue-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed"
           >
             <X className="size-4" />
@@ -276,6 +331,8 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
         messages={shown}
         members={members}
         searching={!!query}
+        actions={actions}
+        outbox={outbox}
         earlier={
           !query && chat.earlierBefore
             ? () =>
@@ -287,6 +344,23 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
         }
       />
       <Composer trip={trip} />
+
+      {deleting && (
+        <ConfirmDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          title="Delete this message?"
+          description={
+            deleting.authorId === trip.members.find((m) => m.isYou)?.id
+              ? "It shows as deleted for everyone."
+              : `${authorName(deleting, members)}'s message shows as deleted for everyone.`
+          }
+          confirmLabel="Delete"
+          cancelLabel="Keep it"
+          onConfirm={() => deleteMessage(trip.id, deleting.id)}
+          errorMessage="We couldn't delete the message. Try again."
+        />
+      )}
     </section>
   );
 };
@@ -304,12 +378,16 @@ const MessageList = ({
   messages,
   members,
   searching,
+  actions,
+  outbox,
   earlier,
 }: {
   trip: Trip;
   messages: ChatMessage[];
   members: Map<string, Member>;
   searching: boolean;
+  actions: MessageActions;
+  outbox: Outbox;
   /** Loads the page before these, when there is one. */
   earlier?: () => Promise<unknown>;
 }) => {
@@ -319,7 +397,20 @@ const MessageList = ({
   const lastYours = [...messages]
     .reverse()
     .find((m) => m.authorId && m.authorId === you?.id);
-  const newest = messages.at(-1)?.id;
+  // Yours that aren't saved yet go last, grouped like the rest.
+  const rows: { message: ChatMessage; outgoing?: OutgoingMessage }[] = [
+    ...messages.map((message) => ({ message })),
+    ...outbox.messages.map((outgoing) => ({
+      message: {
+        id: outgoing.localId,
+        authorId: you?.id,
+        text: outgoing.text,
+        at: outgoing.at,
+      },
+      outgoing,
+    })),
+  ];
+  const newest = rows.at(-1)?.message.id;
 
   // Start at the newest message, and follow new ones as they arrive.
   // Loading earlier ones keeps the newest in place.
@@ -328,7 +419,7 @@ const MessageList = ({
     if (el) el.scrollTop = el.scrollHeight;
   }, [newest]);
 
-  if (!messages.length) {
+  if (!rows.length) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
         {searching ? (
@@ -376,8 +467,8 @@ const MessageList = ({
           Load earlier messages
         </Button>
       )}
-      {messages.map((message, index) => {
-        const previous = messages[index - 1];
+      {rows.map(({ message, outgoing }, index) => {
+        const previous = rows[index - 1]?.message;
         const day = formatDayLabel(message.at);
         const newDay = !previous || formatDayLabel(previous.at) !== day;
         const startsGroup =
@@ -403,6 +494,14 @@ const MessageList = ({
               members={members}
               showHeader={startsGroup}
               isLastYours={message === lastYours}
+              actions={actions}
+              outgoing={
+                outgoing && {
+                  message: outgoing,
+                  onResend: () => outbox.onResend(outgoing),
+                  onDiscard: () => outbox.onDiscard(outgoing),
+                }
+              }
             />
           </div>
         );
@@ -414,18 +513,60 @@ const MessageList = ({
 const bubble =
   "max-w-[min(34rem,85%)] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[15px]";
 
+const MessageMenu = ({
+  message,
+  actions,
+}: {
+  message: ChatMessage;
+  actions: MessageActions;
+}) => {
+  const pinned = actions.pinnedId === message.id;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 opacity-0 hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
+        <EllipsisVertical className="size-4" />
+        <span className="sr-only">Message actions</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          onSelect={() =>
+            pinned ? actions.onUnpin(message) : actions.onPin(message)
+          }
+        >
+          {pinned ? "Unpin message" : "Pin message"}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          className="text-red-600 data-highlighted:bg-red-50"
+          onSelect={() => actions.onDelete(message)}
+        >
+          Delete message
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
 const MessageItem = ({
   trip,
   message,
   members,
   showHeader,
   isLastYours,
+  actions,
+  outgoing,
 }: {
   trip: Trip;
   message: ChatMessage;
   members: Map<string, Member>;
   showHeader: boolean;
   isLastYours: boolean;
+  actions: MessageActions;
+  /** Set while it's sending, or when it didn't send. */
+  outgoing?: {
+    message: OutgoingMessage;
+    onResend: () => void;
+    onDiscard: () => void;
+  };
 }) => {
   const author = members.get(message.authorId ?? "");
   if (message.system) {
@@ -447,8 +588,32 @@ const MessageItem = ({
       {message.attachment && <AttachmentCard attachment={message.attachment} />}
     </>
   );
+  const yours = !!outgoing || !!author?.isYou;
+  const failed = !!outgoing?.message.failed;
+  // A message that didn't send has a warning beside it, not the menu.
+  const menu = failed ? (
+    <CircleAlert aria-hidden className="size-4.5 shrink-0 text-red-600" />
+  ) : (
+    !message.deleted &&
+    !outgoing && <MessageMenu message={message} actions={actions} />
+  );
+  /** The menu goes beside the text, or the attachment when there's none. */
+  const withMenu = (node: ReactNode) =>
+    menu ? (
+      <div
+        className={cn(
+          "group flex w-full items-center gap-1",
+          yours && "flex-row-reverse",
+        )}
+      >
+        {node}
+        {menu}
+      </div>
+    ) : (
+      node
+    );
 
-  if (author?.isYou) {
+  if (yours) {
     const meta = [
       formatClock(message.at),
       isLastYours && message.seenBy !== undefined
@@ -465,26 +630,31 @@ const MessageItem = ({
             Announcement to {AUDIENCE_LABEL[message.announcement]}
           </p>
         )}
-        {message.text && (
-          <p
-            className={cn(
-              bubble,
-              "rounded-br-md",
-              message.deleted
-                ? "border border-slate-200 italic text-slate-500"
-                : message.announcement
-                  ? "border border-blue-200 bg-blue-50 text-slate-900"
-                  : "bg-blue-500 text-white",
-            )}
-          >
-            {message.text}
+        {message.text &&
+          withMenu(
+            <p
+              className={cn(
+                bubble,
+                "rounded-br-md",
+                message.deleted
+                  ? "border border-slate-200 italic text-slate-500"
+                  : message.announcement
+                    ? "border border-blue-200 bg-blue-50 text-slate-900"
+                    : "bg-blue-500 text-white",
+              )}
+            >
+              {message.text}
+            </p>,
+          )}
+        {message.text ? attachments : withMenu(attachments)}
+        {outgoing ? (
+          <OutgoingStatus {...outgoing} />
+        ) : (
+          <p className="text-xs text-slate-400">
+            <span className="sr-only">You · </span>
+            {meta.join(" · ")}
           </p>
         )}
-        {attachments}
-        <p className="text-xs text-slate-400">
-          <span className="sr-only">You · </span>
-          {meta.join(" · ")}
-        </p>
       </div>
     );
   }
@@ -510,22 +680,62 @@ const MessageItem = ({
             {[role, formatClock(message.at)].filter(Boolean).join(" · ")}
           </p>
         )}
-        {message.text && (
-          <p
-            className={cn(
-              bubble,
-              "rounded-tl-md bg-slate-100 text-slate-900",
-              message.deleted && "italic text-slate-500",
-            )}
-          >
-            {message.text}
-          </p>
-        )}
-        {attachments}
+        {message.text &&
+          withMenu(
+            <p
+              className={cn(
+                bubble,
+                "rounded-tl-md bg-slate-100 text-slate-900",
+                message.deleted && "italic text-slate-500",
+              )}
+            >
+              {message.text}
+            </p>,
+          )}
+        {message.text ? attachments : withMenu(attachments)}
       </div>
     </div>
   );
 };
+
+const statusLink =
+  "cursor-pointer rounded-sm font-medium underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500";
+
+/** Under a message of yours that isn't saved yet. */
+const OutgoingStatus = ({
+  message,
+  onResend,
+  onDiscard,
+}: {
+  message: OutgoingMessage;
+  onResend: () => void;
+  onDiscard: () => void;
+}) =>
+  message.failed ? (
+    <p className="flex flex-wrap items-center justify-end gap-x-1.5 text-xs text-red-700">
+      <span className="sr-only">You · </span>
+      Not sent
+      <span aria-hidden>·</span>
+      <button type="button" onClick={onResend} className={statusLink}>
+        Resend
+      </button>
+      <span aria-hidden>·</span>
+      <button
+        type="button"
+        onClick={onDiscard}
+        className={cn(statusLink, "text-slate-500")}
+      >
+        Remove
+      </button>
+    </p>
+  ) : (
+    <p className="flex items-center gap-1 text-xs text-slate-400">
+      <span className="sr-only">You · </span>
+      {formatClock(message.at)} ·
+      <Clock aria-hidden className="size-3" />
+      Sending
+    </p>
+  );
 
 const METHOD_LABEL = { even: "even", custom: "custom", "by-room": "by room" };
 
@@ -616,30 +826,22 @@ const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
 const Composer = ({ trip }: { trip: Trip }) => {
   const { sendMessage } = useTrips();
   const navigate = useNavigate();
-  const { pending, error, run } = useAction();
   const [draft, setDraft] = useState("");
   const text = draft.trim();
   const cancelled = trip.status === "cancelled";
 
   return (
     <form
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault();
-        if (!text || pending) return;
-        const sent = await run(
-          () => sendMessage(trip.id, text),
-          "We couldn't send your message. Try again.",
-        );
-        // On failure the message stays, to send again.
-        if (sent) setDraft("");
+        if (!text || cancelled) return;
+        // It shows in the chat straight away, and can be sent again from
+        // there if it fails.
+        sendMessage(trip.id, text);
+        setDraft("");
       }}
       className="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3 sm:p-4"
     >
-      {error && (
-        <p role="alert" className="w-full text-xs text-red-600">
-          {error}
-        </p>
-      )}
       <DropdownMenu>
         <DropdownMenuTrigger className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
           <Plus className="size-4" />
@@ -672,7 +874,6 @@ const Composer = ({ trip }: { trip: Trip }) => {
       <Button
         type="submit"
         disabled={!text || cancelled}
-        isLoading={pending}
         className="h-11 shrink-0"
       >
         Send

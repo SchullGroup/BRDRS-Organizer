@@ -36,6 +36,7 @@ type LogisticsActions = Pick<
   | "setRoomSplit"
   | "updateDocSettings"
   | "addDocument"
+  | "documentLink"
   | "setDocVisibility"
   | "deleteDocument"
   | "dismissReport"
@@ -214,6 +215,8 @@ export function useLogistics({
           () => documentsService.create(tripId, input),
           `uploaded ${input.name}`,
         ),
+
+      documentLink: documentsService.link,
 
       setDocVisibility: (tripId, doc, visibleTo) => {
         const set =

@@ -31,9 +31,11 @@ import type {
   ChecklistItem,
   DocSettings,
   DocVisibility,
+  InviteExpiry,
   LedgerSettings,
   LockMode,
   Member,
+  Plan,
   ReminderChannel,
   Room,
   Split,
@@ -85,6 +87,9 @@ export interface TripsContextValue {
     exempt: boolean,
   ) => Promise<void>;
   removeMember: (tripId: string, memberId: string) => Promise<void>;
+  setInviteExpiry: (tripId: string, expiry: InviteExpiry) => Promise<void>;
+  /** The old link stops working straight away. */
+  resetInviteLink: (tripId: string) => Promise<void>;
   /** Resolves to how many people it went to. */
   sendPaymentReminder: (
     tripId: string,
@@ -92,7 +97,13 @@ export interface TripsContextValue {
   ) => Promise<number>;
 
   addPlan: (tripId: string, plan: PlanInput) => Promise<void>;
+  /** Plans that are locked or in a poll can't be changed. */
+  updatePlan: (tripId: string, plan: Plan, input: PlanInput) => Promise<void>;
+  /** A plan in a poll goes with its poll. Locked plans can't be removed. */
+  removePlan: (tripId: string, planId: string) => Promise<void>;
   startPoll: (tripId: string, poll: PollInput) => Promise<void>;
+  /** An open poll takes its plan with it; a closed one leaves it. */
+  deletePoll: (tripId: string, pollId: string) => Promise<void>;
   /** What locking these plans would cost, and whether the trip is ready. */
   previewLock: (tripId: string, planIds: string[]) => Promise<LockPreview>;
   /**
@@ -131,13 +142,23 @@ export interface TripsContextValue {
   searchMessages: (tripId: string, query: string) => Promise<ChatMessage[]>;
   /** You've seen the chat up to now. Failing is harmless. */
   markChatRead: (tripId: string) => void;
-  sendMessage: (tripId: string, text: string) => Promise<void>;
+  /**
+   * Shows it in the chat straight away, then sends it. If that fails it
+   * stays, marked failed, to send again or remove.
+   */
+  sendMessage: (tripId: string, text: string) => void;
+  resendMessage: (tripId: string, localId: string) => void;
+  /** Takes a message that didn't send out of the chat. */
+  discardMessage: (tripId: string, localId: string) => void;
   /** Resolves to how many people were notified. */
   postAnnouncement: (
     tripId: string,
     announcement: AnnouncementInput,
   ) => Promise<number>;
+  pinMessage: (tripId: string, messageId: string) => Promise<void>;
   unpinMessage: (tripId: string, messageId: string) => Promise<void>;
+  /** Anyone's, as an organizer. It stays in the chat as deleted. */
+  deleteMessage: (tripId: string, messageId: string) => Promise<void>;
   /** Shows the change right away, and takes it back if saving fails. */
   setChatMuted: (tripId: string, muted: boolean) => Promise<void>;
 
@@ -200,8 +221,13 @@ export interface TripsContextValue {
 
   /** Shows the change right away, and takes it back if saving fails. */
   updateDocSettings: (trip: Trip, patch: Partial<DocSettings>) => Promise<void>;
-  /** Adds a file that has already been uploaded. */
+  /** Adds a file that has already been uploaded privately. */
   addDocument: (tripId: string, input: DocumentInput) => Promise<void>;
+  /**
+   * A fresh link to open a document with, or null when there isn't one. A
+   * private file's works for about 5 minutes.
+   */
+  documentLink: (tripId: string, docId: string) => Promise<string | null>;
   /** Shows the change right away, and takes it back if saving fails. */
   setDocVisibility: (
     tripId: string,

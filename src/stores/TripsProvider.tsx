@@ -16,6 +16,7 @@ import { moneyService } from "@/services/money";
 import { tripsService, type TripInput } from "@/services/trips";
 import type {
   LedgerSettings,
+  OutgoingMessage,
   Split,
   SplitShare,
   Trip,
@@ -157,10 +158,67 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       if (chatRequests.current.get(tripId) !== request) return;
       updateTrip(tripId, (trip) => ({
         ...trip,
-        chat: withEarlier(latest, trip.chat),
+        chat: {
+          ...withEarlier(latest, trip.chat),
+          outgoing: trip.chat?.outgoing ?? [],
+        },
       }));
     },
     [updateTrip],
+  );
+
+  /** Each trip's latest send, so messages go out in the order you sent them. */
+  const sendQueues = useRef(new Map<string, Promise<unknown>>());
+  const localIds = useRef(0);
+
+  const updateOutgoing = useCallback(
+    (tripId: string, update: (list: OutgoingMessage[]) => OutgoingMessage[]) =>
+      updateTrip(tripId, (trip) =>
+        trip.chat
+          ? {
+              ...trip,
+              chat: { ...trip.chat, outgoing: update(trip.chat.outgoing) },
+            }
+          : trip,
+      ),
+    [updateTrip],
+  );
+
+  /** Sends a message waiting in the chat, after any sent before it. */
+  const deliver = useCallback(
+    (tripId: string, localId: string, text: string) => {
+      const markFailed = (failed: boolean) =>
+        updateOutgoing(tripId, (list) =>
+          list.map((m) => (m.localId === localId ? { ...m, failed } : m)),
+        );
+      markFailed(false);
+      const sending = (sendQueues.current.get(tripId) ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => chatService.send(tripId, text));
+      sendQueues.current.set(tripId, sending);
+      sending.then(
+        (message) => {
+          // A load that started before it was saved would take it away again.
+          const request = chatRequests.current.get(tripId) ?? 0;
+          chatRequests.current.set(tripId, request + 1);
+          updateTrip(tripId, (trip) => {
+            const chat = trip.chat;
+            if (!chat) return trip;
+            const known = chat.messages.some((m) => m.id === message.id);
+            return {
+              ...trip,
+              chat: {
+                ...chat,
+                messages: known ? chat.messages : [...chat.messages, message],
+                outgoing: chat.outgoing.filter((m) => m.localId !== localId),
+              },
+            };
+          });
+        },
+        () => markFailed(true),
+      );
+    },
+    [updateTrip, updateOutgoing],
   );
 
   const markChatRead = useCallback((tripId: string) => {
@@ -328,6 +386,17 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         await refresh(tripId, `removed ${name}`);
       },
 
+      setInviteExpiry: async (tripId, expiry) => {
+        const link = await tripsService.setInviteExpiry(tripId, expiry);
+        updateTrip(tripId, (trip) => ({ ...trip, ...link }));
+      },
+
+      resetInviteLink: async (tripId) => {
+        const link = await tripsService.resetInviteLink(tripId);
+        updateTrip(tripId, (trip) => ({ ...trip, ...link }));
+        noteActivity(tripId, "reset the invite link");
+      },
+
       sendPaymentReminder: async (tripId, reminder) => {
         const sentTo = await tripsService.sendReminder(tripId, reminder);
         const who =
@@ -343,9 +412,32 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         await refresh(tripId, `added ${input.title} to Day ${input.day}`);
       },
 
+      updatePlan: async (tripId, plan, input) => {
+        await itineraryService.updatePlan(tripId, plan, input);
+        await refresh(tripId, `changed ${input.title}`);
+      },
+
+      removePlan: async (tripId, planId) => {
+        const plan = getTrip(tripId)?.plans.find((p) => p.id === planId);
+        await itineraryService.removePlan(tripId, planId);
+        await refresh(
+          tripId,
+          plan ? `removed ${plan.title} from the itinerary` : undefined,
+        );
+      },
+
       startPoll: async (tripId, input) => {
         await itineraryService.startPoll(tripId, input);
         await refresh(tripId, `started a poll: “${input.question}”`);
+      },
+
+      deletePoll: async (tripId, pollId) => {
+        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
+        await itineraryService.deletePoll(tripId, pollId);
+        await refresh(
+          tripId,
+          poll ? `deleted the poll “${poll.question}”` : undefined,
+        );
       },
 
       previewLock: itineraryService.lockPreview,
@@ -440,10 +532,28 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       searchMessages: chatService.search,
 
-      sendMessage: async (tripId, text) => {
-        await chatService.send(tripId, text);
-        await loadChat(tripId).catch(() => {});
+      sendMessage: (tripId, text) => {
+        localIds.current += 1;
+        const localId = `local-${localIds.current}`;
+        const at = new Date().toISOString();
+        updateOutgoing(tripId, (list) => [
+          ...list,
+          { localId, text, at, failed: false },
+        ]);
+        deliver(tripId, localId, text);
       },
+
+      resendMessage: (tripId, localId) => {
+        const message = getTrip(tripId)?.chat?.outgoing.find(
+          (m) => m.localId === localId,
+        );
+        if (message?.failed) deliver(tripId, localId, message.text);
+      },
+
+      discardMessage: (tripId, localId) =>
+        updateOutgoing(tripId, (list) =>
+          list.filter((m) => m.localId !== localId),
+        ),
 
       postAnnouncement: async (tripId, announcement) => {
         const notified = await chatService.announce(tripId, announcement);
@@ -452,8 +562,18 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         return notified;
       },
 
+      pinMessage: async (tripId, messageId) => {
+        await chatService.pin(tripId, messageId);
+        await loadChat(tripId).catch(() => {});
+      },
+
       unpinMessage: async (tripId, messageId) => {
         await chatService.unpin(tripId, messageId);
+        await loadChat(tripId).catch(() => {});
+      },
+
+      deleteMessage: async (tripId, messageId) => {
+        await chatService.remove(tripId, messageId);
         await loadChat(tripId).catch(() => {});
       },
 
@@ -639,6 +759,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     loadSettlement,
     loadChat,
     markChatRead,
+    updateOutgoing,
+    deliver,
     logistics,
   ]);
 

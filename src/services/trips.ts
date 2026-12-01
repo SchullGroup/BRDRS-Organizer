@@ -7,6 +7,7 @@ import { api } from "@/services/api/client";
 import type {
   AssignableRole,
   Currency,
+  InviteExpiry,
   JoinRequest,
   ManagerRole,
   Member,
@@ -70,6 +71,18 @@ interface BackendTrip extends BackendTripBasics {
   settledAt: string | null;
   walletFrozen: boolean;
   myRole: BackendRole;
+  inviteLinkExpiry: BackendInviteExpiry;
+  inviteLinkExpiresAt: string | null;
+}
+
+type BackendInviteExpiry = "NEVER" | "RSVP_DEADLINE" | "DATE";
+
+/** What the invite link endpoints send back. */
+interface BackendInviteShare {
+  code: string;
+  opens: number;
+  expiry: BackendInviteExpiry;
+  expiresAt: string | null;
 }
 
 interface BackendMember {
@@ -264,6 +277,25 @@ export interface ReminderInput {
 /** The most trips the list returns at once. */
 const PAGE_SIZE = 100;
 
+/** A date's expiry is the end of its day, sent as 22:59:59 UTC. */
+function toInviteExpiry(
+  expiry: BackendInviteExpiry,
+  expiresAt: string | null,
+): InviteExpiry {
+  if (expiry === "RSVP_DEADLINE") return { kind: "rsvp-deadline" };
+  if (expiry === "DATE" && expiresAt) {
+    return { kind: "date", day: toDay(expiresAt) };
+  }
+  return { kind: "never" };
+}
+
+/** The invite link's parts of a trip, from what its endpoints send back. */
+const toInviteLink = (share: BackendInviteShare) => ({
+  inviteCode: share.code,
+  inviteOpens: share.opens,
+  inviteExpiry: toInviteExpiry(share.expiry, share.expiresAt),
+});
+
 export const tripUrl = (tripId: string, path = "") =>
   `/group-trips/${encodeURIComponent(tripId)}${path}`;
 
@@ -327,6 +359,10 @@ export const tripsService = {
       walletFrozen: trip.walletFrozen,
       inviteCode: inviteLink.code,
       inviteOpens: inviteLink.opens,
+      inviteExpiry: toInviteExpiry(
+        trip.inviteLinkExpiry,
+        trip.inviteLinkExpiresAt,
+      ),
       members: members.map((m) => toMember(m, userId, budgetPerPerson)),
       joinRequests: joinRequests.map(toJoinRequest),
     };
@@ -415,6 +451,26 @@ export const tripsService = {
       { decision },
     );
   },
+
+  /** Unlike trip updates, co-organizers can change this. */
+  setInviteExpiry: async (tripId: string, expiry: InviteExpiry) =>
+    toInviteLink(
+      await api.patch<BackendInviteShare>(tripUrl(tripId, "/invite-link"), {
+        expiry:
+          expiry.kind === "date"
+            ? "DATE"
+            : expiry.kind === "rsvp-deadline"
+              ? "RSVP_DEADLINE"
+              : "NEVER",
+        expiresAt: expiry.kind === "date" ? endOfDay(expiry.day) : null,
+      }),
+    ),
+
+  /** A new link: the old one stops working, and opens count from 0. */
+  resetInviteLink: async (tripId: string) =>
+    toInviteLink(
+      await api.post<BackendInviteShare>(tripUrl(tripId, "/invite-link/reset")),
+    ),
 
   /**
    * Sends a reminder and returns how many people it went to. {first name},

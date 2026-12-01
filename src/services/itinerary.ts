@@ -2,6 +2,7 @@
  * A trip's itinerary plans, polls and locking, from BRDRS-BACKEND's
  * /group-trips/:id/itinerary and /group-trips/:id/polls routes.
  */
+import { sameAmount } from "@/lib/format";
 import type { PlanInput, PollInput } from "@/lib/schemas/itinerary";
 import { api } from "@/services/api/client";
 import { endOfDay, toDay, tripUrl } from "@/services/trips";
@@ -411,6 +412,9 @@ const isLive = (
 const pollUrl = (tripId: string, pollId: string, path = "") =>
   tripUrl(tripId, `/polls/${encodeURIComponent(pollId)}${path}`);
 
+const planUrl = (tripId: string, planId: string, path = "") =>
+  tripUrl(tripId, `/itinerary/items/${encodeURIComponent(planId)}${path}`);
+
 export const itineraryService = {
   get: async (tripId: string): Promise<TripItineraryPart> => {
     const [itinerary, { polls }] = await Promise.all([
@@ -433,9 +437,7 @@ export const itineraryService = {
 
   /** The organizer signs off a plan a co-organizer added over the limit. */
   approvePlan: async (tripId: string, planId: string) => {
-    await api.post(
-      tripUrl(tripId, `/itinerary/items/${encodeURIComponent(planId)}/approve`),
-    );
+    await api.post(planUrl(tripId, planId, "/approve"));
   },
 
   /** Your solo itineraries that haven't become a group trip yet. */
@@ -503,6 +505,39 @@ export const itineraryService = {
       // hold it with.
       holdSpots: false,
     });
+  },
+
+  /**
+   * Sends only what changed. A new price makes it a price per person, as the
+   * form asks for one. Who's going is set per person, so it isn't sent.
+   */
+  updatePlan: async (tripId: string, plan: Plan, input: PlanInput) => {
+    const changes: Record<string, unknown> = {};
+    if (input.title !== plan.title) changes.title = input.title;
+    if (input.category !== plan.category) {
+      changes.category = BACKEND_CATEGORIES[input.category];
+    }
+    if (input.date !== plan.date) changes.day = input.day;
+    if (input.time !== plan.time) changes.time = input.time;
+    if (!sameAmount(input.pricePerPerson, plan.pricePerPerson)) {
+      changes.unitPrice = input.pricePerPerson;
+      changes.perPerson = true;
+    }
+    if (!Object.keys(changes).length) return;
+    await api.patch(planUrl(tripId, plan.id), changes);
+  },
+
+  /** Removing a plan in a poll deletes the poll too. Locked plans can't be. */
+  removePlan: async (tripId: string, planId: string) => {
+    await api.delete(planUrl(tripId, planId));
+  },
+
+  /**
+   * An open poll takes its plan with it. A closed one leaves the plan it
+   * added.
+   */
+  deletePoll: async (tripId: string, pollId: string) => {
+    await api.delete(pollUrl(tripId, pollId));
   },
 
   startPoll: async (tripId: string, input: PollInput) => {

@@ -24,7 +24,8 @@ export interface PlanInput {
   /** YYYY-MM-DD, and which day of the trip that is, from 1. */
   date: string;
   day: number;
-  time: string;
+  /** "HH:MM", or null for all day. */
+  time: string | null;
   pricePerPerson: number;
   /** Only these people; null for everyone going. */
   memberIds: string[] | null;
@@ -35,7 +36,7 @@ export interface PlanFormValues {
   category: PlanCategory;
   /** A day of the trip, YYYY-MM-DD. */
   date: string;
-  /** 24-hour "HH:MM". */
+  /** 24-hour "HH:MM", or empty for all day. */
   time: string;
   /** As typed, without grouping; the input adds it. */
   pricePerPerson: string;
@@ -57,7 +58,10 @@ const onTrip = (trip: Trip) => {
 export const goingMembers = (trip: Trip) =>
   trip.members.filter((m) => m.rsvp === "going");
 
-export const planSchema = (trip: Trip) =>
+/**
+ * `keepGoing` is for editing, which leaves who's going as it is.
+ */
+export const planSchema = (trip: Trip, { keepGoing = false } = {}) =>
   z
     .object({
       title: z
@@ -65,9 +69,12 @@ export const planSchema = (trip: Trip) =>
         .trim()
         .min(1, "Say what the plan is, like “Beach day”")
         .max(80, "Keep it under 80 characters"),
-      category: z.enum(PLAN_CATEGORIES),
+      // Chips offer the form's kinds, and an imported plan keeps its own.
+      category: z.custom<PlanCategory>((v) => typeof v === "string"),
       date: onTrip(trip),
-      time: z.string().regex(TIME, "Choose a time"),
+      time: z
+        .string()
+        .refine((time) => !time || TIME.test(time), "Choose a time"),
       pricePerPerson: z
         .string()
         .min(1, "Enter the price per person, or 0 if it's free")
@@ -80,7 +87,7 @@ export const planSchema = (trip: Trip) =>
       const going = values.everyone
         ? goingMembers(trip).length
         : values.memberIds.length;
-      if (!going) {
+      if (!going && !keepGoing) {
         ctx.addIssue({
           code: "custom",
           path: ["memberIds"],
@@ -95,7 +102,7 @@ export const planSchema = (trip: Trip) =>
         category: values.category,
         date: values.date,
         day: tripDays(trip).indexOf(values.date) + 1,
-        time: values.time,
+        time: values.time || null,
         pricePerPerson: values.pricePerPerson,
         memberIds: values.everyone ? null : values.memberIds,
       };

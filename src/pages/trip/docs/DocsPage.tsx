@@ -641,7 +641,7 @@ const RequirementCard = ({
       )}
       {isProtected(docType) && (
         <p className="mt-4 text-xs text-slate-500">
-          {title} are listed for organizers only.
+          {title} are only shown to organizers.
         </p>
       )}
     </SectionCard>

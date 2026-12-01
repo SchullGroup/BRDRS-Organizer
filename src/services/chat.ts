@@ -116,6 +116,7 @@ export const chatService = {
       earlierBefore: chat.nextBefore,
       files: shared.files,
       locations: shared.locations,
+      outgoing: [],
     };
   },
 
@@ -135,9 +136,14 @@ export const chatService = {
       }),
     ),
 
-  send: async (tripId: string, body: string) => {
-    await api.post(chatUrl(tripId, "/messages"), { type: "TEXT", body });
-  },
+  /** Resolves to the message as saved. */
+  send: async (tripId: string, body: string) =>
+    toMessage(
+      await api.post<BackendMessage>(chatUrl(tripId, "/messages"), {
+        type: "TEXT",
+        body,
+      }),
+    ),
 
   /** Resolves to how many people were notified. */
   announce: async (
@@ -151,6 +157,16 @@ export const chatService = {
         pin: input.pin,
       })
     ).notified,
+
+  /** Shows it above the chat for everyone. */
+  pin: async (tripId: string, messageId: string) => {
+    await api.post(messageUrl(tripId, messageId, "/pin"));
+  },
+
+  /** Organizers can delete anyone's message; it shows as deleted. */
+  remove: async (tripId: string, messageId: string) => {
+    await api.delete(messageUrl(tripId, messageId));
+  },
 
   unpin: async (tripId: string, messageId: string) => {
     await api.delete(messageUrl(tripId, messageId, "/pin"));

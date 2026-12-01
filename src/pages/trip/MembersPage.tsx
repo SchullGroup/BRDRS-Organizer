@@ -47,6 +47,7 @@ import type {
 import { inviteUrl } from "./invite";
 import { InviteDialog } from "./InviteDialog";
 import { InviteLink } from "./InviteLink";
+import { InviteLinkSettings } from "./InviteLinkSettings";
 import { PaymentReminderDialog } from "./PaymentReminderDialog";
 import { useTripOutlet } from "./trip-outlet";
 
@@ -337,6 +338,10 @@ const InviteLinkCard = ({
     }
   >
     <InviteLink trip={trip} />
+    <InviteLinkSettings
+      trip={trip}
+      className="mt-4 border-t border-slate-200 pt-4"
+    />
     <Button variant="outline" className="mt-3 w-full" onClick={onInvite}>
       Invite people directly
     </Button>

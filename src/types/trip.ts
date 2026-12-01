@@ -126,6 +126,8 @@ export interface Trip extends TripBasics {
   trustedContacts: boolean;
   inviteCode: string;
   inviteOpens: number;
+  /** When the invite link stops working. */
+  inviteExpiry: InviteExpiry;
   members: Member[];
   joinRequests: JoinRequest[];
   /** When the trip was closed out, if it has been. */
@@ -288,12 +290,25 @@ export interface Room {
 export type DocVisibility = "everyone" | "organizers";
 export type FileType = "pdf" | "img" | "doc";
 
+/**
+ * When the invite link stops working: never, when RSVPs close, or at the end
+ * of a day, YYYY-MM-DD.
+ */
+export type InviteExpiry =
+  { kind: "never" } | { kind: "rsvp-deadline" } | { kind: "date"; day: string };
+
 export interface TripDocument {
   id: string;
   name: string;
   fileType: FileType;
-  /** Any link a member chose to send: open it with fileLink. */
-  url: string;
+  /**
+   * A private file's link works for a few minutes, so ask for a fresh one to
+   * open it. Older public ones can be any link a member sent: check it with
+   * fileLink. Null when the file service couldn't sign one.
+   */
+  url: string | null;
+  /** Uploaded privately: only people who can see it can open it. */
+  isPrivate: boolean;
   /** The backend's code for what it is, like "PASSPORT". */
   docType: string;
   /** The name of who uploaded it; null if they've left. */
@@ -431,6 +446,18 @@ export interface TripChat {
   /** Shared in the chat so far, counting messages not loaded. */
   files: number;
   locations: number;
+  /** Messages you sent that aren't saved yet, oldest first. */
+  outgoing: OutgoingMessage[];
+}
+
+/** Shown in the chat straight away, before the backend has saved it. */
+export interface OutgoingMessage {
+  /** Only known in this browser. */
+  localId: string;
+  text: string;
+  at: string;
+  /** It didn't send; you can send it again or remove it. */
+  failed: boolean;
 }
 
 /** Plans copied into the trip from a solo itinerary. */

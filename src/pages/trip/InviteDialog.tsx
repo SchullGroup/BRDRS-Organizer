@@ -16,6 +16,7 @@ import {
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
 import { InviteLink } from "./InviteLink";
+import { InviteLinkSettings } from "./InviteLinkSettings";
 
 interface InviteDialogProps {
   trip: Trip;
@@ -39,6 +40,8 @@ export const InviteDialog = ({
     description="Share your link, or send invites straight to people"
   >
     <InviteLink trip={trip} label="Invite link" className="mt-5" />
+    {/* Mounted only while open, so unsaved changes don't come back. */}
+    {open && <InviteLinkSettings trip={trip} className="mt-4" />}
     <p className="mt-5 flex items-center gap-3 text-xs uppercase text-slate-400 before:h-px before:flex-1 before:bg-slate-200 after:h-px after:flex-1 after:bg-slate-200">
       Or invite directly
     </p>

@@ -1,4 +1,4 @@
-import { CalendarPlus } from "lucide-react";
+import { CalendarPlus, PencilLine } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { Select } from "@/components/form/Select";
@@ -27,43 +27,72 @@ import {
   type PlanFormValues,
 } from "@/lib/schemas/itinerary";
 import { useTrips } from "@/stores/trips-context";
-import type { Trip } from "@/types/trip";
+import type { Plan, PlanCategory, Trip } from "@/types/trip";
 
 interface PlanDialogProps {
   trip: Trip;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The plan to change; without one, it adds a new plan. */
+  plan?: Plan;
   /** The day the page is showing, to start on. */
   day: string;
   /** Called with the day the plan went on, to show it. */
-  onAdded: (date: string) => void;
+  onSaved: (date: string) => void;
 }
 
 export const PlanDialog = ({
   trip,
   open,
   onOpenChange,
+  plan,
   day,
-  onAdded,
+  onSaved,
 }: PlanDialogProps) => (
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<CalendarPlus className="size-5" />}
-    title="Add a plan"
-    description="Something to do, eat or book. It goes on the shared itinerary."
+    icon={
+      plan ? (
+        <PencilLine className="size-5" />
+      ) : (
+        <CalendarPlus className="size-5" />
+      )
+    }
+    title={plan ? "Edit plan" : "Add a plan"}
+    description={
+      plan
+        ? "Changes show on the shared itinerary straight away."
+        : "Something to do, eat or book. It goes on the shared itinerary."
+    }
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <PlanForm
       trip={trip}
+      plan={plan}
       day={day}
       onDone={() => onOpenChange(false)}
-      onAdded={onAdded}
+      onSaved={onSaved}
     />
   </Dialog>
 );
 
-function initialValues(trip: Trip, day: string): PlanFormValues {
+/** At most two decimals, as typed: a fixed price shared out may have more. */
+const amountText = (amount: number) => String(Math.round(amount * 100) / 100);
+
+function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
+  if (plan) {
+    return {
+      title: plan.title,
+      category: plan.category,
+      date: plan.date,
+      time: plan.time ?? "",
+      pricePerPerson: amountText(plan.pricePerPerson),
+      // Who's going is changed per person, so it isn't edited here.
+      everyone: true,
+      memberIds: [],
+    };
+  }
   return {
     title: "",
     category: "Experience",
@@ -77,23 +106,29 @@ function initialValues(trip: Trip, day: string): PlanFormValues {
 
 const PlanForm = ({
   trip,
+  plan,
   day,
   onDone,
-  onAdded,
+  onSaved,
 }: {
   trip: Trip;
+  plan?: Plan;
   day: string;
   onDone: () => void;
-  onAdded: (date: string) => void;
+  onSaved: (date: string) => void;
 }) => {
-  const { addPlan } = useTrips();
+  const { addPlan, updatePlan } = useTrips();
   const { pending, error, run } = useAction();
   const { values, errors, setValue, validate } = useZodForm(
-    initialValues(trip, day),
+    initialValues(trip, day, plan),
   );
   const going = goingMembers(trip);
   const money = (amount: number) => formatMoney(amount, trip.currency);
-  const people = values.everyone ? going.length : values.memberIds.length;
+  const people = plan
+    ? plan.going
+    : values.everyone
+      ? going.length
+      : values.memberIds.length;
   const price = parseAmount(values.pricePerPerson);
   const total = Number.isNaN(price) ? null : price * people;
   // Only co-organizers need approval, for plans that cost more in all.
@@ -103,17 +138,26 @@ const PlanForm = ({
     total !== null &&
     total > trip.approvalThreshold;
   const dayNumber = tripDays(trip).indexOf(values.date) + 1;
+  // An imported plan can be a kind the form doesn't offer, like a flight.
+  const offered: readonly PlanCategory[] = PLAN_CATEGORIES;
+  const categories =
+    plan && !offered.includes(plan.category)
+      ? [...offered, plan.category]
+      : offered;
 
   const submit = async () => {
-    const data = validate(planSchema(trip));
+    // Editing leaves who's going as it is, so nobody is needed for it.
+    const data = validate(planSchema(trip, { keepGoing: !!plan }));
     if (!data) return;
     const done = await run(
-      () => addPlan(trip.id, data),
-      "We couldn't add the plan. Try again.",
+      () => (plan ? updatePlan(trip.id, plan, data) : addPlan(trip.id, data)),
+      plan
+        ? "We couldn't save your changes. Try again."
+        : "We couldn't add the plan. Try again.",
     );
     if (!done) return;
     onDone();
-    onAdded(data.date);
+    onSaved(data.date);
   };
 
   return (
@@ -145,7 +189,7 @@ const PlanForm = ({
       <Field group label="Kind of plan" error={errors.category}>
         {() => (
           <div className="flex flex-wrap gap-2">
-            {PLAN_CATEGORIES.map((category, index) => (
+            {categories.map((category, index) => (
               <Chip
                 key={category}
                 data-field={index === 0 ? "category" : undefined}
@@ -176,7 +220,7 @@ const PlanForm = ({
             </Select>
           )}
         </Field>
-        <Field label="Time" error={errors.time}>
+        <Field label="Time" hint="Leave empty for all day" error={errors.time}>
           {(control) => (
             <input
               {...control}
@@ -211,24 +255,28 @@ const PlanForm = ({
         </Field>
       </div>
 
-      <WhosGoing
-        trip={trip}
-        everyone={values.everyone}
-        memberIds={values.memberIds}
-        error={errors.memberIds}
-        onEveryone={(everyone) => setValue("everyone", everyone)}
-        onMembers={(ids) => setValue("memberIds", ids)}
-      />
+      {!plan && (
+        <>
+          <WhosGoing
+            trip={trip}
+            everyone={values.everyone}
+            memberIds={values.memberIds}
+            error={errors.memberIds}
+            onEveryone={(everyone) => setValue("everyone", everyone)}
+            onMembers={(ids) => setValue("memberIds", ids)}
+          />
 
-      {/* The backend can't add a plan as locked without charging for it. */}
-      <div className="rounded-xl border border-slate-200 p-4">
-        <ToggleRow
-          label="Already booked"
-          description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
-          checked={false}
-          disabled
-        />
-      </div>
+          {/* The backend can't add a plan as locked without charging for it. */}
+          <div className="rounded-xl border border-slate-200 p-4">
+            <ToggleRow
+              label="Already booked"
+              description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
+              checked={false}
+              disabled
+            />
+          </div>
+        </>
+      )}
 
       <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
         <p
@@ -246,7 +294,11 @@ const PlanForm = ({
           Cancel
         </Button>
         <Button type="submit" isLoading={pending}>
-          {dayNumber ? `Add to Day ${dayNumber}` : "Add plan"}
+          {plan
+            ? "Save changes"
+            : dayNumber
+              ? `Add to Day ${dayNumber}`
+              : "Add plan"}
         </Button>
       </div>
     </form>

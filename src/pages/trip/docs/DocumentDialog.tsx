@@ -14,6 +14,7 @@ import {
   pluralDoc,
   uploaderName,
   VISIBILITY,
+  webLink,
 } from "@/lib/documents";
 import { formatShortDate } from "@/lib/format";
 import { useTrips } from "@/stores/trips-context";
@@ -119,11 +120,13 @@ const DocumentDetails = ({
       {isProtected(doc.docType) && (
         <p className="flex items-center gap-2 rounded-lg bg-violet-50 px-3.5 py-2.5 text-sm text-violet-800">
           <Lock aria-hidden className="size-4 shrink-0" />
-          {pluralDoc(docLabel(doc.docType))} are listed for organizers only.
+          {pluralDoc(docLabel(doc.docType))} are only shown to organizers.
         </p>
       )}
 
-      {link ? (
+      {doc.isPrivate ? (
+        <OpenPrivateFile trip={trip} doc={doc} />
+      ) : link ? (
         <a
           href={link}
           target="_blank"
@@ -143,8 +146,9 @@ const DocumentDetails = ({
       {confirmDelete ? (
         <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
           <p className="mr-auto text-sm text-slate-700">
-            Remove it for everyone? Anyone who saved its link can still open the
-            file.
+            {doc.isPrivate
+              ? "Remove it for everyone? The file is deleted too."
+              : "Remove it for everyone? Anyone who saved its link can still open the file."}
           </p>
           <Button
             variant="outline"
@@ -190,6 +194,68 @@ const DocumentDetails = ({
           <Button onClick={onDone}>Done</Button>
         </div>
       )}
+    </div>
+  );
+};
+
+/**
+ * A private file's link lasts about 5 minutes, so it's fetched on each click.
+ * The tab opens first, while the click still counts, so it isn't blocked.
+ */
+const OpenPrivateFile = ({ trip, doc }: { trip: Trip; doc: TripDocument }) => {
+  const { documentLink } = useTrips();
+  const { pending, error, run } = useAction();
+  /** Shown when the browser wouldn't open a tab, to click instead. */
+  const [blocked, setBlocked] = useState<string | null>(null);
+
+  const open = async () => {
+    setBlocked(null);
+    const tab = window.open("", "_blank");
+    // The file mustn't be able to reach back into this page.
+    if (tab) tab.opener = null;
+    const link: { url: string | null } = { url: null };
+    const done = await run(async () => {
+      link.url = webLink(await documentLink(trip.id, doc.id));
+      if (!link.url) throw new Error("No link");
+    }, "We couldn't open the file. Try again.");
+    const url = link.url;
+    if (!done || !url) {
+      tab?.close();
+      return;
+    }
+    if (tab) tab.location.replace(url);
+    else setBlocked(url);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <FormAlert message={error} />
+      {blocked ? (
+        <a
+          href={blocked}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setBlocked(null)}
+          className={outlineLinkClass}
+        >
+          <ExternalLink aria-hidden className="size-4" />
+          Your browser stopped the new tab. Open the file
+        </a>
+      ) : (
+        <Button
+          variant="outline"
+          isLoading={pending}
+          onClick={() => void open()}
+        >
+          <ExternalLink aria-hidden className="size-4" />
+          Open file
+          <span className="sr-only"> in a new tab</span>
+        </Button>
+      )}
+      <p className="flex items-center gap-1.5 text-xs text-slate-500">
+        <Lock aria-hidden className="size-3.5 shrink-0" />
+        Private file: only people who can see this document can open it.
+      </p>
     </div>
   );
 };

@@ -1,11 +1,11 @@
-import { Mail, MessageCircle, MessageSquare } from "lucide-react";
+import { Clock, Mail, MessageCircle, MessageSquare } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useCopy } from "@/hooks/useCopy";
-import { plural } from "@/lib/format";
+import { formatWeekdayDate, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Trip } from "@/types/trip";
-import { INVITE_HOST, inviteUrl } from "./invite";
+import { INVITE_HOST, inviteEndsOn, inviteExpired, inviteUrl } from "./invite";
 
 /** What goes out with the link when it's shared from here. */
 const shareText = (trip: Trip) =>
@@ -33,6 +33,8 @@ export const InviteLink = ({
   const text = encodeURIComponent(shareText(trip));
   const subject = encodeURIComponent(`Join ${trip.name}`);
   const waiting = trip.joinRequests.length;
+  const endsOn = inviteEndsOn(trip);
+  const expired = inviteExpired(trip);
 
   return (
     <div className={cn("flex flex-col gap-2", className)}>
@@ -58,6 +60,20 @@ export const InviteLink = ({
       <span role="status" className="sr-only">
         {copied ? "Invite link copied" : ""}
       </span>
+      {expired && endsOn ? (
+        <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+          This link stopped working after {formatWeekdayDate(endsOn)}. People
+          who open it are asked to get a new one from you. Change when it stops
+          working, or reset it, before you share it again.
+        </p>
+      ) : (
+        endsOn && (
+          <p className="flex items-center gap-1.5 text-xs text-slate-500">
+            <Clock aria-hidden className="size-3.5 shrink-0" />
+            Works until the end of {formatWeekdayDate(endsOn)}
+          </p>
+        )
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <a
           href={`https://wa.me/?text=${text}`}

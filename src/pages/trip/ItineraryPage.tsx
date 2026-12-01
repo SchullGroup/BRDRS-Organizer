@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   ChartNoAxesColumn,
   CircleCheck,
+  EllipsisVertical,
   Lock,
   Map as MapIcon,
   SearchX,
@@ -11,6 +12,13 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/DropdownMenu";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import {
   daysUntil,
@@ -90,6 +98,16 @@ function planName(trip: Trip, plan: Plan) {
   return poll ? poll.options.map((o) => o.label).join(" or ") : plan.title;
 }
 
+/** Held plans can still change; plans in a poll wait for it to close. */
+const canChange = (plan: Plan) =>
+  plan.status === "held" || plan.status === "needs-approval";
+
+/** A plan picked from its row, kept while its dialog closes. */
+interface RowAction {
+  action: "edit" | "remove";
+  plan: Plan;
+}
+
 /** All-day plans go after the timed ones, as the backend orders them. */
 const byTime = (a: Plan, b: Plan) =>
   a.date.localeCompare(b.date) ||
@@ -110,6 +128,9 @@ export const ItineraryPage = () => {
   /** The plans the lock dialog offers, while it's open. */
   const [locking, setLocking] = useState<string[] | null>(null);
   const [adding, setAdding] = useState<"plan" | "poll" | null>(null);
+  const [row, setRow] = useState<RowAction | null>(null);
+  const [rowOpen, setRowOpen] = useState(false);
+  const { removePlan } = useTrips();
   const bookings = bookingStats(trip);
   // Plans and polls are for trips still to come or under way.
   const phase = tripPhase(trip);
@@ -220,7 +241,19 @@ export const ItineraryPage = () => {
                 </p>
               </div>
             ) : (
-              <PlansTable trip={trip} plans={shown} showDate={!!query} />
+              <PlansTable
+                trip={trip}
+                plans={shown}
+                showDate={!!query}
+                onAction={
+                  closed
+                    ? undefined
+                    : (action) => {
+                        setRow(action);
+                        setRowOpen(true);
+                      }
+                }
+              />
             )}
           </section>
 
@@ -259,11 +292,35 @@ export const ItineraryPage = () => {
         open={adding === "plan"}
         onOpenChange={(open) => setAdding(open ? "plan" : null)}
         day={day}
-        onAdded={(date) => {
+        onSaved={(date) => {
           // Show the day it went on, unless a search is showing it already.
           if (!query) setDay(date);
         }}
       />
+      {row?.action === "edit" && (
+        <PlanDialog
+          trip={trip}
+          open={rowOpen}
+          onOpenChange={setRowOpen}
+          plan={row.plan}
+          day={day}
+          onSaved={(date) => {
+            if (!query) setDay(date);
+          }}
+        />
+      )}
+      {row?.action === "remove" && (
+        <ConfirmDialog
+          open={rowOpen}
+          onOpenChange={setRowOpen}
+          title={`Remove ${row.plan.title}?`}
+          description="It comes off the shared itinerary for everyone."
+          confirmLabel="Remove"
+          cancelLabel="Keep it"
+          onConfirm={() => removePlan(trip.id, row.plan.id)}
+          errorMessage="We couldn't remove the plan. Try again."
+        />
+      )}
       <PollDialog
         trip={trip}
         open={adding === "poll"}
@@ -291,10 +348,13 @@ const PlansTable = ({
   trip,
   plans,
   showDate,
+  onAction,
 }: {
   trip: Trip;
   plans: Plan[];
   showDate: boolean;
+  /** Unset when the trip is over and its plans can't change. */
+  onAction?: (action: RowAction) => void;
 }) => {
   const going = tripStats(trip).going;
   return (
@@ -320,6 +380,11 @@ const PlansTable = ({
             <th scope="col" className={headCell}>
               Status
             </th>
+            {onAction && (
+              <th scope="col" className="w-12">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">
@@ -364,6 +429,13 @@ const PlansTable = ({
                       <ApproveButton trip={trip} plan={plan} />
                     )}
                 </td>
+                {onAction && (
+                  <td className="py-3.5 pr-3">
+                    {canChange(plan) && (
+                      <PlanMenu plan={plan} onAction={onAction} />
+                    )}
+                  </td>
+                )}
               </tr>
             );
           })}
@@ -372,6 +444,32 @@ const PlansTable = ({
     </div>
   );
 };
+
+const PlanMenu = ({
+  plan,
+  onAction,
+}: {
+  plan: Plan;
+  onAction: (action: RowAction) => void;
+}) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
+      <EllipsisVertical className="size-4" />
+      <span className="sr-only">Actions for {plan.title}</span>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end">
+      <DropdownMenuItem onSelect={() => onAction({ action: "edit", plan })}>
+        Edit plan
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        className="text-red-600 data-highlighted:bg-red-50"
+        onSelect={() => onAction({ action: "remove", plan })}
+      >
+        Remove from itinerary
+      </DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
+);
 
 /** The organizer signs off a plan a co-organizer added over the limit. */
 const ApproveButton = ({ trip, plan }: { trip: Trip; plan: Plan }) => {
@@ -609,7 +707,7 @@ const PollsPanel = ({
             )
             .map((poll) => (
               <li key={poll.id}>
-                <PollCard trip={trip} poll={poll} />
+                <PollCard trip={trip} poll={poll} canDelete={!disabled} />
               </li>
             ))}
         </ul>
@@ -643,11 +741,20 @@ function noClearWinner(leaders: PollOption[]) {
   return null;
 }
 
-const PollCard = ({ trip, poll }: { trip: Trip; poll: Poll }) => {
-  const { closePoll, remindPollVoters } = useTrips();
+const PollCard = ({
+  trip,
+  poll,
+  canDelete,
+}: {
+  trip: Trip;
+  poll: Poll;
+  canDelete: boolean;
+}) => {
+  const { closePoll, remindPollVoters, deletePoll } = useTrips();
   const { pending, error, run } = useAction();
   const [reminded, setReminded] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const isOpen = poll.status === "open";
   const topVotes = Math.max(...poll.options.map((o) => o.votes));
   const leaders = topVotes
@@ -705,10 +812,44 @@ const PollCard = ({ trip, poll }: { trip: Trip; poll: Poll }) => {
     <article className="rounded-xl border border-slate-200 p-4">
       <div className="flex items-start justify-between gap-3">
         <h3 className="font-semibold text-slate-900">{poll.question}</h3>
-        <Badge tone={isOpen ? "info" : "neutral"}>
-          {isOpen ? "Open" : "Closed"}
-        </Badge>
+        <div className="flex shrink-0 items-center gap-1">
+          <Badge tone={isOpen ? "info" : "neutral"}>
+            {isOpen ? "Open" : "Closed"}
+          </Badge>
+          {canDelete && (
+            <DropdownMenu>
+              <DropdownMenuTrigger className="-mr-2 flex size-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
+                <EllipsisVertical className="size-4" />
+                <span className="sr-only">Actions for {poll.question}</span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  className="text-red-600 data-highlighted:bg-red-50"
+                  onSelect={() => setDeleting(true)}
+                >
+                  Delete poll
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
       </div>
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title="Delete this poll?"
+        description={
+          isOpen
+            ? "Voting stops, the votes are lost, and its place on the itinerary is removed."
+            : poll.winnerAdded
+              ? "The votes are lost. The plan it added stays on the itinerary."
+              : "The votes are lost."
+        }
+        confirmLabel="Delete poll"
+        cancelLabel="Keep it"
+        onConfirm={() => deletePoll(trip.id, poll.id)}
+        errorMessage="We couldn't delete the poll. Try again."
+      />
       <p className="mt-1 text-xs text-slate-500">
         {meta.filter(Boolean).join(" · ")}
       </p>

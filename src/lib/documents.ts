@@ -62,17 +62,22 @@ export function docStatus(doc: TripDocument): DocStatus {
 }
 
 /**
- * Where to open a document, or null when its link isn't a web address. The
- * backend takes any link a member sends, including ones that run code.
+ * The link if it's a web address, or null. The backend takes any link a
+ * member sends for a public file, including ones that run code.
  */
-export function fileLink(doc: TripDocument) {
+export function webLink(url: string | null) {
+  if (!url) return null;
   try {
-    const { protocol, href } = new URL(doc.url);
+    const { protocol, href } = new URL(url);
     return protocol === "https:" || protocol === "http:" ? href : null;
   } catch {
     return null;
   }
 }
+
+/** Where to open a public document, or null when it can't be opened as is. */
+export const fileLink = (doc: TripDocument) =>
+  doc.isPrivate ? null : webLink(doc.url);
 
 /** "Ada O.", or what to say when they're no longer on the trip. */
 export const uploaderName = (doc: TripDocument) =>

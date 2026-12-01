@@ -49,7 +49,9 @@ interface BackendDocuments {
     visibility: BackendVisibility;
     status: "OK" | "PROTECTED" | "REPORTED";
     createdAt: string;
-    fileUrl: string;
+    /** Signed for a few minutes when private; null if it couldn't be. */
+    fileUrl: string | null;
+    isPrivate: boolean;
   }[];
   required: {
     docType: string;
@@ -116,6 +118,7 @@ const toDocument = (
   name: doc.title,
   fileType: FILE_TYPES[doc.fileKind],
   url: doc.fileUrl,
+  isPrivate: doc.isPrivate,
   docType: doc.docType,
   uploadedBy: doc.uploadedBy,
   addedAt: localDay(doc.createdAt),
@@ -163,7 +166,8 @@ export interface SavedRoom {
 export interface DocumentInput {
   name: string;
   fileType: FileType;
-  url: string;
+  /** The key of a file uploaded as private. */
+  objectKey: string;
   docType: string;
   visibleTo: DocVisibility;
 }
@@ -264,11 +268,14 @@ export const documentsService = {
     };
   },
 
-  /** Adds an uploaded file. It always counts as your own document. */
+  /**
+   * Adds a privately uploaded file. It always counts as your own document.
+   * Passports and visas are kept for organizers whatever `visibleTo` says.
+   */
   create: async (tripId: string, input: DocumentInput) => {
     await api.post(tripUrl(tripId, "/documents"), {
       title: input.name,
-      fileUrl: input.url,
+      objectKey: input.objectKey,
       fileKind: FILE_KINDS[input.fileType],
       docType: input.docType,
       visibility: BACKEND_VISIBILITIES[input.visibleTo],
@@ -285,7 +292,17 @@ export const documentsService = {
     });
   },
 
-  /** Takes it off the trip. The file stays where it was uploaded. */
+  /**
+   * A link to open it with. A private file's works for about 5 minutes, so
+   * ask for one each time it's opened.
+   */
+  link: async (tripId: string, docId: string) =>
+    (await api.get<{ url: string | null }>(docUrl(tripId, docId, "/link"))).url,
+
+  /**
+   * Takes it off the trip. A private file is deleted too; a public one stays
+   * where it was uploaded.
+   */
   delete: (tripId: string, docId: string) => remove(docUrl(tripId, docId)),
 
   dismissReport: async (tripId: string, docId: string) => {
