@@ -1,0 +1,91 @@
+/**
+ * The signed-in account's notifications from BRDRS-BACKEND's /notifications
+ * routes. It's the same inbox as the mobile app's, so it has more than trips
+ * in it, and reading one here reads it there too.
+ */
+import { api } from "@/services/api/client";
+
+interface BackendNotification {
+  /** The notification, shared by everyone it went to. */
+  id: string;
+  /** This account's copy of it, which is what gets marked as read. */
+  recipientId: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
+  metadata: Record<string, unknown> | null;
+}
+
+interface BackendNotificationPage {
+  notifications: BackendNotification[];
+  total: number;
+}
+
+/** What a trip notification is about, which says what page it opens. */
+export type NotificationTopic =
+  "join-request" | "document" | "split" | "dispute" | "trip";
+
+export interface AppNotification {
+  /** The recipient id: marking as read takes this, not the notification's. */
+  id: string;
+  title: string;
+  body: string;
+  read: boolean;
+  at: string;
+  /** Set when it's about a group trip. */
+  tripId?: string;
+  topic?: NotificationTopic;
+}
+
+const text = (value: unknown) =>
+  typeof value === "string" && value ? value : undefined;
+
+function topicOf(metadata: Record<string, unknown>): NotificationTopic {
+  if (text(metadata.requestId)) return "join-request";
+  if (text(metadata.docId) || text(metadata.docType)) return "document";
+  if (text(metadata.disputeId)) return "dispute";
+  if (text(metadata.splitId)) return "split";
+  return "trip";
+}
+
+const toNotification = (n: BackendNotification): AppNotification => {
+  const tripId = text(n.metadata?.tripId);
+  return {
+    id: n.recipientId,
+    title: n.title,
+    body: n.body,
+    read: n.isRead,
+    at: n.createdAt,
+    tripId,
+    topic: tripId && n.metadata ? topicOf(n.metadata) : undefined,
+  };
+};
+
+/** How many the bell shows; older ones stay in the mobile app. */
+export const NOTIFICATION_LIMIT = 20;
+
+const notificationUrl = (id: string) =>
+  `/notifications/${encodeURIComponent(id)}/read`;
+
+export const notificationsService = {
+  /** The newest ones, newest first. */
+  list: async (): Promise<AppNotification[]> => {
+    const page = await api.get<BackendNotificationPage>("/notifications", {
+      query: { page: 1, limit: NOTIFICATION_LIMIT },
+    });
+    return page.notifications.map(toNotification);
+  },
+
+  /** Across the whole inbox, not only the ones listed. */
+  unreadCount: async () =>
+    (await api.get<{ count: number }>("/notifications/unread/count")).count,
+
+  markRead: async (id: string) => {
+    await api.patch(notificationUrl(id));
+  },
+
+  markAllRead: async () => {
+    await api.patch("/notifications/read/all");
+  },
+};
