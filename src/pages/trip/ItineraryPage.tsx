@@ -52,6 +52,7 @@ import type {
 } from "@/types/trip";
 import { PlanDialog } from "./itinerary/PlanDialog";
 import { PollDialog } from "./itinerary/PollDialog";
+import { PollOptionDialog } from "./itinerary/PollOptionDialog";
 import { LockBookingsDialog } from "./LockBookingsDialog";
 import { useTripOutlet } from "./trip-outlet";
 
@@ -741,6 +742,9 @@ function noClearWinner(leaders: PollOption[]) {
   return null;
 }
 
+/** The most options the backend lets a poll have. */
+const MAX_POLL_OPTIONS = 8;
+
 const PollCard = ({
   trip,
   poll,
@@ -755,7 +759,13 @@ const PollCard = ({
   const [reminded, setReminded] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const isOpen = poll.status === "open";
+  const canAdd =
+    isOpen &&
+    canDelete &&
+    !poll.votingEnded &&
+    poll.options.length < MAX_POLL_OPTIONS;
   const topVotes = Math.max(...poll.options.map((o) => o.votes));
   const leaders = topVotes
     ? poll.options.filter((o) => o.votes === topVotes)
@@ -923,6 +933,15 @@ const PollCard = ({
                     {reminded ?? "Remind"}
                   </Button>
                 )}
+                {canAdd && (
+                  <Button
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => setAdding(true)}
+                  >
+                    Add an option
+                  </Button>
+                )}
                 <Button
                   disabled={pending}
                   onClick={() => (tied ? setPicking(true) : void close())}
@@ -934,6 +953,12 @@ const PollCard = ({
           </div>
         </div>
       )}
+      <PollOptionDialog
+        trip={trip}
+        poll={poll}
+        open={adding}
+        onOpenChange={setAdding}
+      />
       {!isOpen && (
         <p className="mt-3 text-xs text-green-700">
           {poll.winnerAdded
