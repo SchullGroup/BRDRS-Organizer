@@ -8,6 +8,7 @@ import {
 } from "react";
 import { formatMoney, plural, sameAmount, shortName } from "@/lib/format";
 import { nudgeAmount } from "@/lib/ledger";
+import { goingMembers } from "@/lib/schemas/itinerary";
 import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
 import { chatService } from "@/services/chat";
@@ -425,7 +426,44 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       updatePlan: async (tripId, plan, input) => {
         await itineraryService.updatePlan(tripId, plan, input);
+        const trip = getTrip(tripId);
+        const going = trip ? goingMembers(trip).map((m) => m.id) : [];
+        const wanted = input.memberIds ?? going;
+        // Everyone going already is, when the count says so.
+        const unchanged =
+          input.memberIds === undefined ||
+          (input.memberIds === null && plan.going === going.length);
+        // There's no list of who's going, so each person is set.
+        const results = unchanged
+          ? []
+          : await Promise.allSettled(
+              going.map((memberId) =>
+                itineraryService.setAttendance(
+                  tripId,
+                  plan.id,
+                  memberId,
+                  wanted.includes(memberId),
+                ),
+              ),
+            );
         await refresh(tripId, `changed ${input.title}`);
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed) throw failed.reason;
+      },
+
+      addPollOption: async (tripId, poll, option) => {
+        // It's the kind of plan the poll fills.
+        const category = getTrip(tripId)?.plans.find(
+          (p) => p.pollId === poll.id,
+        )?.category;
+        await itineraryService.addPollOption(tripId, poll.id, {
+          ...option,
+          category,
+        });
+        await refresh(
+          tripId,
+          `added “${option.label}” to the poll “${poll.question}”`,
+        );
       },
 
       removePlan: async (tripId, planId) => {
