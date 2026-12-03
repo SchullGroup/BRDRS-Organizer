@@ -9,7 +9,7 @@ import type {
   WalletInput,
 } from "@/lib/schemas/money";
 import { api } from "@/services/api/client";
-import { endOfDay, toDay, tripUrl } from "@/services/trips";
+import { toDay, tripUrl } from "@/services/trips";
 import type {
   ContributionMode,
   Currency,
@@ -17,6 +17,7 @@ import type {
   LeftoverChoice,
   MemberBalance,
   NextDue,
+  Refund,
   Settlement,
   Split,
   SplitMethod,
@@ -83,6 +84,9 @@ interface BackendSplit {
     memberId: string;
     amount: number;
     settledAt: string | null;
+    /** Marked as paid by hand, so it can be undone. */
+    confirmedManually: boolean;
+    lastNudgedAt: string | null;
   }[];
 }
 
@@ -92,13 +96,23 @@ interface BackendSettlement {
     bookings: { count: number; spent: number };
     receipts: { attached: number; total: number };
   };
+  /** Unpaid shares are owed to the group wallet: toMemberId null. */
   whoOwesWhom: {
+    fromMemberId: string;
     from: string;
+    toMemberId: string | null;
     to: string;
     amount: number;
     reason: "Split balance" | "Balance of share";
   }[];
-  leftover: { amount: number; perMember: number; recipients: number };
+  leftover: {
+    amount: number;
+    /** In proportion to what each paid in, never more. */
+    refundPreview: { memberId: string; name: string; amount: number }[];
+    recipients: number;
+  };
+  /** What was paid back once the trip closed or was cancelled. */
+  refunds: { memberId: string | null; name: string | null; amount: number }[];
   totals: {
     groupSpent: number;
     averagePerPerson: number;
@@ -184,6 +198,7 @@ const toBalance = ({
   owedToThem,
   balance,
   nextDue,
+  lastNudgedAt,
 }: BackendLedger["balances"][number]): MemberBalance => ({
   memberId,
   paidIn,
@@ -192,6 +207,7 @@ const toBalance = ({
   owedToThem,
   balance,
   nextDue: toNextDue(nextDue),
+  lastNudgedAt: lastNudgedAt ?? null,
 });
 
 const toSplit = (split: BackendSplit): Split => ({
@@ -206,26 +222,39 @@ const toSplit = (split: BackendSplit): Split => ({
     memberId: share.memberId,
     amount: share.amount,
     settled: !!share.settledAt,
+    confirmedManually: share.confirmedManually,
+    lastNudgedAt: share.lastNudgedAt,
   })),
   createdAt: split.createdAt,
   spentOn: split.spentOn ? toDay(split.spentOn) : undefined,
   receipt: split.receipt && { url: split.receipt.url },
 });
 
+const toRefund = (refund: BackendSettlement["refunds"][number]): Refund => ({
+  memberId: refund.memberId,
+  name: refund.name,
+  amount: refund.amount,
+});
+
 const toSettlement = (report: BackendSettlement): Settlement => ({
   ready: report.state !== "NOT_READY",
   bookings: report.checklist.bookings,
   receipts: report.checklist.receipts,
-  debts: report.whoOwesWhom.map(({ from, to, amount, reason }) => ({
-    from,
-    to,
-    amount,
-    reason: reason === "Split balance" ? "splits" : "share",
+  debts: report.whoOwesWhom.map((debt) => ({
+    fromId: debt.fromMemberId,
+    from: debt.from,
+    toId: debt.toMemberId,
+    to: debt.to,
+    amount: debt.amount,
+    reason: debt.reason === "Split balance" ? "splits" : "share",
   })),
   leftover: {
-    ...report.leftover,
+    amount: report.leftover.amount,
+    refundPreview: report.leftover.refundPreview.map(toRefund),
+    recipients: report.leftover.recipients,
     choice: report.leftoverAction && LEFTOVERS[report.leftoverAction],
   },
+  refunds: report.refunds.map(toRefund),
   totals: {
     spent: report.totals.groupSpent,
     perPerson: report.totals.averagePerPerson,
@@ -233,6 +262,10 @@ const toSettlement = (report: BackendSettlement): Settlement => ({
   },
 });
 
+/**
+ * The whole wallet. In custom mode perPerson is the standard share, which
+ * people left out of customShares owe (or nothing, if they declined).
+ */
 const toWalletBody = (input: WalletInput) => ({
   contributionMode: input.mode === "custom" ? "CUSTOM" : "SAME",
   perPerson: input.perPerson,
@@ -240,16 +273,24 @@ const toWalletBody = (input: WalletInput) => ({
   installments: input.schedule.map((i) => ({
     name: i.label,
     amount: i.amount,
-    dueDate: endOfDay(i.dueDate),
+    // A plain day lasts until its end in Nigeria.
+    dueDate: i.dueDate,
   })),
   // Everyone left out is marked as not required to pay.
   requiredMemberIds: input.required,
   autoCharge: input.autoCharge,
-  // Left out, it stays as it is.
-  autoChargePaused: input.autoChargePaused,
   autoReminders: input.autoReminders,
+  // Left out, it stays as it is.
   coOrganizerSpendLimit: input.coOrganizerSpendLimit,
 });
+
+/** Wallet settings that can be saved on their own, leaving the rest. */
+export type WalletPatch = Partial<{
+  coOrganizerSpendLimit: number | null;
+  autoCharge: boolean;
+  autoChargePaused: boolean;
+  autoReminders: boolean;
+}>;
 
 const toSplitBody = (input: SplitInput) => ({
   title: input.title,
@@ -271,6 +312,17 @@ const toSplitBody = (input: SplitInput) => ({
 
 const settlementUrl = (tripId: string) => tripUrl(tripId, "/settlement");
 
+const splitUrl = (tripId: string, splitId: string, path = "") =>
+  tripUrl(tripId, `/splits/${encodeURIComponent(splitId)}${path}`);
+
+const shareUrl = (
+  tripId: string,
+  splitId: string,
+  shareId: string,
+  action: string,
+) =>
+  splitUrl(tripId, splitId, `/shares/${encodeURIComponent(shareId)}/${action}`);
+
 export const moneyService = {
   get: async (tripId: string): Promise<TripMoneyPart> => {
     const [wallet, ledger, splits] = await Promise.all([
@@ -287,8 +339,8 @@ export const moneyService = {
   },
 
   /**
-   * Sets up the wallet or replaces its plan. With custom shares the backend
-   * leaves the standard share alone; tripsService.setBudget changes it.
+   * Sets up the wallet or replaces its plan, the standard share included.
+   * The schedule has to add up to it.
    */
   saveWallet: async (tripId: string, input: WalletInput) =>
     toWallet(
@@ -297,6 +349,10 @@ export const moneyService = {
         toWalletBody(input),
       ),
     ),
+
+  /** Changes only these settings: the shares and schedule stay as they are. */
+  updateWallet: async (tripId: string, patch: WalletPatch) =>
+    toWallet(await api.put<BackendWallet>(tripUrl(tripId, "/wallet"), patch)),
 
   updateLedger: async (tripId: string, patch: Partial<LedgerSettings>) => {
     await api.patch(tripUrl(tripId, "/ledger/settings"), {
@@ -308,10 +364,28 @@ export const moneyService = {
     });
   },
 
-  /** Every payment in and out of the wallet, as CSV text. */
+  /**
+   * Every payment in and out of the wallet, each person's part of each split
+   * and everyone's balance, as CSV text.
+   */
   walletCsv: (tripId: string) => api.getText(tripUrl(tripId, "/ledger/export")),
 
-  /** Returns the new split's id. */
+  /**
+   * Pushes a reminder of what they owe, their share and splits, and resolves
+   * to when it was sent. Needs nudges turned on.
+   */
+  nudge: async (tripId: string, memberId: string) =>
+    (
+      await api.post<{ lastNudgedAt: string }>(
+        tripUrl(tripId, "/ledger/nudge"),
+        { memberId },
+      )
+    ).lastNudgedAt,
+
+  /**
+   * Returns the new split's id. A co-organizer paying from the wallet gets a
+   * 403 over their spending limit or the approval threshold.
+   */
   createSplit: async (tripId: string, input: SplitInput): Promise<string> => {
     const split = await api.post<{ id: string }>(
       tripUrl(tripId, "/splits"),
@@ -321,16 +395,39 @@ export const moneyService = {
   },
 
   /**
-   * Says a part was paid back outside BRDRS. It moves no money and can't be
-   * undone. Fails with a 409 if it was already paid back.
+   * Fixes its title, day or receipt; null takes the receipt off and deletes
+   * its file. Amounts and people can't change.
+   */
+  updateSplit: async (
+    tripId: string,
+    splitId: string,
+    patch: { title?: string; spentOn?: string; receiptKey?: string | null },
+  ) => {
+    await api.patch(splitUrl(tripId, splitId), patch);
+  },
+
+  /**
+   * Fails with a 409 once money has moved: the wallet paid it, or someone
+   * paid their part back. Marks made by hand can be undone first.
+   */
+  deleteSplit: async (tripId: string, splitId: string) => {
+    await api.delete(splitUrl(tripId, splitId));
+  },
+
+  /**
+   * Says a part was paid back outside BRDRS. It moves no money. Fails with a
+   * 409 if it was already paid back, and a 403 for your own part.
    */
   confirmShare: async (tripId: string, splitId: string, shareId: string) => {
-    await api.post(
-      tripUrl(
-        tripId,
-        `/splits/${encodeURIComponent(splitId)}/shares/${encodeURIComponent(shareId)}/confirm`,
-      ),
-    );
+    await api.post(shareUrl(tripId, splitId, shareId, "confirm"));
+  },
+
+  /**
+   * Undoes "mark as paid" on a part confirmed by hand. A 409 for one paid in
+   * the app.
+   */
+  unconfirmShare: async (tripId: string, splitId: string, shareId: string) => {
+    await api.post(shareUrl(tripId, splitId, shareId, "unconfirm"));
   },
 
   /**
@@ -344,18 +441,13 @@ export const moneyService = {
     shareId: string,
     pin: string,
   ) => {
-    await api.post(
-      tripUrl(
-        tripId,
-        `/splits/${encodeURIComponent(splitId)}/shares/${encodeURIComponent(shareId)}/pay`,
-      ),
-      { pin },
-    );
+    await api.post(shareUrl(tripId, splitId, shareId, "pay"), { pin });
   },
 
   /**
    * Pays into the group wallet from your BRDRS Wallet in `input.currency`.
-   * `amount` is in the trip's currency; `debited` is what came out of yours.
+   * `amount` is in the trip's currency, and a 400 when it's more than you
+   * still owe; `debited` is what came out of yours.
    */
   contribute: async (tripId: string, input: PayInInput) => {
     const result = await api.post<{ amount: number; debited: number }>(
@@ -377,7 +469,10 @@ export const moneyService = {
   settlement: async (tripId: string) =>
     toSettlement(await api.get<BackendSettlement>(settlementUrl(tripId))),
 
-  /** Refunds what's left to the people who paid in. It can't be undone. */
+  /**
+   * Refunds what's left to the people who paid in, in proportion to what
+   * each paid. It can't be undone.
+   */
   close: async (tripId: string) =>
     toSettlement(
       await api.post<BackendSettlement>(`${settlementUrl(tripId)}/close`, {

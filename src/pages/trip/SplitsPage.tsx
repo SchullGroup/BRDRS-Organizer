@@ -12,18 +12,19 @@ import { SectionCard } from "@/components/ui/SectionCard";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { tripPath } from "@/config/navigation";
 import { useAction } from "@/hooks/useAction";
-import { downloadCsvText, toCsv } from "@/lib/csv";
+import { downloadCsvText } from "@/lib/csv";
 import {
   firstName,
+  formatTimeAgo,
   formatMoney,
   formatShortDate,
   formatSignedMoney,
   plural,
 } from "@/lib/format";
 import {
+  canNudge,
   memberBalance,
   payerLabel,
-  splitDay,
   splitMethodLabel,
   splitProgress,
 } from "@/lib/ledger";
@@ -39,6 +40,7 @@ import type {
   SplitMethod,
   Trip,
 } from "@/types/trip";
+import { DisputesCard } from "./DisputesCard";
 import { NewSplitDialog } from "./NewSplitDialog";
 import { SplitDialog } from "./SplitDialog";
 import { useTripOutlet } from "./trip-outlet";
@@ -108,54 +110,6 @@ function nextDueCell(
   };
 }
 
-/** Balances, splits and wallet payments as one CSV file. */
-function ledgerCsv(trip: Trip, walletCsv: string) {
-  const unit = (label: string) => `${label} (${trip.currency})`;
-  const rows = toCsv([
-    ["Balances"],
-    [
-      "Member",
-      "Pays in",
-      unit("Paid in"),
-      unit("Their share"),
-      unit("Owes for splits"),
-      unit("Owed for splits"),
-      unit("Balance"),
-    ],
-    ...trip.members.map((m) => {
-      const ledger = memberBalance(trip, m);
-      return [
-        m.name,
-        m.payCurrency ?? trip.currency,
-        ledger.paidIn,
-        ledger.share,
-        ledger.splitOwed,
-        ledger.owedToThem,
-        ledger.balance,
-      ];
-    }),
-    [],
-    ["Splits"],
-    ["Date", "What", unit("Amount"), "Paid by", "Method", "Paid back"],
-    ...trip.splits.map((s) => {
-      const progress = splitProgress(s);
-      return [
-        splitDay(s),
-        s.title,
-        s.amount,
-        s.fromWallet
-          ? "Group wallet"
-          : (trip.members.find((m) => m.id === s.paidBy)?.name ?? ""),
-        splitMethodLabel(s),
-        `${progress.settled} of ${progress.total}`,
-      ];
-    }),
-    [],
-    ["Wallet payments"],
-  ]);
-  return `${rows}\n${walletCsv}`;
-}
-
 const fileName = (trip: Trip) =>
   `${trip.name.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "trip"}-ledger.csv`;
 
@@ -175,10 +129,8 @@ export const SplitsPage = () => {
   const exportLedger = () =>
     run(
       async () =>
-        downloadCsvText(
-          fileName(trip),
-          ledgerCsv(trip, await getWalletCsv(trip.id)),
-        ),
+        // Wallet payments, everyone's part of each split and balances.
+        downloadCsvText(fileName(trip), await getWalletCsv(trip.id)),
       "We couldn't export the ledger. Try again.",
     );
 
@@ -263,6 +215,8 @@ export const SplitsPage = () => {
         </div>
       )}
 
+      <DisputesCard trip={trip} />
+
       <NewSplitDialog
         trip={trip}
         open={newOpen && canSplit}
@@ -296,7 +250,19 @@ const LedgerSettingsBar = ({ trip }: { trip: Trip }) => {
           <FormAlert message={error} />
         </div>
       )}
-      <Field group label="Default split for new charges">
+      <Field
+        group
+        label="Default split for new charges"
+        hint={
+          ledger.defaultMethod === "by-room"
+            ? !trip.rooms.length
+              ? "Add rooms first: splitting by room needs them"
+              : trip.rooms.some((r) => !(r.pricePerNight > 0))
+                ? "Give every room a price, or splitting by room is refused"
+                : undefined
+            : undefined
+        }
+      >
         {() => (
           <SegmentedTabs
             label="Default split for new charges"
@@ -357,6 +323,7 @@ const BalancesTable = ({
   query: string;
 }) => {
   const { nudge } = useTrips();
+  /** Nudged on this visit; the backend says when anyone was last. */
   const [nudged, setNudged] = useState<string[]>([]);
   const { pending, error, run } = useAction();
   const money = (amount: number) => formatMoney(amount, trip.currency);
@@ -427,11 +394,11 @@ const BalancesTable = ({
                 const ledger = memberBalance(trip, member);
                 const due = nextDueCell(trip, member, ledger);
                 const owes = ledger.balance < 0;
-                const canNudge =
-                  owes &&
+                // Their share or splits: the backend's message says which.
+                const nudgeable =
                   !member.isYou &&
-                  member.rsvp === "going" &&
-                  trip.ledger.allowNudges;
+                  trip.ledger.allowNudges &&
+                  canNudge(trip, member);
                 const isNudged = nudged.includes(member.id);
                 return (
                   <tr key={member.id}>
@@ -490,7 +457,7 @@ const BalancesTable = ({
                       )}
                     </td>
                     <td className="py-3 pr-4 text-right">
-                      {canNudge && (
+                      {nudgeable && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -504,6 +471,12 @@ const BalancesTable = ({
                         >
                           {isNudged ? "Nudged" : "Nudge"}
                         </Button>
+                      )}
+                      {nudgeable && ledger.lastNudgedAt && !isNudged && (
+                        <p className="mt-1 whitespace-nowrap text-xs text-slate-500">
+                          Last nudged{" "}
+                          {formatTimeAgo(ledger.lastNudgedAt).toLowerCase()}
+                        </p>
                       )}
                     </td>
                   </tr>

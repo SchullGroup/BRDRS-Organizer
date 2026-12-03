@@ -24,6 +24,7 @@ import {
   MAX_OPTIONS,
   MIN_OPTIONS,
   PLAN_CATEGORIES,
+  pollAddsPlan,
   pollSchema,
   type PollFormValues,
   type PollOptionValues,
@@ -124,7 +125,10 @@ const PollForm = ({
     (m) => m.rsvp === "going" || m.rsvp === "maybe",
   ).length;
   const today = toISODate(startOfToday());
+  // Dates polls decide when the trip is; no plan goes on the itinerary.
+  const addsPlan = pollAddsPlan(values.kind);
   const when =
+    addsPlan &&
     values.date &&
     (places && values.time
       ? `${dayLabel(trip, values.date)} at ${timeLabel(values.time)}`
@@ -350,34 +354,44 @@ const PollForm = ({
       </fieldset>
 
       <ToggleRow
-        label="Add the winner when voting closes"
+        label={
+          addsPlan
+            ? "Add the winner when voting closes"
+            : "Pick the winner when voting closes"
+        }
         description={
-          values.addWinner
-            ? `The top choice goes on the itinerary${when ? ` for ${when}` : ""}. If it's a tie, you pick.`
-            : "You close the poll yourself, and the winner goes on the itinerary then."
+          !addsPlan
+            ? values.addWinner
+              ? "The top choice wins when voting closes. If it's a tie, you pick. Nothing is added to the itinerary."
+              : "You close the poll yourself. Nothing is added to the itinerary."
+            : values.addWinner
+              ? `The top choice goes on the itinerary${when ? ` for ${when}` : ""}. If it's a tie, you pick.`
+              : "You close the poll yourself, and the winner goes on the itinerary then."
         }
         checked={values.addWinner}
         onChange={(on) => setValue("addWinner", on)}
       />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="For" error={errors.date}>
-          {(control) => (
-            <Select
-              {...control}
-              data-field="date"
-              value={values.date}
-              onChange={(e) => setValue("date", e.target.value)}
-            >
-              <option value="">Choose a day</option>
-              {tripDays(trip).map((date) => (
-                <option key={date} value={date}>
-                  {dayLabel(trip, date)}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        {addsPlan && (
+          <Field label="For" error={errors.date}>
+            {(control) => (
+              <Select
+                {...control}
+                data-field="date"
+                value={values.date}
+                onChange={(e) => setValue("date", e.target.value)}
+              >
+                <option value="">Choose a day</option>
+                {tripDays(trip).map((date) => (
+                  <option key={date} value={date}>
+                    {dayLabel(trip, date)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
         {places && (
           <Field label="At" error={errors.time}>
             {(control) => (
@@ -419,7 +433,7 @@ const PollForm = ({
               data-field="closesOn"
               type="date"
               min={today}
-              max={values.date || undefined}
+              max={(addsPlan && values.date) || undefined}
               value={values.closesOn}
               onChange={(e) => setValue("closesOn", e.target.value)}
               className={inputClass}

@@ -8,25 +8,27 @@ const NO_BALANCE: Omit<MemberBalance, "memberId"> = {
   owedToThem: 0,
   balance: 0,
   nextDue: { status: "paid-up" },
+  lastNudgedAt: null,
 };
 
 /**
- * A member's balance across the wallet and splits. The backend counts a share
- * for everyone, but only people going owe theirs.
+ * A member's balance across the wallet and splits, room included. Someone
+ * who declined owes no share, as the rest of the backend counts it, though
+ * the ledger still lists the standard one for them.
  */
 export function memberBalance(trip: Trip, member: Member): MemberBalance {
   const balance = trip.balances.find((b) => b.memberId === member.id) ?? {
     ...NO_BALANCE,
     memberId: member.id,
   };
-  if (member.rsvp === "going") return balance;
+  if (member.rsvp !== "declined") return balance;
   return { ...balance, share: 0, balance: balance.balance + balance.share };
 }
 
-/** What someone can be nudged to pay: what they owe overall, or for splits. */
-export function nudgeAmount(trip: Trip, member: Member) {
+/** Whether there's anything to nudge them about: their share, or splits. */
+export function canNudge(trip: Trip, member: Member) {
   const { balance, splitOwed } = memberBalance(trip, member);
-  return balance < 0 ? -balance : splitOwed;
+  return balance < 0 || splitOwed > 0;
 }
 
 /** Who has paid their part back. Whoever paid has nothing to pay back. */
@@ -67,10 +69,25 @@ export function splitMethodLabel(split: Split) {
 
 /**
  * Organizers can mark anyone's part as paid back, except their own: that's
- * for whoever paid to say, as long as they're still on the trip.
+ * for whoever paid to say, as long as they're still on the trip. The backend
+ * refuses it with a 403 too.
  */
 export const canMarkPaidBack = (split: Split, member: Member | undefined) =>
   !member?.isYou || !split.paidBy;
+
+/**
+ * A split can be deleted until money moves: the wallet didn't pay it, and
+ * nobody paid their part back in the app. Parts marked by hand are undone
+ * first.
+ */
+export const splitDeleteBlock = (split: Split) => {
+  if (split.fromWallet) return "It was paid from the group wallet";
+  const paidInApp = split.shares.some(
+    (s) => s.settled && !s.confirmedManually && s.memberId !== split.paidBy,
+  );
+  if (paidInApp) return "Someone has paid their part back in the app";
+  return null;
+};
 
 /** Splits someone paid for that are still waiting on paybacks. */
 export const openSplits = (trip: Trip) =>

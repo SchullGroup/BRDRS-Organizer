@@ -52,14 +52,16 @@ export const AmountFields = ({
   const requiredPeople = trip.members.filter((m) =>
     values.required.includes(m.id),
   );
-  // The target counts everyone who'd have to pay if they came.
-  const undecided = trip.members.filter((m) => m.rsvp !== "going" && !m.exempt);
+  // The target counts everyone who'd have to pay if they came, as the
+  // backend's does, rooms included; not people who declined.
+  const undecided = trip.members.filter(
+    (m) => m.rsvp !== "going" && m.rsvp !== "declined" && !m.exempt,
+  );
   const target = [...requiredPeople, ...undecided].reduce(
-    (sum, m) => sum + (custom ? customShare(m, values) || 0 : perPerson),
+    (sum, m) =>
+      sum + (custom ? customShare(m, values) || 0 : perPerson) + m.roomShare,
     0,
   );
-  // With custom shares it's saved as a trip setting, which is the organizer's.
-  const fixedShare = custom && trip.myRole !== "organizer";
 
   return (
     <>
@@ -80,9 +82,7 @@ export const AmountFields = ({
           label={custom ? "Standard share" : "Per person"}
           hint={
             custom
-              ? fixedShare
-                ? "Only the organizer can change this"
-                : "The schedule is written for this amount and scales to each share"
+              ? "The schedule is written for this amount and scales to each share"
               : undefined
           }
           error={errors.perPerson}
@@ -94,7 +94,6 @@ export const AmountFields = ({
               prefix={symbol}
               inputMode="decimal"
               placeholder="200,000"
-              readOnly={fixedShare}
               value={groupAmount(values.perPerson)}
               onChange={(v) => setValue("perPerson", cleanAmount(v))}
             />
@@ -347,11 +346,9 @@ export const WhoPaysList = ({
           const on = going && required.includes(member.id);
           const subtitle = paySubtitle(trip, member, on);
           const name = member.isYou ? `${member.name} (you)` : member.name;
-          const fixed = !going
-            ? "Only people going can be asked to pay"
-            : member.role === "organizer"
-              ? "The organizer always pays in"
-              : undefined;
+          const fixed = going
+            ? undefined
+            : "Only people going can be asked to pay";
           return (
             <li key={member.id} className="flex items-center gap-3">
               <Avatar

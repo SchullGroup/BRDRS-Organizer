@@ -22,15 +22,21 @@ import {
   installmentStates,
   tripActionItems,
   tripPhase,
-  tripReadiness,
   tripStats,
   type InstallmentState,
 } from "@/lib/trip-stats";
+import { canDelete } from "@/lib/trip-status";
 import { cn } from "@/lib/utils";
-import type { ActionItem, ReadinessItem, Trip } from "@/types/trip";
+import type {
+  ActionItem,
+  Readiness as TripReadiness,
+  ReadinessItem,
+  Trip,
+} from "@/types/trip";
 import { inviteUrl } from "./invite";
 import { LockBookingsDialog } from "./LockBookingsDialog";
 import { useTripOutlet } from "./trip-outlet";
+import { DeleteTripButton } from "./TripEndActions";
 
 function timing(trip: Trip) {
   const phase = tripPhase(trip);
@@ -48,7 +54,6 @@ export const TripOverviewPage = () => {
   const { copied, copy } = useCopy();
   const [lockOpen, setLockOpen] = useState(false);
   const navigate = useNavigate();
-  const canPublish = trip.myRole === "organizer";
 
   const description = [
     trip.destination,
@@ -85,10 +90,10 @@ export const TripOverviewPage = () => {
     {
       label: "Overdue",
       value: formatMoney(stats.overdueAmount, trip.currency),
-      hint: stats.overdueMembers.length
-        ? plural(stats.overdueMembers.length, "member")
+      hint: stats.overdueMembers
+        ? plural(stats.overdueMembers, "member")
         : "Nobody",
-      hintTone: stats.overdueMembers.length ? "danger" : "muted",
+      hintTone: stats.overdueMembers ? "danger" : "muted",
     },
   ];
 
@@ -99,24 +104,19 @@ export const TripOverviewPage = () => {
         description={description}
         actions={
           <>
-            <Button
-              variant="outline"
-
-              onClick={() => copy(inviteUrl(trip))}
-            >
-              {copied ? "Link copied" : "Copy invite link"}
-            </Button>
+            {canDelete(trip) && (
+              <DeleteTripButton trip={trip} variant="outline" />
+            )}
+            {trip.status !== "cancelled" && (
+              <Button variant="outline" onClick={() => copy(inviteUrl(trip))}>
+                {copied ? "Link copied" : "Copy invite link"}
+              </Button>
+            )}
             {trip.status === "draft" ? (
-              <Button
-                disabled={!canPublish}
-                title={
-                  canPublish ? undefined : "Only the organizer can publish"
-                }
-                onClick={() => navigate(tripPath(trip.id, "edit"))}
-              >
+              <Button onClick={() => navigate(tripPath(trip.id, "edit"))}>
                 Finish and publish
               </Button>
-            ) : (
+            ) : trip.status === "cancelled" ? null : (
               <Button
                 disabled={!bookings.held.length}
                 title={
@@ -144,7 +144,7 @@ export const TripOverviewPage = () => {
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-5">
-          <Readiness items={tripReadiness(trip)} />
+          <Readiness trip={trip} readiness={trip.readiness} />
           <PaymentSchedule trip={trip} />
         </div>
         <div className="flex flex-col gap-5">
@@ -176,14 +176,22 @@ const READINESS_ICON: Record<ReadinessItem["state"], ReactNode> = {
   ),
 };
 
-const Readiness = ({ items }: { items: ReadinessItem[] }) => {
+/** The backend's checks of each area of the trip. */
+const Readiness = ({
+  trip,
+  readiness,
+}: {
+  trip: Trip;
+  readiness: TripReadiness | null;
+}) => {
+  const items = readiness?.items ?? [];
   const done = items.filter((item) => item.state === "done").length;
   return (
     <SectionCard
-      title="Ready to lock bookings?"
+      title="Trip readiness"
       action={
         items.length > 0 && (
-          <Badge tone={done === items.length ? "success" : "warning"}>
+          <Badge tone={readiness?.ready ? "success" : "warning"}>
             {done} of {items.length} ready
           </Badge>
         )
@@ -194,16 +202,26 @@ const Readiness = ({ items }: { items: ReadinessItem[] }) => {
           {items.map((item) => (
             <li key={item.id} className="flex items-start gap-3 py-3">
               {READINESS_ICON[item.state]}
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-[15px] text-slate-900">{item.label}</p>
                 <p className="text-xs text-slate-500">{item.detail}</p>
               </div>
+              {item.state !== "done" && item.to !== null && (
+                <Link
+                  to={tripPath(trip.id, item.to)}
+                  className="shrink-0 self-center text-sm font-semibold text-blue-600 hover:underline"
+                >
+                  Open<span className="sr-only">: {item.label}</span>
+                </Link>
+              )}
             </li>
           ))}
         </ul>
       ) : (
         <p className="text-sm text-slate-500">
-          Checks appear here once people start joining and paying.
+          {readiness
+            ? "Checks appear here once people start joining and paying."
+            : "We couldn't load the checks. They'll show when the trip next refreshes."}
         </p>
       )}
     </SectionCard>
@@ -339,10 +357,7 @@ const RecentActivity = ({ trip }: { trip: Trip }) => (
               aria-hidden
               className="size-1.5 shrink-0 -translate-y-0.5 rounded-full bg-slate-400"
             />
-            <p className="min-w-0 flex-1 text-slate-700">
-              <span className="font-semibold text-slate-900">{item.actor}</span>{" "}
-              {item.text}
-            </p>
+            <p className="min-w-0 flex-1 text-slate-700">{item.text}</p>
             <time dateTime={item.at} className="shrink-0 text-slate-400">
               {formatAge(item.at)}
             </time>

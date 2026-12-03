@@ -12,11 +12,12 @@ import {
   isProtected,
   OTHER_DOC,
   pluralDoc,
+  ownerLabel,
   uploaderName,
   VISIBILITY,
   webLink,
 } from "@/lib/documents";
-import { formatShortDate } from "@/lib/format";
+import { formatFileSize, formatShortDate, shortName } from "@/lib/format";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip, TripDocument } from "@/types/trip";
 
@@ -67,12 +68,21 @@ const DocumentDetails = ({
   const link = fileLink(doc);
 
   const rows = [
-    { label: "Uploaded by", value: uploaderName(doc) },
+    { label: "Whose", value: ownerLabel(doc) },
+    ...(doc.ownerId
+      ? []
+      : [{ label: "Uploaded by", value: uploaderName(doc) }]),
     { label: "Added", value: formatShortDate(doc.addedAt) },
     ...(doc.docType === OTHER_DOC
       ? []
       : [{ label: "Type", value: docLabel(doc.docType) }]),
-    { label: "File", value: FILE_LABELS[doc.fileType].name },
+    {
+      label: "File",
+      value:
+        doc.fileSize === null
+          ? FILE_LABELS[doc.fileType].name
+          : `${FILE_LABELS[doc.fileType].name} · ${formatFileSize(doc.fileSize)}`,
+    },
     {
       label: "Visible to",
       value: VISIBILITY.find((v) => v.value === doc.visibleTo)?.label ?? "",
@@ -101,10 +111,17 @@ const DocumentDetails = ({
       {doc.reported && (
         <div className="flex gap-3 rounded-lg bg-red-50 px-3.5 py-3 text-sm text-red-800">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <p>
-            Someone on the trip reported this document. Check it, then keep it
-            or remove it.
-          </p>
+          <div className="flex flex-col gap-1">
+            <p>
+              {doc.report?.by
+                ? `${shortName(doc.report.by)} reported this document.`
+                : "Someone on the trip reported this document."}{" "}
+              Check it, then keep it or remove it.
+            </p>
+            {doc.report?.reason && (
+              <p className="text-red-700">“{doc.report.reason}”</p>
+            )}
+          </div>
         </div>
       )}
 
@@ -117,7 +134,7 @@ const DocumentDetails = ({
         ))}
       </dl>
 
-      {isProtected(doc.docType) && (
+      {isProtected(trip, doc.docType) && (
         <p className="flex items-center gap-2 rounded-lg bg-violet-50 px-3.5 py-2.5 text-sm text-violet-800">
           <Lock aria-hidden className="size-4 shrink-0" />
           {pluralDoc(docLabel(doc.docType))} are only shown to organizers.
