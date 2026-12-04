@@ -7,7 +7,7 @@ import { FormAlert } from "@/components/ui/FormAlert";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { docLabel, isProtected, OTHER_DOC } from "@/lib/documents";
-import { formatFileSize, plural, shortName } from "@/lib/format";
+import { firstName, formatFileSize, plural, shortName } from "@/lib/format";
 import {
   fileTypeOf,
   UPLOAD_EXTENSIONS,
@@ -100,16 +100,25 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   }, []);
 
   const you = trip.members.find((m) => m.isYou);
+  /** Whose documents they are: yours, or someone's you're adding them for. */
+  const [ownerId, setOwnerId] = useState(you?.id ?? "");
+  // People without an account can't upload yet, so organizers do it for them.
+  const owners = trip.members.filter((m) => m.isYou || m.rsvp !== "declined");
+  const owner = trip.members.find((m) => m.id === ownerId);
+  const whose = !owner || owner.isYou ? "Your" : `${firstName(owner.name)}'s`;
   const required = trip.docSettings.required;
   const typeOptions = [
     { value: BOOKING, label: "Booking confirmation" },
     { value: TICKET, label: "Ticket" },
     ...required
       .filter((t) => t !== BOOKING && t !== TICKET)
-      .map((t) => ({ value: t, label: `Your ${docLabel(t).toLowerCase()}` })),
+      .map((t) => ({
+        value: t,
+        label: `${whose} ${docLabel(t).toLowerCase()}`,
+      })),
     { value: OTHER_DOC, label: "Other" },
   ];
-  const someProtected = items.some((i) => isProtected(i.docType));
+  const someProtected = items.some((i) => isProtected(trip, i.docType));
 
   const update = (id: string, patch: Partial<Item>) =>
     setItems((all) => all.map((i) => (i.id === id ? { ...i, ...patch } : i)));
@@ -175,8 +184,8 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   };
 
   const nameFor = (item: Item) =>
-    required.includes(item.docType) && you
-      ? `${docLabel(item.docType)} · ${shortName(you.name)}`
+    required.includes(item.docType) && owner
+      ? `${docLabel(item.docType)} · ${shortName(owner.name)}`
       : withoutExtension(item.file.name);
 
   const submit = async () => {
@@ -202,8 +211,10 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
           name: nameFor(item),
           fileType: fileTypeOf(item.file),
           objectKey,
+          fileSize: item.file.size,
           docType: item.docType,
           visibleTo,
+          ownerId: owner && !owner.isYou ? owner.id : undefined,
         });
         saved.push(item.id);
       } catch {
@@ -303,6 +314,29 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         </ul>
       )}
 
+      {owners.length > 1 && (
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm text-slate-700">Whose documents</span>
+          <Select
+            value={ownerId}
+            disabled={saving}
+            onChange={(e) => setOwnerId(e.target.value)}
+            className="sm:w-64"
+          >
+            {owners.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.isYou ? "Yours" : m.name}
+              </option>
+            ))}
+          </Select>
+          <span className="text-xs text-slate-500">
+            {owner && !owner.isYou
+              ? `They count towards ${firstName(owner.name)}'s documents, and are deleted if ${firstName(owner.name)} leaves the trip.`
+              : "Upload someone else's, like a passport they sent you, by picking them."}
+          </span>
+        </label>
+      )}
+
       <div className="flex flex-col gap-1.5">
         <p aria-hidden className="text-sm text-slate-700">
           Who can see them
@@ -319,7 +353,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             ? "Everyone on the trip can open them."
             : "Only organizers can see and open them."}
           {someProtected &&
-            " Passports and visas are only ever shown to organizers."}
+            " Sensitive documents, like passports and visas, are only ever shown to organizers."}
         </p>
       </div>
 

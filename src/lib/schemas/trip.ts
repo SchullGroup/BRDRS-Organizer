@@ -30,7 +30,7 @@ const digits = (amount: number | null) =>
 /** The form filled in from a saved trip. */
 export const tripFormValues = (trip: Trip): TripFormValues => ({
   name: trip.name,
-  destination: trip.destination,
+  destination: trip.destination ?? "",
   startDate: trip.startDate ?? "",
   endDate: trip.endDate ?? "",
   coverImage: null,
@@ -206,12 +206,24 @@ const optionalNumber = z
   .regex(/^\d*$/, "Enter numbers only")
   .transform((value) => (value ? Number(value) : null));
 
+/** A date, or null when it's left empty. */
+const optionalDate = (error: string) =>
+  z
+    .union([z.literal(""), z.iso.date()], { error })
+    .transform((value) => value || null);
+
 /**
- * A draft needs the name, destination and dates, as the backend can't save it
- * without them. The rest can come later, but has to be valid if it's there.
+ * A draft only needs a name. The rest can come later, but has to be valid if
+ * it's there; publishing needs the destination and both dates.
  */
 export const tripDraftSchema = tripFields
   .extend({
+    destination: z
+      .string()
+      .trim()
+      .transform((value) => value || null),
+    startDate: optionalDate("Choose a start date"),
+    endDate: optionalDate("Choose an end date"),
     budgetPerPerson: optionalNumber,
     maxGroupSize: optionalNumber.pipe(
       z
@@ -220,16 +232,13 @@ export const tripDraftSchema = tripFields
         .max(100, "Groups can have up to 100 people")
         .nullable(),
     ),
-    rsvpDeadline: z
-      .union([z.literal(""), z.iso.date()], {
-        error: "Choose an RSVP deadline",
-      })
-      .transform((value) => value || null),
+    rsvpDeadline: optionalDate("Choose an RSVP deadline"),
     approvalThreshold: optionalNumber,
   })
-  .refine((trip) => trip.endDate >= trip.startDate, {
-    path: ["endDate"],
-    message: DATES_IN_ORDER,
-  });
+  .refine(
+    (trip) =>
+      !trip.startDate || !trip.endDate || trip.endDate >= trip.startDate,
+    { path: ["endDate"], message: DATES_IN_ORDER },
+  );
 
 export type TripDraftOutput = z.output<typeof tripDraftSchema>;

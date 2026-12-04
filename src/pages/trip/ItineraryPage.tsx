@@ -22,6 +22,7 @@ import {
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import {
   daysUntil,
+  firstName,
   formatDateRange,
   formatMoney,
   formatMoneyShort,
@@ -85,7 +86,19 @@ function bookingLabel(trip: Trip, plan: Plan) {
   if (plan.bookedSpots && plan.status !== "locked") {
     return `Yours · ${plural(plan.bookedSpots, "spot")}`;
   }
+  if (plan.bookedElsewhere) {
+    return plan.bookingRef
+      ? `Booked elsewhere · ${plan.bookingRef}`
+      : "Booked elsewhere";
+  }
   return plan.bookingRef ?? "—";
+}
+
+/** "Ada, Tolu and 3 more", for who's going to a plan. */
+function attendeeNames(plan: Plan) {
+  const names = plan.attendees.map((a) => firstName(a.name));
+  if (names.length <= 3) return names.join(", ");
+  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
 }
 
 /**
@@ -426,8 +439,19 @@ const PlansTable = ({
                 <td className="px-4 py-3.5 text-sm text-slate-700">
                   {bookingLabel(trip, plan)}
                 </td>
-                <td className="whitespace-nowrap px-4 py-3.5 text-sm text-slate-700">
-                  {plan.going} of {going}
+                <td className="px-4 py-3.5 text-sm text-slate-700">
+                  <span className="whitespace-nowrap">
+                    {plan.going} of {going}
+                  </span>
+                  {/* Only some people: say who. */}
+                  {plan.attendees.length > 0 && plan.going < going && (
+                    <span
+                      className="block max-w-40 truncate text-xs text-slate-500"
+                      title={plan.attendees.map((a) => a.name).join(", ")}
+                    >
+                      {attendeeNames(plan)}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3.5">
                   <Badge tone={badge.tone}>

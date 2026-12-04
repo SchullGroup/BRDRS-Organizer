@@ -103,13 +103,7 @@ export const inviteSchema = (trip: Trip) =>
       const rows = invitees.filter((row) => !isBlank(row));
       if (!rows.length) return issue("Add at least one person");
 
-      const onTrip = new Set(
-        trip.members.flatMap((m) =>
-          [m.email, m.phone].flatMap((known) =>
-            known ? [normalize(known)] : [],
-          ),
-        ),
-      );
+      // People already on the trip are skipped by the backend, and counted.
       const seen = new Set<string>();
       for (const row of rows) {
         const n = invitees.indexOf(row) + 1;
@@ -128,7 +122,6 @@ export const inviteSchema = (trip: Trip) =>
             `Enter an email, or a phone number of 7 to 15 digits, for person ${n}`,
           );
         }
-        if (onTrip.has(value)) return issue(`${typed} is already on this trip`);
         if (seen.has(value)) return issue(`${typed} is listed twice`);
         seen.add(value);
       }

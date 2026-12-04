@@ -92,37 +92,42 @@ function recipients(trip: Trip, audience: AnnouncementAudience) {
   return others;
 }
 
-/** How often to look for new messages while the chat is open. */
-const POLL_MS = 15_000;
-
 export const MessagesPage = () => {
   const trip = useTripOutlet();
-  const { loadChat, markChatRead } = useTrips();
+  const { loadChat, followChat, markChatRead } = useTrips();
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const tripId = trip.id;
+  const newestId = trip.chat?.messages.at(-1)?.id;
 
-  // Load now, then keep up with new messages while the page is open.
+  // Load now, then keep up with the chat live while the page is open.
   useEffect(() => {
     let current = true;
-    const load = () =>
-      loadChat(tripId).then(
-        () => {
-          if (!current) return;
-          setError(null);
-          markChatRead(tripId);
-        },
-        (failure: unknown) => current && setError(failure),
-      );
-    void load();
-    const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, POLL_MS);
+    const controller = new AbortController();
+    loadChat(tripId).then(
+      (from) => {
+        if (!current) return;
+        setError(null);
+        followChat(tripId, from, controller.signal);
+      },
+      (failure: unknown) => current && setError(failure),
+    );
     return () => {
       current = false;
-      clearInterval(timer);
+      controller.abort();
     };
-  }, [tripId, loadChat, markChatRead, attempt]);
+  }, [tripId, loadChat, followChat, attempt]);
+
+  // What comes in while you're looking at it is read.
+  useEffect(() => {
+    if (!newestId) return;
+    const read = () => {
+      if (document.visibilityState === "visible") markChatRead(tripId);
+    };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [tripId, newestId, markChatRead]);
 
   if (!trip.chat) {
     return error ? (
@@ -406,6 +411,13 @@ const MessageList = ({
         authorId: you?.id,
         text: outgoing.text,
         at: outgoing.at,
+        attachment: outgoing.file && {
+          kind: "file" as const,
+          name: outgoing.file.name,
+          url: null,
+          sizeKb: outgoing.file.sizeKb,
+          isPrivate: true,
+        },
       },
       outgoing,
     })),
@@ -585,7 +597,15 @@ const MessageItem = ({
   const attachments = (
     <>
       {message.splitId && <SplitCard trip={trip} splitId={message.splitId} />}
-      {message.attachment && <AttachmentCard attachment={message.attachment} />}
+      {message.attachment && (
+        <AttachmentCard
+          trip={trip}
+          message={message}
+          attachment={message.attachment}
+          // Not saved yet, so there's nothing to open.
+          sent={!outgoing}
+        />
+      )}
     </>
   );
   const yours = !!outgoing || !!author?.isYou;
@@ -776,10 +796,22 @@ const SplitCard = ({ trip, splitId }: { trip: Trip; splitId: string }) => {
 /** Only web links open: a file's link is whatever the sender gave. */
 const safeUrl = (url: string) => (/^https?:\/\//i.test(url) ? url : null);
 
-const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
+const AttachmentCard = ({
+  trip,
+  message,
+  attachment,
+  sent,
+}: {
+  trip: Trip;
+  message: ChatMessage;
+  attachment: ChatAttachment;
+  sent: boolean;
+}) => {
   const isFile = attachment.kind === "file";
   const Icon = isFile ? FileText : MapPin;
-  const href = isFile ? safeUrl(attachment.url) : null;
+  const privateFile = isFile && attachment.isPrivate;
+  const href =
+    isFile && !privateFile && attachment.url ? safeUrl(attachment.url) : null;
   const detail = isFile
     ? attachment.sizeKb
       ? `${attachment.sizeKb} KB`
@@ -806,15 +838,23 @@ const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
       </span>
     </>
   );
+  const clickable = cn(
+    card,
+    "cursor-pointer text-left transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
+  );
+  if (privateFile && sent) {
+    return (
+      <PrivateFileCard trip={trip} message={message} className={clickable}>
+        {content}
+      </PrivateFileCard>
+    );
+  }
   return href ? (
     <a
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={cn(
-        card,
-        "transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
-      )}
+      className={clickable}
     >
       {content}
     </a>
@@ -823,12 +863,116 @@ const AttachmentCard = ({ attachment }: { attachment: ChatAttachment }) => {
   );
 };
 
+/**
+ * A private file's link only lasts a few minutes, so a fresh one is fetched
+ * each time it's opened.
+ */
+const PrivateFileCard = ({
+  trip,
+  message,
+  className,
+  children,
+}: {
+  trip: Trip;
+  message: ChatMessage;
+  className: string;
+  children: ReactNode;
+}) => {
+  const { chatFileLink } = useTrips();
+  const [state, setState] = useState<"idle" | "opening" | "failed">("idle");
+  /** Shown when the browser wouldn't open a tab, to click instead. */
+  const [blocked, setBlocked] = useState<string | null>(null);
+
+  const open = async () => {
+    setBlocked(null);
+    setState("opening");
+    const tab = window.open("", "_blank");
+    // The file mustn't be able to reach back into this page.
+    if (tab) tab.opener = null;
+    const url = await chatFileLink(trip.id, message).then(
+      (link) => (link ? safeUrl(link) : null),
+      () => null,
+    );
+    if (!url) {
+      tab?.close();
+      setState("failed");
+      return;
+    }
+    setState("idle");
+    if (tab) tab.location.replace(url);
+    else setBlocked(url);
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      {blocked ? (
+        <a
+          href={blocked}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setBlocked(null)}
+          className={className}
+        >
+          {children}
+        </a>
+      ) : (
+        <button
+          type="button"
+          aria-busy={state === "opening"}
+          disabled={state === "opening"}
+          onClick={() => void open()}
+          className={className}
+        >
+          {children}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </button>
+      )}
+      <p
+        role="status"
+        className={cn(
+          "text-xs",
+          state === "failed"
+            ? "text-red-600"
+            : blocked
+              ? "text-slate-500"
+              : "sr-only",
+        )}
+      >
+        {state === "failed"
+          ? "We couldn't open the file. Try again."
+          : blocked
+            ? "Your browser stopped the new tab. Click the file again to open it."
+            : ""}
+      </p>
+    </div>
+  );
+};
+
+/** The biggest file that can be shared in the chat. */
+const MAX_CHAT_FILE_MB = 25;
+
 const Composer = ({ trip }: { trip: Trip }) => {
-  const { sendMessage } = useTrips();
+  const { sendMessage, sendFile } = useTrips();
   const navigate = useNavigate();
+  const fileInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
+  const [fileProblem, setFileProblem] = useState("");
   const text = draft.trim();
   const cancelled = trip.status === "cancelled";
+
+  const shareFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > MAX_CHAT_FILE_MB * 1024 * 1024) {
+      setFileProblem(
+        `${file.name} is too big. Share files up to ${MAX_CHAT_FILE_MB} MB.`,
+      );
+      return;
+    }
+    setFileProblem("");
+    // Uploaded privately: it shows straight away, and can be sent again
+    // from the chat if it fails.
+    sendFile(trip.id, file);
+  };
 
   return (
     <form
@@ -848,6 +992,12 @@ const Composer = ({ trip }: { trip: Trip }) => {
           <span className="sr-only">Share something</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top">
+          <DropdownMenuItem
+            disabled={cancelled}
+            onSelect={() => fileInput.current?.click()}
+          >
+            Share a file
+          </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => navigate(`${tripPath(trip.id, "splits")}?new=1`)}
           >
@@ -878,6 +1028,22 @@ const Composer = ({ trip }: { trip: Trip }) => {
       >
         Send
       </Button>
+      <input
+        ref={fileInput}
+        type="file"
+        tabIndex={-1}
+        aria-hidden
+        className="sr-only"
+        onChange={(e) => {
+          shareFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      {fileProblem && (
+        <p role="alert" className="w-full text-xs text-red-600">
+          {fileProblem}
+        </p>
+      )}
     </form>
   );
 };

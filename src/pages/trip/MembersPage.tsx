@@ -23,15 +23,16 @@ import { useCopy } from "@/hooks/useCopy";
 import {
   daysUntil,
   formatMoney,
+  formatShortDate,
   formatTimeAgo,
   formatWeekdayDate,
   plural,
 } from "@/lib/format";
-import { hasOpenSplits } from "@/lib/ledger";
 import {
   canChangeMoney,
   isUnanswered,
   memberOverdue,
+  memberOwes,
   memberShare,
   reminderCandidates,
   tripStats,
@@ -83,8 +84,8 @@ const RSVP_BADGE: Record<Rsvp, { label: string; tone: BadgeTone }> = {
   declined: { label: "Not going", tone: "danger" },
 };
 
-const isUnpaid = (trip: Trip, m: Member) =>
-  m.rsvp === "going" && m.paid < memberShare(trip, m);
+/** Owes some of their share: anyone who hasn't declined, as the backend counts it. */
+const isUnpaid = (trip: Trip, m: Member) => memberOwes(trip, m) > 0;
 
 function matchesTab(trip: Trip, member: Member, tab: Tab) {
   if (tab === "going") return member.rsvp === "going";
@@ -779,6 +780,11 @@ const MemberRow = ({
       </td>
       <td className="px-4 py-3">
         <Badge tone={rsvp.tone}>{rsvp.label}</Badge>
+        {member.rsvpBy && isUnanswered(member) && (
+          <p className="mt-1 text-xs text-slate-500">
+            By {formatShortDate(member.rsvpBy)}
+          </p>
+        )}
       </td>
       <td className="px-4 py-3">
         {member.exempt ? (
@@ -796,6 +802,11 @@ const MemberRow = ({
               tone={tone}
               label={`${member.name} has paid`}
             />
+            {member.roomShare > 0 && (
+              <p className="text-xs tabular-nums text-slate-500">
+                Room: {formatMoney(member.roomShare, trip.currency)}
+              </p>
+            )}
           </div>
         )}
       </td>
@@ -803,15 +814,13 @@ const MemberRow = ({
         {formatTimeAgo(member.lastActiveAt)}
       </td>
       <td className="py-3 pr-3">
-        {!fixed && (
-          <MemberMenu
-            trip={trip}
-            member={member}
-            onRemind={onRemind}
-            busy={busy}
-            run={run}
-          />
-        )}
+        <MemberMenu
+          trip={trip}
+          member={member}
+          onRemind={onRemind}
+          busy={busy}
+          run={run}
+        />
       </td>
     </tr>
   );
@@ -833,9 +842,11 @@ const MemberMenu = ({
   const { setMemberRole, setMemberExempt, removeMember } = useTrips();
   const navigate = useNavigate();
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // The organizer's role can't change, nor can you change your own; the
+  // organizer can still be excused from paying.
+  const fixed = isFixed(member);
   const hasPaid = member.paid > 0;
-  // Removing them would erase what they owe, or are owed, for splits.
-  const hasSplits = hasOpenSplits(trip, member.id);
+  const documents = trip.documents.filter((d) => d.ownerId === member.id);
   const promoted = member.role === "co-organizer";
 
   return (
@@ -846,34 +857,38 @@ const MemberMenu = ({
           <span className="sr-only">Actions for {member.name}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
-          <DropdownMenuItem
-            disabled={busy || !canChangeRoles(trip)}
-            onSelect={() =>
-              void run(
-                () =>
-                  setMemberRole(
-                    trip.id,
-                    [member.id],
-                    promoted ? "member" : "co-organizer",
-                  ),
-                `We couldn't change ${member.name}'s role. Try again.`,
-              )
-            }
-          >
-            {promoted ? "Make a member" : "Promote to co-organizer"}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={member.exempt || member.paid >= memberShare(trip, member)}
-            onSelect={() => onRemind("payment")}
-          >
-            Send payment reminder
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!isUnanswered(member)}
-            onSelect={() => onRemind("rsvp")}
-          >
-            Ask to answer the RSVP
-          </DropdownMenuItem>
+          {!fixed && (
+            <>
+              <DropdownMenuItem
+                disabled={busy || !canChangeRoles(trip)}
+                onSelect={() =>
+                  void run(
+                    () =>
+                      setMemberRole(
+                        trip.id,
+                        [member.id],
+                        promoted ? "member" : "co-organizer",
+                      ),
+                    `We couldn't change ${member.name}'s role. Try again.`,
+                  )
+                }
+              >
+                {promoted ? "Make a member" : "Promote to co-organizer"}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!memberOwes(trip, member)}
+                onSelect={() => onRemind("payment")}
+              >
+                Send payment reminder
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!isUnanswered(member)}
+                onSelect={() => onRemind("rsvp")}
+              >
+                Ask to answer the RSVP
+              </DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuItem
             onSelect={() => navigate(tripPath(trip.id, "rooms"))}
           >
@@ -890,13 +905,17 @@ const MemberMenu = ({
           >
             {member.exempt ? "Require payment" : "Mark as not required to pay"}
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="text-red-600 data-highlighted:bg-red-50"
-            onSelect={() => setConfirmRemove(true)}
-          >
-            Remove from trip
-          </DropdownMenuItem>
+          {!fixed && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-red-600 data-highlighted:bg-red-50"
+                onSelect={() => setConfirmRemove(true)}
+              >
+                Remove from trip
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -913,17 +932,25 @@ const MemberMenu = ({
             <DialogPrimitive.Description className="mt-2 text-sm text-slate-500">
               {hasPaid
                 ? `They've paid ${formatMoney(member.paid, trip.currency)} into the group wallet. Settle their balance before you remove them.`
-                : hasSplits
-                  ? "They're in splits that haven't been paid back yet. Settle those before you remove them."
-                  : `They'll lose access to ${trip.name}.`}
+                : `They'll lose access to ${trip.name}. Anyone still owing for a split with them, either way, has to settle it first.`}
             </DialogPrimitive.Description>
+            {!hasPaid && documents.length > 0 && (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+                Their{" "}
+                {documents.length === 1
+                  ? "document"
+                  : plural(documents.length, "document")}{" "}
+                on the trip {documents.length === 1 ? "is" : "are"} deleted with
+                them, files included.
+              </p>
+            )}
             <div className="mt-6 flex justify-end gap-3">
               <DialogPrimitive.Close asChild>
                 <Button variant="outline">Keep</Button>
               </DialogPrimitive.Close>
               <Button
                 variant="destructive"
-                disabled={hasPaid || hasSplits}
+                disabled={hasPaid}
                 isLoading={busy}
                 onClick={async () => {
                   await run(

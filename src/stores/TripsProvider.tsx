@@ -6,8 +6,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { formatMoney, plural, sameAmount, shortName } from "@/lib/format";
-import { nudgeAmount } from "@/lib/ledger";
 import { goingMembers } from "@/lib/schemas/itinerary";
 import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
@@ -15,7 +13,9 @@ import { chatService } from "@/services/chat";
 import { itineraryService } from "@/services/itinerary";
 import { moneyService } from "@/services/money";
 import { tripsService, type TripInput } from "@/services/trips";
+import { uploadFile } from "@/services/upload";
 import type {
+  ChatMessage,
   LedgerSettings,
   OutgoingMessage,
   Split,
@@ -26,9 +26,23 @@ import type {
   TripSummary,
 } from "@/types/trip";
 import { mergeTrip } from "./trip-defaults";
-import { activity } from "./trip-helpers";
 import { TripsContext, type TripsContextValue } from "./trips-context";
 import { useLogistics } from "./useLogistics";
+
+/** Private files go in their own folders on the bucket. */
+const CHAT_FOLDER = "groupTripChat";
+const RECEIPT_FOLDER = "groupTripReceipts";
+
+/** How long a live chat request waits for something new, in seconds. */
+const CHAT_WAIT = 20;
+
+/** Adds messages that aren't on the list yet, keeping it oldest first. */
+function addMessages(list: ChatMessage[], added: ChatMessage[]) {
+  const known = new Set(list.map((m) => m.id));
+  const fresh = added.filter((m) => !known.has(m.id));
+  if (!fresh.length) return list;
+  return [...list, ...fresh].sort((a, b) => a.at.localeCompare(b.at));
+}
 
 /** The latest page of the chat, after any earlier pages already loaded. */
 function withEarlier(latest: TripChat, current: TripChat | null): TripChat {
@@ -102,30 +116,41 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     [],
   );
 
-  /** Notes something you did in the activity feed. */
-  const noteActivity = useCallback(
-    (tripId: string, text: string) =>
-      updateTrip(tripId, (trip) => ({
-        ...trip,
-        activity: [activity(text), ...trip.activity],
-      })),
+  /**
+   * Gets the activity feed, readiness, disputes and reminders again, after a
+   * change. If it fails, the next load catches up.
+   */
+  const reloadOverview = useCallback(
+    async (tripId: string) => {
+      const overview = await tripsService.overview(tripId).catch(() => null);
+      if (overview) updateTrip(tripId, (trip) => ({ ...trip, ...overview }));
+    },
     [updateTrip],
   );
 
-  const logistics = useLogistics({ updateTrip, noteActivity });
+  const logistics = useLogistics({ updateTrip, reloadOverview });
 
   const loadTrip = useCallback(
     async (tripId: string) => {
       const request = (tripRequests.current.get(tripId) ?? 0) + 1;
       tripRequests.current.set(tripId, request);
-      const [trip, money, itinerary, logisticsParts] = await Promise.all([
-        tripsService.get(tripId, userId),
-        moneyService.get(tripId),
-        itineraryService.get(tripId),
-        logistics.load(tripId),
-      ]);
+      const [trip, money, itinerary, logisticsParts, overview] =
+        await Promise.all([
+          tripsService.get(tripId, userId),
+          moneyService.get(tripId),
+          itineraryService.get(tripId),
+          logistics.load(tripId),
+          // The trip can be shown without these.
+          tripsService.overview(tripId).catch(() => ({})),
+        ]);
       if (tripRequests.current.get(tripId) !== request) return;
-      const loaded = { ...trip, ...money, ...itinerary, ...logisticsParts() };
+      const loaded = {
+        ...trip,
+        ...money,
+        ...itinerary,
+        ...logisticsParts(),
+        ...overview,
+      };
       setDetails((all) => ({
         ...all,
         [tripId]: mergeTrip(loaded, all[tripId]),
@@ -156,7 +181,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       const request = (chatRequests.current.get(tripId) ?? 0) + 1;
       chatRequests.current.set(tripId, request);
       const latest = await chatService.get(tripId);
-      if (chatRequests.current.get(tripId) !== request) return;
+      const newest = latest.messages.at(-1)?.at ?? null;
+      if (chatRequests.current.get(tripId) !== request) return newest;
       updateTrip(tripId, (trip) => ({
         ...trip,
         chat: {
@@ -164,6 +190,66 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
           outgoing: trip.chat?.outgoing ?? [],
         },
       }));
+      return newest;
+    },
+    [updateTrip],
+  );
+
+  /**
+   * Long-polls for what changed in the chat since `from` until the signal
+   * aborts. Each answer says where to ask from next.
+   */
+  const followChat = useCallback(
+    (tripId: string, from: string | null, signal: AbortSignal) => {
+      const loop = async () => {
+        // Messages already loaded may come again; they're skipped by id.
+        let after = from ?? new Date(Date.now() - 60_000).toISOString();
+        let failures = 0;
+        while (!signal.aborted) {
+          try {
+            const update = await chatService.updates(
+              tripId,
+              after,
+              CHAT_WAIT,
+              signal,
+            );
+            failures = 0;
+            after = update.serverTime;
+            const deleted = new Set(update.deletedIds);
+            updateTrip(tripId, (trip) => {
+              const chat = trip.chat;
+              if (!chat) return trip;
+              return {
+                ...trip,
+                chat: {
+                  ...chat,
+                  messages: addMessages(chat.messages, update.messages).map(
+                    (m) =>
+                      deleted.has(m.id)
+                        ? {
+                            ...m,
+                            deleted: true,
+                            text: "",
+                            attachment: undefined,
+                          }
+                        : m,
+                  ),
+                  pinned: update.pinned,
+                  unread: update.unread,
+                },
+              };
+            });
+          } catch {
+            if (signal.aborted) return;
+            // Offline or a server error: try again, more slowly each time.
+            failures += 1;
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(30, 3 * failures) * 1000),
+            );
+          }
+        }
+      };
+      void loop();
     },
     [updateTrip],
   );
@@ -185,7 +271,13 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     [updateTrip],
   );
 
-  /** Sends a message waiting in the chat, after any sent before it. */
+  /** Files waiting to be sent, by their local id, to send them again. */
+  const outgoingFiles = useRef(new Map<string, File>());
+
+  /**
+   * Sends a message waiting in the chat, after any sent before it. A file is
+   * uploaded privately first, every time: a key can only be used once.
+   */
   const deliver = useCallback(
     (tripId: string, localId: string, text: string) => {
       const markFailed = (failed: boolean) =>
@@ -193,24 +285,39 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
           list.map((m) => (m.localId === localId ? { ...m, failed } : m)),
         );
       markFailed(false);
+      const file = outgoingFiles.current.get(localId);
+      const send = async () => {
+        if (!file) return chatService.send(tripId, text);
+        const uploaded = await uploadFile(file, {
+          folder: CHAT_FOLDER,
+          visibility: "private",
+        });
+        return chatService.sendFile(tripId, {
+          objectKey: uploaded.key,
+          name: file.name.slice(0, 160),
+          mimeType: file.type || undefined,
+          size: file.size,
+        });
+      };
       const sending = (sendQueues.current.get(tripId) ?? Promise.resolve())
         .catch(() => {})
-        .then(() => chatService.send(tripId, text));
+        .then(send);
       sendQueues.current.set(tripId, sending);
       sending.then(
         (message) => {
           // A load that started before it was saved would take it away again.
           const request = chatRequests.current.get(tripId) ?? 0;
           chatRequests.current.set(tripId, request + 1);
+          outgoingFiles.current.delete(localId);
+          // Live updates bring it too: it's matched by id.
           updateTrip(tripId, (trip) => {
             const chat = trip.chat;
             if (!chat) return trip;
-            const known = chat.messages.some((m) => m.id === message.id);
             return {
               ...trip,
               chat: {
                 ...chat,
-                messages: known ? chat.messages : [...chat.messages, message],
+                messages: addMessages(chat.messages, [message]),
                 outgoing: chat.outgoing.filter((m) => m.localId !== localId),
               },
             };
@@ -222,18 +329,25 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     [updateTrip, updateOutgoing],
   );
 
-  const markChatRead = useCallback((tripId: string) => {
-    void chatService.markRead(tripId).catch(() => {});
-  }, []);
+  const markChatRead = useCallback(
+    (tripId: string) => {
+      updateTrip(tripId, (trip) =>
+        trip.chat?.unread
+          ? { ...trip, chat: { ...trip.chat, unread: 0 } }
+          : trip,
+      );
+      void chatService.markRead(tripId).catch(() => {});
+    },
+    [updateTrip],
+  );
 
-  /** Reloads a trip after a saved change and notes it in the activity feed. */
+  /** Reloads a trip, its activity feed included, after a saved change. */
   const refresh = useCallback(
-    async (tripId: string, note?: string) => {
-      if (note) noteActivity(tripId, note);
+    async (tripId: string) => {
       // The change itself is saved; if this fails, the next load shows it.
       await loadTrip(tripId).catch(() => {});
     },
-    [loadTrip, noteActivity],
+    [loadTrip],
   );
 
   /** Gets the list again, after any load that may have missed a change. */
@@ -257,12 +371,6 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       tripId ? details[tripId] : undefined;
     const getTripBasics = (tripId: string | undefined) =>
       getTrip(tripId) ?? trips?.find((t) => t.id === tripId);
-    const nameOf = (tripId: string, memberId: string) =>
-      shortName(
-        getTrip(tripId)?.members.find((m) => m.id === memberId)?.name ??
-          "someone",
-      );
-
     /**
      * Settles a split share. Resolves to false when it already was: they've
      * just paid it, or someone else has marked it.
@@ -276,8 +384,13 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         throw error;
       }
     };
-    /** Shows a share as paid back before the reload confirms it. */
-    const showSettled = (tripId: string, split: Split, share: SplitShare) => {
+    /** Shows a share as paid back, or not, before the reload confirms it. */
+    const showSettled = (
+      tripId: string,
+      split: Split,
+      share: SplitShare,
+      settled: boolean,
+    ) => {
       dropLoads(tripId);
       updateTrip(tripId, (trip) => ({
         ...trip,
@@ -286,7 +399,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
             ? {
                 ...s,
                 shares: s.shares.map((x) =>
-                  x.id === share.id ? { ...x, settled: true } : x,
+                  x.id === share.id ? { ...x, settled } : x,
                 ),
               }
             : s,
@@ -310,59 +423,61 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       createTrip,
 
       saveTrip: async (trip, input, publish = false) => {
-        await tripsService.update(trip.id, input, trip, publish);
+        await tripsService.update(trip, input, publish);
         refreshList();
-        await refresh(
-          trip.id,
-          publish
-            ? "published the trip"
-            : trip.status === "draft"
-              ? undefined
-              : "changed the trip settings",
-        );
+        await refresh(trip.id);
       },
 
-      inviteMembers: async (tripId, { invitees, ...options }) => {
-        // The backend takes one channel at a time: emails, then phones.
-        const groups = [
-          { by: "email" as const, list: invitees.filter((i) => "email" in i) },
-          {
-            by: "phone" as const,
-            list: invitees.filter((i) => "phoneNumber" in i),
-          },
-        ].filter((g) => g.list.length);
-        const result = { invited: 0, skippedDuplicates: 0 };
+      cancelTrip: async (tripId, reason) => {
+        await tripsService.cancel(tripId, reason);
+        refreshList();
+        await refresh(tripId);
+      },
+
+      deleteTrip: async (tripId) => {
+        await tripsService.delete(tripId);
+        dropLoads(tripId);
+        setDetails((current) => {
+          const rest = { ...current };
+          delete rest[tripId];
+          return rest;
+        });
+        setList(
+          (current) =>
+            current && {
+              ...current,
+              trips: current.trips.filter((t) => t.id !== tripId),
+            },
+        );
+        setSelectedId((id) => (id === tripId ? null : id));
+        refreshList();
+      },
+
+      resolveDispute: async (tripId, disputeId, status, resolution) => {
         try {
-          for (const { by, list } of groups) {
-            const sent = await tripsService.invite(
-              tripId,
-              { ...options, invitees: list },
-              by,
-            );
-            result.invited += sent.invited;
-            result.skippedDuplicates += sent.skippedDuplicates;
-          }
-        } finally {
-          // After a failure too: the first group may have gone through.
-          await refresh(
+          await tripsService.resolveDispute(
             tripId,
-            result.invited
-              ? `invited ${plural(result.invited, "person", "people")}`
-              : undefined,
+            disputeId,
+            status,
+            resolution,
           );
+        } finally {
+          // After a 409 too: someone else closed it.
+          await reloadOverview(tripId);
         }
-        return result;
+      },
+
+      inviteMembers: async (tripId, input) => {
+        try {
+          return await tripsService.invite(tripId, input);
+        } finally {
+          await refresh(tripId);
+        }
       },
 
       approveJoinRequest: async (tripId, requestId) => {
-        const request = getTrip(tripId)?.joinRequests.find(
-          (r) => r.id === requestId,
-        );
         await tripsService.decideJoinRequest(tripId, requestId, "APPROVE");
-        await refresh(
-          tripId,
-          `approved ${shortName(request?.name ?? "someone")}`,
-        );
+        await refresh(tripId);
       },
 
       denyJoinRequest: async (tripId, requestId) => {
@@ -386,9 +501,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       },
 
       removeMember: async (tripId, memberId) => {
-        const name = nameOf(tripId, memberId);
         await tripsService.removeMember(tripId, memberId);
-        await refresh(tripId, `removed ${name}`);
+        await refresh(tripId);
       },
 
       setInviteExpiry: async (tripId, expiry) => {
@@ -399,21 +513,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       resetInviteLink: async (tripId) => {
         const link = await tripsService.resetInviteLink(tripId);
         updateTrip(tripId, (trip) => ({ ...trip, ...link }));
-        noteActivity(tripId, "reset the invite link");
       },
 
       sendReminder: async (tripId, reminder) => {
         const sentTo = await tripsService.sendReminder(tripId, reminder);
-        const who =
-          reminder.memberIds.length === 1
-            ? nameOf(tripId, reminder.memberIds[0])
-            : plural(sentTo, "member");
-        const what =
-          reminder.kind === "rsvp" ? "an RSVP reminder" : "a payment reminder";
-        const repeat = reminder.repeatEveryDays
-          ? `, repeating every ${plural(reminder.repeatEveryDays, "day")}`
-          : "";
-        noteActivity(tripId, `sent ${what} to ${who}${repeat}`);
+        void reloadOverview(tripId);
         return sentTo;
       },
 
@@ -421,32 +525,25 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       addPlan: async (tripId, input) => {
         await itineraryService.addPlan(tripId, input);
-        await refresh(tripId, `added ${input.title} to Day ${input.day}`);
+        await refresh(tripId);
       },
 
       updatePlan: async (tripId, plan, input) => {
         await itineraryService.updatePlan(tripId, plan, input);
         const trip = getTrip(tripId);
         const going = trip ? goingMembers(trip).map((m) => m.id) : [];
-        const wanted = input.memberIds ?? going;
-        // Everyone going already is, when the count says so.
-        const unchanged =
-          input.memberIds === undefined ||
-          (input.memberIds === null && plan.going === going.length);
-        // There's no list of who's going, so each person is set.
-        const results = unchanged
-          ? []
-          : await Promise.allSettled(
-              going.map((memberId) =>
-                itineraryService.setAttendance(
-                  tripId,
-                  plan.id,
-                  memberId,
-                  wanted.includes(memberId),
-                ),
-              ),
-            );
-        await refresh(tripId, `changed ${input.title}`);
+        const wanted = new Set(input.memberIds ?? going);
+        const now = new Set(plan.attendees.map((a) => a.id));
+        // Only people going on the trip can be set.
+        const add = going.filter((id) => wanted.has(id) && !now.has(id));
+        const drop = going.filter((id) => !wanted.has(id) && now.has(id));
+        const results = await Promise.allSettled([
+          add.length &&
+            itineraryService.setAttendance(tripId, plan.id, add, true),
+          drop.length &&
+            itineraryService.setAttendance(tripId, plan.id, drop, false),
+        ]);
+        await refresh(tripId);
         const failed = results.find((r) => r.status === "rejected");
         if (failed) throw failed.reason;
       },
@@ -460,47 +557,29 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
           ...option,
           category,
         });
-        await refresh(
-          tripId,
-          `added “${option.label}” to the poll “${poll.question}”`,
-        );
+        await refresh(tripId);
       },
 
       removePlan: async (tripId, planId) => {
-        const plan = getTrip(tripId)?.plans.find((p) => p.id === planId);
         await itineraryService.removePlan(tripId, planId);
-        await refresh(
-          tripId,
-          plan ? `removed ${plan.title} from the itinerary` : undefined,
-        );
+        await refresh(tripId);
       },
 
       startPoll: async (tripId, input) => {
         await itineraryService.startPoll(tripId, input);
-        await refresh(tripId, `started a poll: “${input.question}”`);
+        await refresh(tripId);
       },
 
       deletePoll: async (tripId, pollId) => {
-        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
         await itineraryService.deletePoll(tripId, pollId);
-        await refresh(
-          tripId,
-          poll ? `deleted the poll “${poll.question}”` : undefined,
-        );
+        await refresh(tripId);
       },
 
       previewLock: itineraryService.lockPreview,
 
       lockBookings: async (tripId, planIds, mode) => {
         try {
-          const result = await itineraryService.lock(tripId, planIds, mode);
-          const note = result.scheduled
-            ? `scheduled ${plural(result.scheduled, "booking")} to lock once everyone has paid`
-            : result.locked
-              ? `locked ${plural(result.locked, "booking")}`
-              : undefined;
-          if (note) noteActivity(tripId, note);
-          return result;
+          return await itineraryService.lock(tripId, planIds, mode);
         } finally {
           // After a failure too: some may have locked before it.
           await refresh(tripId);
@@ -508,35 +587,24 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       },
 
       closePoll: async (tripId, pollId, optionId) => {
-        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
         try {
           await itineraryService.closePoll(tripId, pollId, optionId);
         } catch (error) {
           // Already closed: by someone else, or when its voting time ran out.
           if (!(error instanceof ApiError && error.status === 409)) throw error;
         }
-        await refresh(
-          tripId,
-          poll ? `closed the poll “${poll.question}”` : undefined,
-        );
+        await refresh(tripId);
       },
 
       remindPollVoters: async (tripId, pollId) => {
-        const poll = getTrip(tripId)?.polls.find((p) => p.id === pollId);
         const reminded = await itineraryService.remindVoters(tripId, pollId);
-        if (poll && reminded) {
-          noteActivity(
-            tripId,
-            `reminded ${plural(reminded, "person", "people")} to vote on “${poll.question}”`,
-          );
-        }
+        void reloadOverview(tripId);
         return reminded;
       },
 
       approvePlan: async (tripId, planId) => {
-        const plan = getTrip(tripId)?.plans.find((p) => p.id === planId);
         await itineraryService.approvePlan(tripId, planId);
-        await refresh(tripId, plan ? `approved ${plan.title}` : undefined);
+        await refresh(tripId);
       },
 
       importSources: itineraryService.importSources,
@@ -551,10 +619,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       undoImport: async (tripId) => {
         await itineraryService.undoImport(tripId);
-        await refresh(tripId, "undid the itinerary import");
+        await refresh(tripId);
       },
 
       loadChat,
+      followChat,
       markChatRead,
 
       loadEarlierMessages: async (tripId) => {
@@ -592,6 +661,29 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         deliver(tripId, localId, text);
       },
 
+      sendFile: (tripId, file) => {
+        localIds.current += 1;
+        const localId = `local-${localIds.current}`;
+        const at = new Date().toISOString();
+        outgoingFiles.current.set(localId, file);
+        updateOutgoing(tripId, (list) => [
+          ...list,
+          {
+            localId,
+            text: "",
+            file: {
+              name: file.name,
+              sizeKb: Math.max(1, Math.round(file.size / 1024)),
+            },
+            at,
+            failed: false,
+          },
+        ]);
+        deliver(tripId, localId, "");
+      },
+
+      chatFileLink: chatService.fileLink,
+
       resendMessage: (tripId, localId) => {
         const message = getTrip(tripId)?.chat?.outgoing.find(
           (m) => m.localId === localId,
@@ -599,14 +691,15 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         if (message?.failed) deliver(tripId, localId, message.text);
       },
 
-      discardMessage: (tripId, localId) =>
+      discardMessage: (tripId, localId) => {
+        outgoingFiles.current.delete(localId);
         updateOutgoing(tripId, (list) =>
           list.filter((m) => m.localId !== localId),
-        ),
+        );
+      },
 
       postAnnouncement: async (tripId, announcement) => {
         const notified = await chatService.announce(tripId, announcement);
-        noteActivity(tripId, "posted an announcement");
         await loadChat(tripId).catch(() => {});
         return notified;
       },
@@ -644,36 +737,15 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         const wallet = await moneyService.saveWallet(trip.id, input);
         updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
         refreshList();
-
-        // Who must pay in is saved with the wallet; the standard share isn't.
-        const changes: Promise<unknown>[] = [];
-        if (
-          input.mode === "custom" &&
-          !sameAmount(input.perPerson, trip.budgetPerPerson)
-        ) {
-          changes.push(tripsService.setBudget(trip, input.perPerson));
-        }
-        const results = await Promise.allSettled(changes);
-        await refresh(
-          trip.id,
-          trip.wallet ? "updated the group wallet" : "set up the group wallet",
-        );
-        const failed = results.find((r) => r.status === "rejected");
-        if (failed) throw failed.reason;
+        // Shares and the standard share changed with it.
+        await refresh(trip.id);
       },
 
-      pauseAutoCharge: async (trip, saved, paused) => {
-        const wallet = await moneyService.saveWallet(trip.id, {
-          ...saved,
-          // Limits stay as they are.
-          coOrganizerSpendLimit: undefined,
-          autoChargePaused: paused,
-        });
+      updateWallet: async (trip, patch) => {
+        const wallet = await moneyService.updateWallet(trip.id, patch);
+        dropLoads(trip.id);
         updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
-        noteActivity(
-          trip.id,
-          paused ? "paused auto-charge" : "resumed auto-charge",
-        );
+        void reloadOverview(trip.id);
       },
 
       updateLedger: async (trip, patch) => {
@@ -698,88 +770,99 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       createSplit: async (tripId, input) => {
         await moneyService.createSplit(tripId, input);
-        const currency = getTrip(tripId)?.currency;
-        await refresh(
-          tripId,
-          `split ${input.title}${currency ? ` · ${formatMoney(input.amount, currency)}` : ""}`,
-        );
+        await refresh(tripId);
         // The split is shared in the chat too.
         if (getTrip(tripId)?.chat) void loadChat(tripId).catch(() => {});
       },
 
+      updateSplit: async (tripId, split, { receipt, ...patch }) => {
+        // Each private file can be attached once, so it's always a new upload.
+        const receiptKey =
+          receipt === undefined
+            ? undefined
+            : receipt === null
+              ? null
+              : (
+                  await uploadFile(receipt, {
+                    folder: RECEIPT_FOLDER,
+                    visibility: "private",
+                  })
+                ).key;
+        await moneyService.updateSplit(tripId, split.id, {
+          ...patch,
+          receiptKey,
+        });
+        await refresh(tripId);
+      },
+
+      deleteSplit: async (tripId, split) => {
+        try {
+          await moneyService.deleteSplit(tripId, split.id);
+        } catch (error) {
+          // Someone else deleted it first.
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+        await refresh(tripId);
+      },
+
       markPaidBack: async (tripId, split, share) => {
-        const name = nameOf(tripId, share.memberId);
-        const paid = await settled(() =>
+        await settled(() =>
           moneyService.confirmShare(tripId, split.id, share.id),
         );
-        showSettled(tripId, split, share);
+        showSettled(tripId, split, share, true);
         // The part already shows as paid; the balances follow.
-        void refresh(
-          tripId,
-          paid ? `marked ${name}'s part of ${split.title} as paid back` : "",
-        );
+        void refresh(tripId);
+      },
+
+      unmarkPaidBack: async (tripId, split, share) => {
+        await moneyService.unconfirmShare(tripId, split.id, share.id);
+        showSettled(tripId, split, share, false);
+        void refresh(tripId);
       },
 
       payBack: async (tripId, split, share, pin) => {
-        const payer = split.paidBy ? nameOf(tripId, split.paidBy) : "someone";
-        const paid = await settled(() =>
+        await settled(() =>
           moneyService.payShare(tripId, split.id, share.id, pin),
         );
-        showSettled(tripId, split, share);
-        void refresh(
-          tripId,
-          paid ? `paid ${payer} back for ${split.title}` : "",
-        );
+        showSettled(tripId, split, share, true);
+        void refresh(tripId);
       },
 
       payIn: async (tripId, input) => {
-        const { amount, debited } = await moneyService.contribute(
-          tripId,
-          input,
-        );
+        const { debited } = await moneyService.contribute(tripId, input);
         refreshList();
-        const currency = getTrip(tripId)?.currency ?? input.currency;
-        await refresh(tripId, `paid in ${formatMoney(amount, currency)}`);
+        await refresh(tripId);
         return debited;
       },
 
       recordSpend: async (tripId, input) => {
         await moneyService.spend(tripId, input);
-        const currency = getTrip(tripId)?.currency;
-        await refresh(
-          tripId,
-          `spent ${currency ? formatMoney(input.amount, currency) : input.amount} from the wallet on ${input.description}`,
-        );
+        await refresh(tripId);
       },
 
-      // Reminders rather than the backend's own nudge: its message leaves out
-      // what people owe for splits.
       nudge: async (trip, members) => {
         const results = await Promise.allSettled(
-          members.map((member) => {
-            const amount = formatMoney(
-              nudgeAmount(trip, member),
-              trip.currency,
-            );
-            return tripsService.sendReminder(trip.id, {
-              kind: "payment",
-              memberIds: [member.id],
-              repeatEveryDays: null,
-              channels: ["push"],
-              message: `Hi {first name}, you owe ${amount} for ${trip.name}. Tap Pay now to settle up.`,
-            });
+          members.map((member) => moneyService.nudge(trip.id, member.id)),
+        );
+        // "Nudged" shows from when each was sent.
+        const sentAt = new Map(
+          members.flatMap((member, i) => {
+            const result = results[i];
+            return result.status === "fulfilled"
+              ? [[member.id, result.value] as const]
+              : [];
           }),
         );
-        const sent = members.filter(
-          (_, i) => results[i].status === "fulfilled",
-        );
-        if (sent.length) {
-          const who =
-            sent.length === 1
-              ? shortName(sent[0].name)
-              : plural(sent.length, "member");
-          noteActivity(trip.id, `nudged ${who}`);
-        }
+        dropLoads(trip.id);
+        updateTrip(trip.id, (t) => ({
+          ...t,
+          balances: t.balances.map((b) =>
+            sentAt.has(b.memberId)
+              ? { ...b, lastNudgedAt: sentAt.get(b.memberId) ?? null }
+              : b,
+          ),
+        }));
+        void reloadOverview(trip.id);
         const failed = results.find((r) => r.status === "rejected");
         if (failed) throw failed.reason;
       },
@@ -801,7 +884,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
           settledAt: closedAt,
         }));
         refreshList();
-        await refresh(tripId, "closed the trip");
+        await refresh(tripId);
       },
     };
   }, [
@@ -815,10 +898,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     refresh,
     refreshList,
     updateTrip,
-    noteActivity,
+    reloadOverview,
     dropLoads,
     loadSettlement,
     loadChat,
+    followChat,
     markChatRead,
     updateOutgoing,
     deliver,

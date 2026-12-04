@@ -497,8 +497,12 @@ const RoomForm = ({
 
       {!room && (
         <ToggleRow
-          label="Split room cost by occupants"
-          description="For every room on the trip. Balances don't include rooms yet."
+          label="Add room cost to each person's share"
+          description={
+            split && inRoom.length
+              ? "For every room on the trip. What the people you put here owe goes up by their part."
+              : "For every room on the trip: each person owes their part of their room."
+          }
           checked={split}
           onChange={setSplit}
         />

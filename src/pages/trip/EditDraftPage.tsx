@@ -21,9 +21,7 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
     params.get("step") === "budget" ? 2 : 1,
   );
   // Checked once: publishing from here goes on to the invite step instead.
-  const [editable] = useState(
-    trip.status === "draft" && trip.myRole === "organizer",
-  );
+  const [editable] = useState(trip.status === "draft");
   if (!editable) return <Navigate to={tripPath(trip.id)} replace />;
 
   return (
