@@ -11,11 +11,13 @@ import { shortName } from "./format";
 /** The type of any document no one is asked for. */
 export const OTHER_DOC = "OTHER";
 
-/** Types only organizers can ever see. */
-const PROTECTED_TYPES = ["PASSPORT", "VISA"];
+/** Types only organizers can ever see, on every trip. */
+export const ALWAYS_PROTECTED = ["PASSPORT", "VISA"];
 
-export const isProtected = (docType: string) =>
-  PROTECTED_TYPES.includes(docType);
+/** Passports, visas, and the types this trip marked sensitive. */
+export const isProtected = (trip: Trip, docType: string) =>
+  ALWAYS_PROTECTED.includes(docType) ||
+  trip.docSettings.sensitive.includes(docType);
 
 /** Offered as required documents before the organizer adds their own. */
 export const SUGGESTED_REQUIREMENTS = ["PASSPORT", "VISA", "YELLOW_FEVER_CARD"];
@@ -55,9 +57,9 @@ export const FILE_LABELS: Record<FileType, { name: string; badge: string }> = {
 
 export type DocStatus = "ok" | "protected" | "reported";
 
-export function docStatus(doc: TripDocument): DocStatus {
+export function docStatus(trip: Trip, doc: TripDocument): DocStatus {
   if (doc.reported) return "reported";
-  if (isProtected(doc.docType)) return "protected";
+  if (isProtected(trip, doc.docType)) return "protected";
   return "ok";
 }
 
@@ -82,6 +84,20 @@ export const fileLink = (doc: TripDocument) =>
 /** "Ada O.", or what to say when they're no longer on the trip. */
 export const uploaderName = (doc: TripDocument) =>
   doc.uploadedBy === null ? "Someone who left" : shortName(doc.uploadedBy);
+
+/**
+ * Whose document it is: "Ada O.", or who uploaded it for them. Older
+ * documents have no owner but their uploader.
+ */
+export function ownerLabel(doc: TripDocument) {
+  if (!doc.ownerId) return uploaderName(doc);
+  if (doc.ownerName === null) return "Someone who left";
+  const owner = shortName(doc.ownerName);
+  if (doc.uploadedBy && doc.uploadedBy !== doc.ownerName) {
+    return `${owner}, added by ${shortName(doc.uploadedBy)}`;
+  }
+  return owner;
+}
 
 /** Only people going are asked for documents, as the backend's status says. */
 export const canBeAsked = (member: Member) =>

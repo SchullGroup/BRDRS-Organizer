@@ -18,7 +18,7 @@ import {
 import { tripPhase } from "@/lib/trip-stats";
 import { TRIP_STATUS_BADGE } from "@/lib/trip-status";
 import { useTrips } from "@/stores/trips-context";
-import type { Currency, TripsStats, TripSummary } from "@/types/trip";
+import type { TripsStats, TripSummary } from "@/types/trip";
 import { ImportDialog } from "./import/ImportDialog";
 
 const TABS = [
@@ -37,34 +37,27 @@ function matchesTab(trip: TripSummary, tab: Tab) {
   return true;
 }
 
-/** Trips can be in different currencies, so each one is added up alone. */
-function collectedStat(trips: TripSummary[]): Pick<Stat, "value" | "hint"> {
-  const totals = new Map<Currency, { collected: number; target: number }>();
-  for (const { currency, collected, target } of trips) {
-    const sum = totals.get(currency) ?? { collected: 0, target: 0 };
-    totals.set(currency, {
-      collected: sum.collected + collected,
-      target: sum.target + target,
-    });
-  }
-  const all = [...totals];
-  if (all.length === 1) {
-    const [[currency, { collected, target }]] = all;
+/** Trips can be in different currencies, so the backend totals each alone. */
+function collectedStat(stats: TripsStats): Pick<Stat, "value" | "hint"> {
+  const totals = stats.byCurrency.filter(
+    (total, _, all) => all.length === 1 || total.collected > 0,
+  );
+  if (!totals.length) return { value: "None yet" };
+  if (totals.length === 1) {
+    const [{ currency, collected, target, percentOfTarget }] = totals;
     return {
       value: formatMoney(collected, currency),
-      hint: target
-        ? `${Math.round((collected / target) * 100)}% of target`
-        : undefined,
+      hint: target ? `${percentOfTarget}% of target` : undefined,
     };
   }
   return {
-    value: all
-      .map(([currency, { collected }]) => formatMoneyShort(collected, currency))
+    value: totals
+      .map(({ currency, collected }) => formatMoneyShort(collected, currency))
       .join(" + "),
   };
 }
 
-function overviewStats(trips: TripSummary[], stats: TripsStats): Stat[] {
+function overviewStats(stats: TripsStats): Stat[] {
   const { nextTripInDays, travelersInvitedThisWeek, joinRequests } = stats;
   return [
     {
@@ -83,7 +76,7 @@ function overviewStats(trips: TripSummary[], stats: TripsStats): Stat[] {
         : undefined,
       hintTone: "positive",
     },
-    { label: "Collected", ...collectedStat(trips) },
+    { label: "Collected", ...collectedStat(stats) },
     {
       label: "Join requests",
       value: joinRequests,
@@ -128,7 +121,7 @@ export const MyTripsPage = () => {
       matchesTab(trip, tab) &&
       (!query ||
         trip.name.toLowerCase().includes(query) ||
-        trip.destination.toLowerCase().includes(query)),
+        trip.destination?.toLowerCase().includes(query)),
   );
 
   return (
@@ -151,7 +144,7 @@ export const MyTripsPage = () => {
         <EmptyState onImport={() => setImporting(true)} />
       ) : (
         <>
-          <StatGroup stats={overviewStats(trips, stats)} />
+          <StatGroup stats={overviewStats(stats)} />
           <SegmentedTabs
             label="Filter trips"
             options={TABS}
@@ -223,8 +216,8 @@ const TripCard = ({ trip }: { trip: TripSummary }) => {
             {trip.name}
           </h2>
           <p className="text-sm text-slate-500">
-            {trip.destination} · {formatDateRange(trip.startDate, trip.endDate)}{" "}
-            · {audience}
+            {trip.destination ?? "Destination not set"} ·{" "}
+            {formatDateRange(trip.startDate, trip.endDate)} · {audience}
           </p>
         </div>
         <Meter

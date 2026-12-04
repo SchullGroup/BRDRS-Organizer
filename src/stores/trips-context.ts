@@ -5,6 +5,7 @@ import type {
   SplitInput,
   WalletInput,
 } from "@/lib/schemas/money";
+import type { WalletPatch } from "@/services/money";
 import type {
   ChecklistInput,
   ChecklistPatch,
@@ -78,10 +79,33 @@ export interface TripsContextValue {
   loadTrip: (tripId: string) => Promise<void>;
   /** Resolves to the new trip's id. */
   createTrip: (input: TripInput, draft: boolean) => Promise<string>;
-  /** Saves a trip's settings, and makes a draft live with `publish`. */
+  /**
+   * Saves what changed in a trip's settings, and makes a draft live with
+   * `publish`.
+   */
   saveTrip: (trip: Trip, input: TripInput, publish?: boolean) => Promise<void>;
+  /**
+   * Refunds what's left in the wallet, tells everyone, and closes the trip
+   * to changes. Organizer only.
+   */
+  cancelTrip: (tripId: string, reason?: string) => Promise<void>;
+  /**
+   * Deletes a draft or cancelled trip that never had money or splits, and
+   * takes it off the list. A 409 otherwise.
+   */
+  deleteTrip: (tripId: string) => Promise<void>;
+  /** Tells whoever raised it what was decided. */
+  resolveDispute: (
+    tripId: string,
+    disputeId: string,
+    status: "resolved" | "dismissed",
+    resolution: string,
+  ) => Promise<void>;
 
-  /** Emails, texts, or notifies them in the app if they have an account. */
+  /**
+   * Emails, texts, or notifies them in the app if they have an account.
+   * People already on the trip are skipped.
+   */
   inviteMembers: (tripId: string, input: InviteInput) => Promise<InviteResult>;
   approveJoinRequest: (tripId: string, requestId: string) => Promise<void>;
   denyJoinRequest: (tripId: string, requestId: string) => Promise<void>;
@@ -95,6 +119,10 @@ export interface TripsContextValue {
     memberId: string,
     exempt: boolean,
   ) => Promise<void>;
+  /**
+   * Their documents and files go too. A 409 for someone who paid in, owes
+   * for a split, or is owed for one.
+   */
   removeMember: (tripId: string, memberId: string) => Promise<void>;
   setInviteExpiry: (tripId: string, expiry: InviteExpiry) => Promise<void>;
   /** The old link stops working straight away. */
@@ -152,11 +180,24 @@ export interface TripsContextValue {
   /** Takes the imported plans and polls off the trip. */
   undoImport: (tripId: string) => Promise<void>;
 
-  /** Gets the latest messages, keeping earlier ones already loaded. */
-  loadChat: (tripId: string) => Promise<void>;
+  /**
+   * Gets the latest messages, keeping earlier ones already loaded. Resolves
+   * to when the newest was sent, to follow the chat from; null without any.
+   */
+  loadChat: (tripId: string) => Promise<string | null>;
   loadEarlierMessages: (tripId: string) => Promise<void>;
   /** Searches every message, not only those loaded. */
   searchMessages: (tripId: string, query: string) => Promise<ChatMessage[]>;
+  /**
+   * Keeps the loaded chat up to date until the signal aborts: new messages,
+   * deletions, the pinned message and the unread count. `from` is the
+   * latest message loaded, or null when there are none.
+   */
+  followChat: (
+    tripId: string,
+    from: string | null,
+    signal: AbortSignal,
+  ) => void;
   /** You've seen the chat up to now. Failing is harmless. */
   markChatRead: (tripId: string) => void;
   /**
@@ -164,6 +205,16 @@ export interface TripsContextValue {
    * stays, marked failed, to send again or remove.
    */
   sendMessage: (tripId: string, text: string) => void;
+  /**
+   * Uploads a file privately and shares it in the chat. It shows straight
+   * away, and stays marked failed if it doesn't send.
+   */
+  sendFile: (tripId: string, file: File) => void;
+  /** A fresh link to a private file in the chat; null if it can't be made. */
+  chatFileLink: (
+    tripId: string,
+    message: ChatMessage,
+  ) => Promise<string | null>;
   resendMessage: (tripId: string, localId: string) => void;
   /** Takes a message that didn't send out of the chat. */
   discardMessage: (tripId: string, localId: string) => void;
@@ -179,23 +230,39 @@ export interface TripsContextValue {
   /** Shows the change right away, and takes it back if saving fails. */
   setChatMuted: (tripId: string, muted: boolean) => Promise<void>;
 
-  /** Sets up the wallet, or saves changes to it. */
+  /** Sets up the wallet, or saves changes to its shares and schedule. */
   saveWallet: (trip: Trip, input: WalletInput) => Promise<void>;
   /**
-   * Stops or restarts auto-charge. The backend replaces the whole wallet, so
-   * it takes the wallet as saved.
+   * Saves only these settings, like pausing auto-charge or the spending
+   * limit; the shares and schedule stay as they are.
    */
-  pauseAutoCharge: (
-    trip: Trip,
-    saved: WalletInput,
-    paused: boolean,
-  ) => Promise<void>;
+  updateWallet: (trip: Trip, patch: WalletPatch) => Promise<void>;
   /** Shows the change right away, and takes it back if saving fails. */
   updateLedger: (trip: Trip, patch: Partial<LedgerSettings>) => Promise<void>;
-  /** Records the split and shares it in the chat. */
+  /**
+   * Records the split and shares it in the chat. A co-organizer paying from
+   * the wallet gets a 403 over their limits.
+   */
   createSplit: (tripId: string, input: SplitInput) => Promise<void>;
+  /**
+   * Fixes a split's title, day or receipt. A new receipt file is uploaded
+   * privately; null takes it off. Amounts and people can't change.
+   */
+  updateSplit: (
+    tripId: string,
+    split: Split,
+    patch: { title?: string; spentOn?: string; receipt?: File | null },
+  ) => Promise<void>;
+  /** A 409 once money has moved: see splitDeleteBlock. */
+  deleteSplit: (tripId: string, split: Split) => Promise<void>;
   /** Records that a part of a split was paid back outside BRDRS. */
   markPaidBack: (
+    tripId: string,
+    split: Split,
+    share: SplitShare,
+  ) => Promise<void>;
+  /** Undoes a part marked as paid by hand. */
+  unmarkPaidBack: (
     tripId: string,
     split: Split,
     share: SplitShare,
@@ -217,9 +284,15 @@ export interface TripsContextValue {
   payIn: (tripId: string, input: PayInInput) => Promise<number>;
   /** Records a booking or cost paid for out of the group wallet. */
   recordSpend: (tripId: string, input: SpendInput) => Promise<void>;
-  /** Asks members to pay what they owe, each with their own amount. */
+  /**
+   * Pushes each a reminder of what they owe, their share and splits. Needs
+   * nudges turned on.
+   */
   nudge: (trip: Trip, members: Member[]) => Promise<void>;
-  /** Every payment in and out of the wallet, as CSV text. */
+  /**
+   * Every payment in and out of the wallet, each person's part of each
+   * split and everyone's balance, as CSV text.
+   */
   getWalletCsv: (tripId: string) => Promise<string>;
 
   /**
@@ -244,7 +317,10 @@ export interface TripsContextValue {
     memberId: string,
     roomId: string | null,
   ) => Promise<void>;
-  /** Shows the change right away, and takes it back if saving fails. */
+  /**
+   * Adds each room's cost to its people's shares, or leaves it out. Shows the
+   * change right away, and takes it back if saving fails.
+   */
   setRoomSplit: (tripId: string, on: boolean) => Promise<void>;
 
   /** Shows the change right away, and takes it back if saving fails. */
@@ -268,8 +344,12 @@ export interface TripsContextValue {
   /** Asks each of them for whichever of these documents they're missing. */
   requestDocuments: (trip: Trip, input: DocRequestInput) => Promise<void>;
 
+  /** A 409 when the list already has an item by that name. */
   addChecklistItem: (tripId: string, input: ChecklistInput) => Promise<void>;
-  /** Shows the change right away, and takes it back if saving fails. */
+  /**
+   * Ticking an "everyone" item ticks it for you. Shows the change right
+   * away, and takes it back if saving fails.
+   */
   updateChecklistItem: (
     tripId: string,
     item: ChecklistItem,

@@ -3,9 +3,9 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
-import { firstName, formatMoney, plural } from "@/lib/format";
+import { formatMoney, plural } from "@/lib/format";
 import { openPaybacks } from "@/lib/ledger";
-import { openDebts, overRefunded } from "@/lib/settlement";
+import { openDebts } from "@/lib/settlement";
 import { useTrips } from "@/stores/trips-context";
 import type { Settlement, Trip } from "@/types/trip";
 
@@ -51,27 +51,23 @@ const CloseTrip = ({
   const { closeTrip } = useTrips();
   const { pending, error, run } = useAction();
   const money = (amount: number) => formatMoney(amount, trip.currency);
-  const debts = openDebts(trip, settlement);
+  const debts = openDebts(settlement);
   const owed = debts.reduce((sum, debt) => sum + debt.amount, 0);
   const paybacks = openPaybacks(trip).length;
-  const { amount: leftover, perMember, recipients } = settlement.leftover;
+  const { amount: leftover, recipients } = settlement.leftover;
   const refunds = leftover > 0 && recipients > 0;
-  const tooMuch = refunds ? overRefunded(trip, settlement) : [];
 
   const lines = [
     "Everyone with a BRDRS account is told the trip is settled",
     refunds
-      ? `${money(leftover)} refunded to ${plural(recipients, "BRDRS Wallet")} · ${money(perMember)} each`
+      ? `${money(leftover)} refunded to ${plural(recipients, "BRDRS Wallet")}, in proportion to what each person paid in`
       : null,
     trip.trustedContacts ? "Trusted-contact safety ends for this trip" : null,
   ].filter((line): line is string => !!line);
 
   const warnings = [
     debts.length
-      ? `${money(owed)} is still owed between people. Closing doesn't collect it${paybacks ? ", but splits can still be paid back afterwards" : ""}.`
-      : null,
-    tooMuch.length
-      ? `${tooMuch.map((m) => firstName(m.name)).join(", ")} paid in less than the ${money(perMember)} they'd get back. The leftover is split evenly, whatever each person paid.`
+      ? `${money(owed)} is still owed. Closing doesn't collect it${paybacks ? ", but splits can still be paid back afterwards" : ""}.`
       : null,
   ].filter((line): line is string => !!line);
 

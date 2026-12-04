@@ -1,6 +1,4 @@
 import { useMemo, useState } from "react";
-import { docLabel } from "@/lib/documents";
-import { plural, shortName } from "@/lib/format";
 import { moveMember, roomOf } from "@/lib/rooms";
 import {
   checklistService,
@@ -60,8 +58,8 @@ interface Logistics {
 interface LogisticsOptions {
   /** Changes a loaded trip in memory. */
   updateTrip: (tripId: string, update: Update) => void;
-  /** Adds what you did to the activity feed. */
-  noteActivity: (tripId: string, text: string) => void;
+  /** Gets the activity feed and readiness again, after a change. */
+  reloadOverview: (tripId: string) => Promise<void>;
 }
 
 const changeItem = (
@@ -78,7 +76,7 @@ const changeItem = (
 /** Rooms, documents and the checklist: loading them, and changing them. */
 export function useLogistics({
   updateTrip,
-  noteActivity,
+  reloadOverview,
 }: LogisticsOptions): Logistics {
   const [changes] = useState(createChangeQueue);
 
@@ -104,15 +102,13 @@ export function useLogistics({
       tripId: string,
       part: Part,
       request: () => Promise<T>,
-      note?: string,
     ) => {
       try {
-        const result = await changes.run(keyOf(tripId, part), request);
-        if (note) noteActivity(tripId, note);
-        return result;
+        return await changes.run(keyOf(tripId, part), request);
       } finally {
         // After a failure too: someone else may have changed it first.
         await reload(tripId, part);
+        void reloadOverview(tripId);
       }
     };
 
@@ -132,6 +128,7 @@ export function useLogistics({
         throw error;
       } finally {
         void reload(tripId, part);
+        void reloadOverview(tripId);
       }
     };
 
@@ -143,33 +140,23 @@ export function useLogistics({
           );
           return { roomId, unplaced: [] };
         }
-        return save(
-          tripId,
-          "rooms",
-          async () => {
-            const id = await roomsService.create(tripId, input);
-            // The room is saved by now, so a failure here doesn't undo it.
-            const unplaced: string[] = [];
-            for (const memberId of input.occupantIds ?? []) {
-              try {
-                await roomsService.assign(tripId, id, memberId);
-              } catch {
-                unplaced.push(memberId);
-              }
+        return save(tripId, "rooms", async () => {
+          const id = await roomsService.create(tripId, input);
+          // The room is saved by now, so a failure here doesn't undo it.
+          const unplaced: string[] = [];
+          for (const memberId of input.occupantIds ?? []) {
+            try {
+              await roomsService.assign(tripId, id, memberId);
+            } catch {
+              unplaced.push(memberId);
             }
-            return { roomId: id, unplaced };
-          },
-          `added ${input.name}`,
-        );
+          }
+          return { roomId: id, unplaced };
+        });
       },
 
       deleteRoom: (tripId, room) =>
-        save(
-          tripId,
-          "rooms",
-          () => roomsService.delete(tripId, room.id),
-          `removed ${room.name}`,
-        ),
+        save(tripId, "rooms", () => roomsService.delete(tripId, room.id)),
 
       assignRoom: (trip, memberId, roomId) => {
         const move =
@@ -210,12 +197,7 @@ export function useLogistics({
       },
 
       addDocument: (tripId, input) =>
-        save(
-          tripId,
-          "documents",
-          () => documentsService.create(tripId, input),
-          `uploaded ${input.name}`,
-        ),
+        save(tripId, "documents", () => documentsService.create(tripId, input)),
 
       documentLink: documentsService.link,
       roomOptions: roomsService.options,
@@ -239,11 +221,8 @@ export function useLogistics({
       },
 
       deleteDocument: (tripId, doc) =>
-        save(
-          tripId,
-          "documents",
-          () => documentsService.delete(tripId, doc.id),
-          `removed ${doc.name}`,
+        save(tripId, "documents", () =>
+          documentsService.delete(tripId, doc.id),
         ),
 
       dismissReport: (tripId, docId) =>
@@ -255,55 +234,33 @@ export function useLogistics({
         try {
           await documentsService.request(trip.id, input);
         } finally {
-          // Someone may have uploaded one since the page loaded.
+          // Someone may have uploaded one since the page loaded. Who was
+          // asked comes back with the reminders.
           void reload(trip.id, "documents");
+          await reloadOverview(trip.id);
         }
-        // Who was asked for what: only what each person was missing.
-        const at = new Date().toISOString();
-        const asked = trip.requirements
-          .filter((r) => input.docTypes.includes(r.docType))
-          .flatMap((r) =>
-            r.missing
-              .filter((id) => input.memberIds.includes(id))
-              .map((memberId) => ({ docType: r.docType, memberId, at })),
-          );
-        updateTrip(trip.id, (t) => ({
-          ...t,
-          docRequests: [...t.docRequests, ...asked],
-        }));
-        const people = [...new Set(asked.map((r) => r.memberId))];
-        const only = trip.members.find((m) => m.id === people[0]);
-        const who =
-          people.length === 1 && only
-            ? shortName(only.name)
-            : plural(
-                people.length || input.memberIds.length,
-                "person",
-                "people",
-              );
-        const what = input.docTypes
-          .map((t) => docLabel(t).toLowerCase())
-          .join(" and ");
-        const repeat = input.repeatEveryDays
-          ? `, asking again every ${plural(input.repeatEveryDays, "day")}`
-          : "";
-        noteActivity(trip.id, `asked ${who} for their ${what}${repeat}`);
       },
 
       addChecklistItem: (tripId, input) =>
         save(tripId, "checklist", () => checklistService.create(tripId, input)),
 
       updateChecklistItem: (tripId, item, patch) => {
-        const before =
+        const before: Partial<ChecklistItem> =
           "done" in patch
-            ? { done: item.done }
+            ? { done: item.done, everyone: item.everyone }
             : { assigneeId: item.assigneeId };
+        // An "everyone" item is ticked for you alone; the reload says
+        // whether that finished it.
+        const after: Partial<ChecklistItem> =
+          "done" in patch && item.everyone
+            ? { everyone: { ...item.everyone, doneByMe: patch.done } }
+            : patch;
         return show(
           tripId,
           "checklist",
-          (t) => changeItem(t, item.id, patch),
+          (t) => changeItem(t, item.id, after),
           (t) => changeItem(t, item.id, before),
-          () => checklistService.update(tripId, item.id, patch),
+          () => checklistService.update(tripId, item, patch),
         );
       },
 
@@ -327,5 +284,5 @@ export function useLogistics({
       },
       actions,
     };
-  }, [changes, updateTrip, noteActivity]);
+  }, [changes, updateTrip, reloadOverview]);
 }

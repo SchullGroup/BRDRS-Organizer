@@ -179,23 +179,27 @@ export const walletSchema = (trip: Trip) => {
     .transform((values): WalletInput => ({
       mode: values.mode,
       perPerson: parseAmount(values.perPerson),
+      // People going, and anyone undecided who already has their own share:
+      // the rest get the standard share if they come.
       shares:
         values.mode === "custom"
-          ? trip.members.map((m) => ({
-              memberId: m.id,
-              // Excused people can have theirs left empty.
-              amount: customShare(m, values) || 0,
-            }))
+          ? trip.members
+              .filter(
+                (m) =>
+                  m.rsvp === "going" ||
+                  (m.rsvp !== "declined" && m.share !== undefined),
+              )
+              .map((m) => ({
+                memberId: m.id,
+                // Excused people can have theirs left empty.
+                amount: customShare(m, values) || 0,
+              }))
           : undefined,
-      // The form only asks about people going. The organizer always pays,
-      // and anyone else keeps what they had.
+      // The form only asks about people going, the organizer included;
+      // anyone else keeps what they had.
       required: trip.members
         .filter((m) =>
-          m.role === "organizer"
-            ? true
-            : m.rsvp === "going"
-              ? values.required.includes(m.id)
-              : !m.exempt,
+          m.rsvp === "going" ? values.required.includes(m.id) : !m.exempt,
         )
         .map((m) => m.id),
       schedule: [...values.schedule]
@@ -406,6 +410,41 @@ const receiptSchema = z
   .refine((file) => !file || file.size <= RECEIPT_MAX_BYTES, {
     message: "Receipts must be 10 MB or less",
   });
+
+/* ---------- Fixing a split ---------- */
+
+export interface SplitEditValues {
+  title: string;
+  /** YYYY-MM-DD, today or earlier. */
+  spentOn: string;
+  /** A new receipt, replacing any there is. */
+  receipt: File | null;
+  /** Take the current receipt off. */
+  removeReceipt: boolean;
+}
+
+/** What can change once a split is made: amounts and people can't. */
+export const splitEditSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(2, "Say what it was for, like “Dinner at Nok”")
+      .max(60, "Keep it under 60 characters"),
+    spentOn: z
+      .string()
+      .min(1, "Choose the day it was spent")
+      .refine(
+        (day) => day <= toISODate(startOfToday()),
+        "Choose today or earlier",
+      ),
+    receipt: receiptSchema,
+    removeReceipt: z.boolean(),
+  })
+  .transform(({ receipt, removeReceipt, ...rest }) => ({
+    ...rest,
+    receipt: receipt ?? (removeReceipt ? null : undefined),
+  }));
 
 export interface SpendFormValues {
   description: string;

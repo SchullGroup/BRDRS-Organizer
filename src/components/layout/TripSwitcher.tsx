@@ -25,7 +25,7 @@ const Thumbnail = ({ trip }: { trip: TripBasics }) =>
   );
 
 const tripSummary = (trip: TripBasics) =>
-  `${trip.destination} · ${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`;
+  `${trip.destination ?? "Destination not set"} · ${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`;
 
 export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
   const { trips, selectTrip } = useTrips();

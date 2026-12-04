@@ -5,20 +5,29 @@
  */
 import { api } from "@/services/api/client";
 import type {
+  ActivityItem,
   AssignableRole,
   Currency,
+  CurrencyTotal,
+  Dispute,
+  DocRequest,
   InviteExpiry,
   JoinRequest,
   ManagerRole,
   Member,
   MemberRole,
+  Readiness,
+  ReadinessArea,
+  ReadinessItem,
   ReminderChannel,
   Rsvp,
+  SentReminder,
   Trip,
   TripBasics,
   TripItineraryPart,
   TripLogisticsPart,
   TripMoneyPart,
+  TripOverviewPart,
   TripRemotePart,
   TripsStats,
   TripStatus,
@@ -37,9 +46,10 @@ type BackendDecimal = string | number | null;
 interface BackendTripBasics {
   id: string;
   name: string;
-  destination: string;
-  startDate: string;
-  endDate: string;
+  /** Null on a draft that doesn't have them yet. */
+  destination: string | null;
+  startDate: string | null;
+  endDate: string | null;
   coverImageUrl: string | null;
   status: BackendStatus;
   currency: Currency;
@@ -52,7 +62,10 @@ interface BackendTripListItem extends BackendTripBasics {
 }
 
 interface BackendTripList {
-  stats: TripsStats;
+  stats: Omit<TripsStats, "byCurrency"> & {
+    /** Each currency's own totals; never added together. */
+    byCurrency: CurrencyTotal[];
+  };
   trips: BackendTripListItem[];
   pagination: { page: number; limit: number; total: number };
 }
@@ -73,6 +86,15 @@ interface BackendTrip extends BackendTripBasics {
   myRole: BackendRole;
   inviteLinkExpiry: BackendInviteExpiry;
   inviteLinkExpiresAt: string | null;
+  /** People who declined and excused members are left out. */
+  stats: {
+    collected: number;
+    target: number;
+    collectedPercent: number;
+    fullyPaid: number;
+    overdueAmount: number;
+    overdueMembers: number;
+  };
 }
 
 type BackendInviteExpiry = "NEVER" | "RSVP_DEADLINE" | "DATE";
@@ -96,8 +118,15 @@ interface BackendMember {
   isExempt: boolean;
   payCurrency: Currency | null;
   paid: number;
-  /** What they pay: 0 if exempt, else their own share or the trip's budget. */
+  /**
+   * What they pay: 0 if exempt, else their own share or the trip's budget,
+   * plus their part of their room.
+   */
   share: number;
+  /** The part of `share` that is their room's cost. */
+  roomShare: number;
+  /** Their own RSVP date; null when the trip's deadline applies. */
+  rsvpBy: string | null;
   lastActiveAt: string | null;
 }
 
@@ -110,6 +139,66 @@ interface BackendJoinRequest {
   id: string;
   name: string;
   message: string | null;
+  createdAt: string;
+}
+
+type BackendCheck = "OK" | "WARN" | "FAIL";
+
+interface BackendReadinessItem {
+  key: Uppercase<ReadinessArea>;
+  status: BackendCheck;
+  title: string;
+  detail: string;
+  action: BackendReadinessAction | null;
+}
+
+type BackendReadinessAction =
+  | "WALLET_SETUP"
+  | "REMIND_RSVP"
+  | "REMIND_PAYMENT"
+  | "REQUEST_DOCUMENTS"
+  | "ASSIGN_ROOMS"
+  | "ADD_ROOM"
+  | "APPROVE_PLANS"
+  | "LOCK_PLANS"
+  | "REVIEW_JOIN_REQUESTS"
+  | "RESOLVE_DISPUTES";
+
+interface BackendReadiness {
+  ready: boolean;
+  items: BackendReadinessItem[];
+  actions: BackendReadinessItem[];
+}
+
+interface BackendActivity {
+  at: string;
+  type: string;
+  text: string;
+}
+
+interface BackendDispute {
+  id: string;
+  title: string;
+  description: string | null;
+  amount: number | null;
+  status: "OPEN" | "RESOLVED" | "DISMISSED";
+  resolution: string | null;
+  raisedBy: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+interface BackendReminder {
+  id: string;
+  kind: "PAYMENT" | "RSVP" | "DOCUMENTS";
+  message: string;
+  channels: string[];
+  recipients: { memberId: string; name: string | null }[];
+  docTypes: string[];
+  repeatEveryDays: number | null;
+  stopAt: string | null;
+  stoppedAt: string | null;
+  lastSentAt: string | null;
   createdAt: string;
 }
 
@@ -160,9 +249,9 @@ export const endOfDay = (day: string) => `${day}T22:59:59.000Z`;
 const toBasics = (trip: BackendTripBasics): TripBasics => ({
   id: trip.id,
   name: trip.name,
-  destination: trip.destination,
-  startDate: toDay(trip.startDate),
-  endDate: toDay(trip.endDate),
+  destination: trip.destination || null,
+  startDate: trip.startDate && toDay(trip.startDate),
+  endDate: trip.endDate && toDay(trip.endDate),
   status: STATUSES[trip.status],
   coverImageUrl: trip.coverImageUrl ?? undefined,
   currency: trip.currency,
@@ -181,7 +270,9 @@ function toMember(
   userId: string,
   budgetPerPerson: number,
 ): Member {
-  const ownShare = !member.isExempt && member.share !== budgetPerPerson;
+  // Their room is on top of the share they agreed to.
+  const agreed = Math.round((member.share - member.roomShare) * 100) / 100;
+  const ownShare = !member.isExempt && agreed !== budgetPerPerson;
   return {
     id: member.id,
     name: member.name,
@@ -192,7 +283,9 @@ function toMember(
     rsvp: RSVPS[member.rsvp],
     paid: member.paid,
     exempt: member.isExempt,
-    share: ownShare ? member.share : undefined,
+    share: ownShare ? agreed : undefined,
+    roomShare: member.isExempt ? 0 : member.roomShare,
+    rsvpBy: member.rsvpBy && toDay(member.rsvpBy),
     lastActiveAt: member.lastActiveAt,
     hasAccount: member.userId !== null,
     isYou: member.userId === userId,
@@ -206,15 +299,111 @@ const toJoinRequest = (request: BackendJoinRequest): JoinRequest => ({
   requestedAt: request.createdAt,
 });
 
+const CHECK_STATES: Record<BackendCheck, ReadinessItem["state"]> = {
+  OK: "done",
+  WARN: "attention",
+  FAIL: "blocked",
+};
+
+/** Where each readiness hint sends the organizer, within the trip. */
+const ACTION_PATHS: Record<BackendReadinessAction, string> = {
+  WALLET_SETUP: "wallet",
+  REMIND_RSVP: "members?tab=pending",
+  REMIND_PAYMENT: "members?tab=not-paid",
+  REQUEST_DOCUMENTS: "docs",
+  ASSIGN_ROOMS: "rooms",
+  ADD_ROOM: "rooms",
+  APPROVE_PLANS: "itinerary",
+  LOCK_PLANS: "itinerary",
+  REVIEW_JOIN_REQUESTS: "members",
+  RESOLVE_DISPUTES: "splits#disputes",
+};
+
+const toReadinessItem = (item: BackendReadinessItem): ReadinessItem => ({
+  id: item.key.toLowerCase() as ReadinessArea,
+  label: item.title,
+  detail: item.detail,
+  state: CHECK_STATES[item.status],
+  to: item.action && ACTION_PATHS[item.action],
+});
+
+const toReadiness = (readiness: BackendReadiness): Readiness => ({
+  ready: readiness.ready,
+  items: readiness.items.map(toReadinessItem),
+  actions: readiness.actions.map(toReadinessItem),
+});
+
+const toActivity = (item: BackendActivity, index: number): ActivityItem => ({
+  // Rows have no id of their own.
+  id: `${item.at}-${index}`,
+  type: item.type,
+  text: item.text,
+  at: item.at,
+});
+
+const DISPUTE_STATUSES: Record<BackendDispute["status"], Dispute["status"]> = {
+  OPEN: "open",
+  RESOLVED: "resolved",
+  DISMISSED: "dismissed",
+};
+
+const toDispute = (dispute: BackendDispute): Dispute => ({
+  id: dispute.id,
+  title: dispute.title,
+  description: dispute.description,
+  amount: dispute.amount,
+  status: DISPUTE_STATUSES[dispute.status],
+  resolution: dispute.resolution,
+  raisedBy: dispute.raisedBy,
+  raisedAt: dispute.createdAt,
+  resolvedAt: dispute.resolvedAt,
+});
+
+const REMINDER_KINDS: Record<BackendReminder["kind"], SentReminder["kind"]> = {
+  PAYMENT: "payment",
+  RSVP: "rsvp",
+  DOCUMENTS: "documents",
+};
+
+const toSentReminder = (reminder: BackendReminder): SentReminder => ({
+  id: reminder.id,
+  kind: REMINDER_KINDS[reminder.kind],
+  message: reminder.message,
+  channels: reminder.channels.map((c) => c.toLowerCase() as ReminderChannel),
+  memberIds: reminder.recipients.map((r) => r.memberId),
+  docTypes: reminder.docTypes,
+  repeatEveryDays: reminder.repeatEveryDays,
+  stopOn: reminder.stopAt && toDay(reminder.stopAt),
+  stopped: !!reminder.stoppedAt,
+  lastSentAt: reminder.lastSentAt,
+  sentAt: reminder.createdAt,
+});
+
+/** Who was asked for which document, and when they were last asked. */
+const toDocRequests = (reminders: SentReminder[]): DocRequest[] =>
+  reminders
+    .filter((r) => r.kind === "documents")
+    .flatMap((r) =>
+      r.docTypes.flatMap((docType) =>
+        r.memberIds.map((memberId) => ({
+          docType,
+          memberId,
+          at: r.lastSentAt ?? r.sentAt,
+        })),
+      ),
+    );
+
 /* ---------- Requests ---------- */
 
 /** What the trip form saves. */
 export interface TripInput {
   name: string;
-  destination: string;
-  /** YYYY-MM-DD. */
-  startDate: string;
-  endDate: string;
+  /** Null on a draft that doesn't have one yet. */
+  destination: string | null;
+  /** YYYY-MM-DD; null on a draft without dates yet. */
+  startDate: string | null;
+  endDate: string | null;
+  /** YYYY-MM-DD: it lasts until the end of that day in Nigeria. */
   rsvpDeadline: string | null;
   note: string;
   coverImageUrl?: string;
@@ -227,27 +416,19 @@ export interface TripInput {
   trustedContacts: boolean;
 }
 
-/** Trip settings the form doesn't show. */
-type HiddenSettings = Pick<Trip, "currency" | "cities">;
-
 /**
- * Every setting, every time. When an update leaves out one that has a default
- * (cities, currency, the toggles…), the backend resets it to that default.
+ * The form as the backend names it. Plain dates: the RSVP deadline one means
+ * the end of that day in Nigeria.
  */
-const toTripBody = (
-  input: TripInput,
-  { currency, cities }: HiddenSettings,
-) => ({
+const toTripBody = (input: TripInput) => ({
   name: input.name,
   destination: input.destination,
-  cities,
   startDate: input.startDate,
   endDate: input.endDate,
-  rsvpDeadline: input.rsvpDeadline && endOfDay(input.rsvpDeadline),
+  rsvpDeadline: input.rsvpDeadline,
   note: input.note || null,
   coverImageUrl: input.coverImageUrl ?? null,
   budgetPerPerson: input.budgetPerPerson,
-  currency,
   maxGroupSize: input.maxGroupSize,
   approvalThreshold: input.approvalThreshold,
   acceptedCurrencies: input.currencies,
@@ -256,9 +437,51 @@ const toTripBody = (
   trustedContacts: input.trustedContacts,
 });
 
-/** How people are invited: by email, or by phone number for SMS. */
-export type InviteBy = "email" | "phone";
+type TripBody = ReturnType<typeof toTripBody>;
 
+/** A trip as it's saved, in the form's terms, to compare the form with. */
+const savedBody = (trip: Trip): TripBody => ({
+  name: trip.name,
+  destination: trip.destination,
+  startDate: trip.startDate,
+  endDate: trip.endDate,
+  rsvpDeadline: trip.rsvpDeadline,
+  note: trip.note || null,
+  coverImageUrl: trip.coverImageUrl ?? null,
+  budgetPerPerson: trip.budgetPerPerson || null,
+  maxGroupSize: trip.maxGroupSize,
+  approvalThreshold: trip.approvalThreshold,
+  acceptedCurrencies: trip.currencies,
+  requireJoinApproval: trip.approveJoinRequests,
+  coOrganizersEditMoney: trip.coOrganizersEditMoney,
+  trustedContacts: trip.trustedContacts,
+});
+
+const sameValue = (a: unknown, b: unknown) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+    : a === b;
+
+/**
+ * Only what the form changed: the backend keeps whatever is left out. A
+ * draft without a destination or dates leaves them out instead of clearing
+ * them.
+ */
+function tripChanges(input: TripInput, trip: Trip) {
+  const next = toTripBody(input);
+  const saved = savedBody(trip);
+  return Object.fromEntries(
+    (Object.keys(next) as (keyof TripBody)[]).flatMap((key) =>
+      sameValue(next[key], saved[key]) ||
+      (next[key] === null &&
+        ["destination", "startDate", "endDate"].includes(key))
+        ? []
+        : [[key, next[key]]],
+    ),
+  );
+}
+
+/** An invitee's email or phone number; each is reached by what they have. */
 export type Invitee =
   { name: string; email: string } | { name: string; phoneNumber: string };
 
@@ -316,7 +539,8 @@ const toReminderBody = ({
   channels: channels.map((c) => CHANNELS[c]),
   message,
   repeatEveryDays,
-  stopAt: repeatEveryDays && stopOn ? endOfDay(stopOn) : undefined,
+  // A plain day lasts until its end in Nigeria.
+  stopAt: repeatEveryDays && stopOn ? stopOn : undefined,
 });
 
 /** The most trips the list returns at once. */
@@ -365,6 +589,31 @@ export const tripsService = {
   },
 
   /**
+   * What the overview shows besides the trip: its activity, whether it's on
+   * track, disputes and the reminders sent. Organizers and co-organizers only.
+   */
+  overview: async (tripId: string): Promise<TripOverviewPart> => {
+    const [activity, readiness, disputes, history] = await Promise.all([
+      api.get<BackendActivity[]>(tripUrl(tripId, "/activity"), {
+        query: { limit: 50 },
+      }),
+      api.get<BackendReadiness>(tripUrl(tripId, "/readiness")),
+      api.get<{ open: number; disputes: BackendDispute[] }>(
+        tripUrl(tripId, "/disputes"),
+      ),
+      api.get<{ reminders: BackendReminder[] }>(tripUrl(tripId, "/reminders")),
+    ]);
+    const reminders = history.reminders.map(toSentReminder);
+    return {
+      activity: activity.map(toActivity),
+      readiness: toReadiness(readiness),
+      disputes: disputes.disputes.map(toDispute),
+      reminders,
+      docRequests: toDocRequests(reminders),
+    };
+  },
+
+  /**
    * A trip with its members and join requests, but not its money,
    * itinerary, rooms, documents or checklist. Fails with a 403 for anyone
    * who isn't its organizer or a co-organizer, and for trips that don't
@@ -376,7 +625,10 @@ export const tripsService = {
   ): Promise<
     Omit<
       TripRemotePart,
-      keyof TripMoneyPart | keyof TripItineraryPart | keyof TripLogisticsPart
+      | keyof TripMoneyPart
+      | keyof TripItineraryPart
+      | keyof TripLogisticsPart
+      | keyof TripOverviewPart
     >
   > => {
     const [trip, { members, inviteLink }, joinRequests] = await Promise.all([
@@ -389,6 +641,14 @@ export const tripsService = {
       ...toBasics(trip),
       // For any other role, the join requests call has already failed.
       myRole: ROLES[trip.myRole] as ManagerRole,
+      figures: {
+        collected: trip.stats.collected,
+        target: trip.stats.target,
+        collectedPercent: trip.stats.collectedPercent,
+        fullyPaid: trip.stats.fullyPaid,
+        overdueAmount: trip.stats.overdueAmount,
+        overdueMembers: trip.stats.overdueMembers,
+      },
       rsvpDeadline: trip.rsvpDeadline && toDay(trip.rsvpDeadline),
       note: trip.note ?? "",
       budgetPerPerson,
@@ -413,60 +673,80 @@ export const tripsService = {
     };
   },
 
-  /** Returns the new trip's id. Its amounts are in naira. */
+  /**
+   * Returns the new trip's id. Its amounts are in naira. A draft needs only
+   * its name; a trip that goes live needs a destination and dates too.
+   */
   create: async (input: TripInput, isDraft: boolean): Promise<string> => {
+    const body = Object.fromEntries(
+      Object.entries(toTripBody(input)).filter(([, v]) => v !== null),
+    );
     const trip = await api.post<{ id: string }>("/group-trips", {
-      ...toTripBody(input, { currency: "NGN", cities: [] }),
+      ...body,
+      currency: "NGN",
       isDraft,
     });
     return trip.id;
   },
 
   /**
-   * Saves a trip, and takes it out of draft with `publish`. Only the organizer
-   * can: the body always has money settings co-organizers can't change.
+   * Saves what the form changed, and takes a draft live with `publish` (a 400
+   * until it has a destination and dates). Co-organizers can change anything
+   * but money settings, unless the organizer lets them, and that switch.
    */
-  update: async (
-    tripId: string,
-    input: TripInput,
-    hidden: HiddenSettings,
-    publish: boolean,
-  ) => {
-    await api.patch(tripUrl(tripId), { ...toTripBody(input, hidden), publish });
-  },
-
-  /**
-   * Changes just the standard share. Only the organizer can: the settings that
-   * have to go with it include one co-organizers can't send.
-   */
-  setBudget: async (trip: Trip, budgetPerPerson: number) => {
+  update: async (trip: Trip, input: TripInput, publish: boolean) => {
+    const changes = tripChanges(input, trip);
+    if (!publish && !Object.keys(changes).length) return;
     await api.patch(tripUrl(trip.id), {
-      budgetPerPerson,
-      // The ones the backend would otherwise reset; see toTripBody.
-      cities: trip.cities,
-      currency: trip.currency,
-      acceptedCurrencies: trip.currencies,
-      requireJoinApproval: trip.approveJoinRequests,
-      coOrganizersEditMoney: trip.coOrganizersEditMoney,
-      trustedContacts: trip.trustedContacts,
+      ...changes,
+      ...(publish && { publish: true }),
     });
   },
 
   /**
-   * Emails or texts each person, or notifies them in the app when they have
-   * an account. One channel per request.
+   * Refunds what's left in the wallet in proportion to what each paid,
+   * tells everyone, and closes the trip to changes. Organizer only.
    */
-  invite: (
+  cancel: async (tripId: string, reason?: string) => {
+    await api.post(tripUrl(tripId, "/cancel"), { reason: reason || undefined });
+  },
+
+  /**
+   * For drafts and cancelled trips that never had money or splits: a 409
+   * otherwise. Takes the itinerary and private files with it. Organizer only.
+   */
+  delete: async (tripId: string) => {
+    await api.delete(tripUrl(tripId));
+  },
+
+  /** The person who raised it is told what was decided. */
+  resolveDispute: async (
     tripId: string,
-    { invitees, role, rsvpBy, message }: InviteInput,
-    by: InviteBy,
-  ) =>
+    disputeId: string,
+    status: "resolved" | "dismissed",
+    resolution: string,
+  ) => {
+    await api.patch(
+      tripUrl(tripId, `/disputes/${encodeURIComponent(disputeId)}`),
+      { status: status === "resolved" ? "RESOLVED" : "DISMISSED", resolution },
+    );
+  },
+
+  /**
+   * Emails or texts each person, by whichever they have, or notifies them in
+   * the app when they have an account. People already on the trip are
+   * skipped.
+   */
+  invite: (tripId: string, { invitees, role, rsvpBy, message }: InviteInput) =>
     api.post<InviteResult>(tripUrl(tripId, "/members"), {
-      invitees,
-      channel: by === "phone" ? "SMS" : "EMAIL",
+      invitees: invitees.map((invitee) => ({
+        ...invitee,
+        channel: "phoneNumber" in invitee ? "SMS" : "EMAIL",
+      })),
       // Left out, they're a plain invitee until they answer.
       role: role === "co-organizer" ? "CO_ORGANIZER" : undefined,
-      rsvpBy: rsvpBy ? endOfDay(rsvpBy) : undefined,
+      // A plain day lasts until its end in Nigeria.
+      rsvpBy: rsvpBy || undefined,
       message,
     }),
 
@@ -481,6 +761,7 @@ export const tripsService = {
     });
   },
 
+  /** The organizer can be excused too. */
   setMemberExempt: async (
     tripId: string,
     memberId: string,
@@ -489,7 +770,10 @@ export const tripsService = {
     await api.patch(memberUrl(tripId, memberId), { isExempt });
   },
 
-  /** Fails with a 409 for someone who has already paid in. */
+  /**
+   * Fails with a 409 for someone who has paid in, owes for a split, or is
+   * owed for one they paid. Their documents and files are deleted too.
+   */
   removeMember: async (tripId: string, memberId: string) => {
     await api.delete(memberUrl(tripId, memberId));
   },
@@ -527,8 +811,8 @@ export const tripsService = {
 
   /**
    * Sends a reminder and returns how many people it went to. {first name},
-   * {amount owed}, {due date} and {deadline} in the message are filled in
-   * for each person.
+   * {amount owed} (their share and splits), {due date} (their next unpaid
+   * instalment's) and {deadline} in the message are filled in for each person.
    */
   sendReminder: async (tripId: string, reminder: ReminderInput) => {
     const { sentTo } = await api.post<{ sentTo: number }>(

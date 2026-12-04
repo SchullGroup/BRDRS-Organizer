@@ -37,7 +37,7 @@ const COPY = {
   payment: {
     title: "Send a payment reminder",
     selectAll: "Select everyone who owes",
-    hint: "Each person sees their own amount and a Pay now button",
+    hint: "{amount owed} is each person's own, splits included, and {due date} their next instalment's. They get a Pay now button.",
     repeat: "Keep reminding until paid",
     repeatDetail: (days: string) =>
       `Sends now, then every ${plural(Number(days), "day")} to anyone who still hasn't paid`,
@@ -54,7 +54,7 @@ const COPY = {
 
 function defaultMessage(trip: Trip, kind: ReminderKind) {
   if (kind === "payment") {
-    return `Hi {first name}, you still owe {amount owed} for ${trip.name}. It's due {due date}. Tap Pay now to settle from your BRDRS Wallet or Card.`;
+    return `Hi {first name}, you still owe {amount owed} for ${trip.name}. It's due {due date}. Tap Pay now to settle from your BRDRS Wallet.`;
   }
   return trip.rsvpDeadline
     ? `Hi {first name}, are you coming to ${trip.name}? Please answer the RSVP by {deadline} so we can plan.`

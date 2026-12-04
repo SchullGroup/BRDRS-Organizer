@@ -83,9 +83,11 @@ export const PlanDialog = ({
 /** At most two decimals, as typed: a fixed price shared out may have more. */
 const amountText = (amount: number) => String(Math.round(amount * 100) / 100);
 
-/** Everyone going on the trip is going to it, as far as the count says. */
-const everyoneOn = (trip: Trip, plan: Plan) =>
-  plan.going === goingMembers(trip).length;
+/** Everyone going on the trip is going to it. */
+const everyoneOn = (trip: Trip, plan: Plan) => {
+  const on = new Set(plan.attendees.map((a) => a.id));
+  return goingMembers(trip).every((m) => on.has(m.id));
+};
 
 function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
   const everyone = goingMembers(trip).map((m) => m.id);
@@ -97,11 +99,15 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
       date: plan.date,
       time: plan.time ?? "",
       pricePerPerson: amountText(plan.pricePerPerson),
-      // The backend says how many are going, not who, unless it's everyone.
-      going: all ? "everyone" : "unchanged",
-      memberIds: all ? everyone : [],
+      going: all ? "everyone" : "some",
+      // Only people still going on the trip can be picked.
+      memberIds: plan.attendees
+        .map((a) => a.id)
+        .filter((id) => everyone.includes(id)),
       offering: null,
       holdSpots: false,
+      alreadyBooked: false,
+      bookingRef: "",
       eachPays: plan.eachPays,
     };
   }
@@ -115,6 +121,8 @@ function initialValues(trip: Trip, day: string, plan?: Plan): PlanFormValues {
     memberIds: everyone,
     offering: null,
     holdSpots: true,
+    alreadyBooked: false,
+    bookingRef: "",
     eachPays: false,
   };
 }
@@ -140,12 +148,10 @@ const PlanForm = ({
   const going = goingMembers(trip);
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const people =
-    values.going === "unchanged" && plan
-      ? plan.going
-      : values.going === "everyone"
-        ? going.length
-        : values.memberIds.length;
+    values.going === "everyone" ? going.length : values.memberIds.length;
   const { offering } = values;
+  // Booked and paid elsewhere: nothing is held, approved or charged.
+  const bookedElsewhere = !plan && !offering && values.alreadyBooked;
   const price = parseAmount(values.pricePerPerson);
   // A fixed price, like a room's, is the same however many go.
   const total =
@@ -158,6 +164,7 @@ const PlanForm = ({
   const supplier = offering?.supplier ?? plan?.supplier;
   // Only co-organizers need approval, for plans that cost more in all.
   const overLimit =
+    !bookedElsewhere &&
     trip.myRole !== "organizer" &&
     !!trip.approvalThreshold &&
     total !== null &&
@@ -327,13 +334,15 @@ const PlanForm = ({
         onMembers={(ids) => setValue("memberIds", ids)}
       />
 
-      <HowItsPaid
-        trip={trip}
-        total={total}
-        people={people}
-        eachPays={values.eachPays}
-        onChange={(each) => setValue("eachPays", each)}
-      />
+      {!bookedElsewhere && (
+        <HowItsPaid
+          trip={trip}
+          total={total}
+          people={people}
+          eachPays={values.eachPays}
+          onChange={(each) => setValue("eachPays", each)}
+        />
+      )}
 
       {offering ? (
         <div className="rounded-xl border border-slate-200 p-4">
@@ -350,14 +359,36 @@ const PlanForm = ({
         </div>
       ) : (
         !plan && (
-          // The backend can't add a plan as locked without charging for it.
-          <div className="rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4">
             <ToggleRow
               label="Already booked"
-              description="Coming soon. For now it's added as held: nothing is charged until you lock it, then the group wallet pays."
-              checked={false}
-              disabled
+              description={
+                values.alreadyBooked
+                  ? "It goes on the itinerary as locked. Nothing is held, approved or charged to the group wallet."
+                  : "It's added as held: nothing is charged until you lock it."
+              }
+              checked={values.alreadyBooked}
+              onChange={(on) => setValue("alreadyBooked", on)}
             />
+            {values.alreadyBooked && (
+              <Field
+                label="Booking reference"
+                hint="Optional"
+                error={errors.bookingRef}
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    data-field="bookingRef"
+                    maxLength={60}
+                    autoComplete="off"
+                    value={values.bookingRef}
+                    onChange={(e) => setValue("bookingRef", e.target.value)}
+                    className={inputClass}
+                  />
+                )}
+              </Field>
+            )}
           </div>
         )
       )}
@@ -461,20 +492,14 @@ const WhosGoing = ({
   onMembers: (ids: string[]) => void;
 }) => {
   const going = goingMembers(trip);
-  // Who's on it now is only known when it's everyone.
-  const unknown = !!plan && !everyoneOn(trip, plan);
   const options: { value: PlanGoing; label: string }[] = [
-    ...(unknown
-      ? [
-          {
-            value: "unchanged" as const,
-            label: `As it is (${plan.going} of ${going.length})`,
-          },
-        ]
-      : []),
     { value: "everyone", label: `Everyone going (${going.length})` },
     { value: "some", label: "Only some people" },
   ];
+  // People on it who have since stopped going on the trip.
+  const left = plan
+    ? plan.attendees.filter((a) => !going.some((m) => m.id === a.id))
+    : [];
   return (
     <fieldset
       aria-describedby={error ? "plan-going-error" : undefined}
@@ -488,10 +513,11 @@ const WhosGoing = ({
         onChange={onGoing}
         className="self-start"
       />
-      {unknown && choice === "some" && (
+      {left.length > 0 && (
         <p className="text-xs text-slate-500">
-          BRDRS shows how many are going, not who, so tick everyone who's going
-          to it.
+          {left.map((a) => a.name).join(", ")}{" "}
+          {left.length === 1 ? "is" : "are"} on it but no longer going on the
+          trip.
         </p>
       )}
       {choice === "some" &&

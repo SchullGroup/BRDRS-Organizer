@@ -49,7 +49,9 @@ export const OfferingSearch = ({
 }: OfferingSearchProps) => {
   const id = useId();
   const [query, setQuery] = useState("");
-  const [everywhere, setEverywhere] = useState(false);
+  const [anywhere, setEverywhere] = useState(false);
+  // A draft can have no destination yet, so there's nowhere to search near.
+  const everywhere = anywhere || !trip.destination;
   const day = date ? tripDays(trip).indexOf(date) + 1 : 0;
   const { offerings, error, loading, retry } = useBrdrsSearch(trip.id, {
     query,
@@ -168,7 +170,8 @@ export const OfferingSearch = ({
             Try again
           </button>
         ) : (
-          offerings && (
+          offerings &&
+          trip.destination && (
             <button
               type="button"
               onClick={() => setEverywhere((on) => !on)}

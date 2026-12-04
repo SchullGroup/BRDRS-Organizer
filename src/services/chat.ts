@@ -24,9 +24,24 @@ interface BackendMessage {
 
 interface BackendChat {
   muted: boolean;
+  unread: number;
   pinned: BackendMessage | null;
   messages: BackendMessage[];
   nextBefore: string | null;
+}
+
+/** What changed since `after`, from the live updates call. */
+interface BackendChatUpdates {
+  /** New ones only, oldest first. */
+  messages: BackendMessage[];
+  deletedIds: string[];
+  pinned: BackendMessage | null;
+  pinnedCount: number;
+  unread: number;
+  /** More new messages are waiting: ask again straight away. */
+  hasMore: boolean;
+  /** Send back as `after` next time. */
+  serverTime: string;
 }
 
 interface BackendShared {
@@ -72,8 +87,10 @@ function toMessage(message: BackendMessage): ChatMessage {
       attachment: {
         kind: "file",
         name: text(meta.name) || "File",
-        url: text(meta.url),
+        // A private file's link lasts about 5 minutes: reload for a new one.
+        url: text(meta.url) || null,
         sizeKb: size ? Math.max(1, Math.round(size / 1024)) : undefined,
+        isPrivate: meta.isPrivate === true,
       },
     };
   }
@@ -117,6 +134,33 @@ export const chatService = {
       files: shared.files,
       locations: shared.locations,
       outgoing: [],
+      unread: chat.unread ?? 0,
+    };
+  },
+
+  /**
+   * What changed since `after`: new messages (oldest first), deleted ones,
+   * the pinned message and the unread count. With `wait`, the request stays
+   * open up to that many seconds (25 at most) until something changes. Ask
+   * again with the returned `serverTime`, straight away if `hasMore`.
+   */
+  updates: async (
+    tripId: string,
+    after: string,
+    wait: number,
+    signal?: AbortSignal,
+  ) => {
+    const update = await api.get<BackendChatUpdates>(chatUrl(tripId), {
+      query: { after, wait },
+      signal,
+    });
+    return {
+      messages: update.messages.map(toMessage),
+      deletedIds: update.deletedIds,
+      pinned: update.pinned ? toMessage(update.pinned) : null,
+      unread: update.unread,
+      hasMore: update.hasMore,
+      serverTime: update.serverTime,
     };
   },
 
@@ -126,6 +170,20 @@ export const chatService = {
       query: { before },
     });
     return { messages: page(chat), earlierBefore: chat.nextBefore };
+  },
+
+  /**
+   * A fresh link to a private file shared in the chat: links only last a few
+   * minutes, so it's fetched again with the message. Null if it can't be made.
+   */
+  fileLink: async (tripId: string, message: { id: string; at: string }) => {
+    // The page of messages up to and including this one.
+    const before = new Date(Date.parse(message.at) + 1).toISOString();
+    const chat = await api.get<BackendChat>(chatUrl(tripId), {
+      query: { before, limit: 5 },
+    });
+    const found = page(chat).find((m) => m.id === message.id);
+    return found?.attachment?.kind === "file" ? found.attachment.url : null;
   },
 
   /** Messages whose text has `query` in it, the latest 100. */
@@ -142,6 +200,21 @@ export const chatService = {
       await api.post<BackendMessage>(chatUrl(tripId, "/messages"), {
         type: "TEXT",
         body,
+      }),
+    ),
+
+  /**
+   * Shares a file uploaded privately. Its key can't have been used anywhere
+   * else: upload the file again for each place it goes.
+   */
+  sendFile: async (
+    tripId: string,
+    file: { objectKey: string; name: string; mimeType?: string; size: number },
+  ) =>
+    toMessage(
+      await api.post<BackendMessage>(chatUrl(tripId, "/messages"), {
+        type: "FILE",
+        file,
       }),
     ),
 

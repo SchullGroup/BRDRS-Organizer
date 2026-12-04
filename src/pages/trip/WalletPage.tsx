@@ -30,7 +30,6 @@ import {
   memberShare,
   tripStats,
 } from "@/lib/trip-stats";
-import { ApiError } from "@/services/api/client";
 import type { AuthUser } from "@/services/session";
 import { useAuth } from "@/stores/auth-context";
 import { useTrips } from "@/stores/trips-context";
@@ -47,7 +46,6 @@ import {
 import {
   initialValues,
   sameValues,
-  savedWallet,
   type SetupStart,
 } from "./wallet/wallet-form";
 import { WalletSetupDialog } from "./wallet/WalletSetupDialog";
@@ -81,9 +79,11 @@ function walletStats(trip: Trip): Stat[] {
     {
       label: "Target",
       value: trip.wallet ? money(stats.target) : "Not set",
+      // The backend's target leaves out people who declined or are excused.
       hint: trip.wallet
         ? plural(
-            trip.members.filter((m) => !m.exempt).length,
+            trip.members.filter((m) => !m.exempt && m.rsvp !== "declined")
+              .length,
             "person",
             "people",
           )
@@ -177,7 +177,7 @@ const WalletForm = ({
   notice: string;
   onSaved: (notice: string) => void;
 }) => {
-  const { saveWallet, pauseAutoCharge } = useTrips();
+  const { saveWallet, updateWallet } = useTrips();
   const { pending, error, run } = useAction();
   const pausing = useAction();
   const [pauseNotice, setPauseNotice] = useState("");
@@ -202,16 +202,7 @@ const WalletForm = ({
   const togglePause = async () => {
     setPauseNotice("");
     const done = await pausing.run(
-      async () => {
-        const saved = savedWallet(trip);
-        if ("problem" in saved) {
-          throw new ApiError(
-            `Fix the wallet and save it first. ${saved.problem}`,
-            400,
-          );
-        }
-        await pauseAutoCharge(trip, saved.input, !paused);
-      },
+      () => updateWallet(trip, { autoChargePaused: !paused }),
       `We couldn't ${paused ? "resume" : "pause"} auto-charge. Try again.`,
     );
     if (done) {

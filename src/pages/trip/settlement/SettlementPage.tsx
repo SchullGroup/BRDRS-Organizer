@@ -394,15 +394,15 @@ const DEBT_REASON: Record<Debt["reason"], string> = {
 
 function owesRows({ trip, settlement }: SettlementProps): Row[] {
   const money = (amount: number) => formatMoney(amount, trip.currency);
-  const rows = openDebts(trip, settlement).map((debt, i): Row => ({
-    key: `debt-${i}`,
+  const rows = openDebts(settlement).map((debt, i): Row => ({
+    key: `debt-${debt.fromId}-${debt.toId ?? "wallet"}-${i}`,
     from: shortName(debt.from),
     to: shortName(debt.to),
     amount: money(debt.amount),
     forText: DEBT_REASON[debt.reason],
     status: { label: "Open", tone: "warning" },
   }));
-  const { amount, perMember, recipients, choice } = settlement.leftover;
+  const { amount, recipients, choice } = settlement.leftover;
   if (choice === "keep") {
     rows.push({
       key: "leftover",
@@ -426,8 +426,8 @@ function owesRows({ trip, settlement }: SettlementProps): Row[] {
       key: "leftover",
       from: "Wallet",
       to: "Everyone who paid in",
-      amount: `${money(perMember)} × ${recipients}`,
-      forText: "Leftover refund",
+      amount: money(amount),
+      forText: `Leftover refund to ${plural(recipients, "person", "people")}, in proportion to what each paid in`,
       status: { label: "Refund", tone: "info" },
     });
   }
@@ -517,7 +517,7 @@ const WhoOwesWhom = ({ trip, settlement }: SettlementProps) => {
 
 const LeftoverCard = ({ trip, settlement }: SettlementProps) => {
   const money = (amount: number) => formatMoney(amount, trip.currency);
-  const { amount, perMember, recipients, choice } = settlement.leftover;
+  const { amount, recipients, choice, refundPreview } = settlement.leftover;
 
   if (choice === "keep") {
     return (
@@ -534,10 +534,11 @@ const LeftoverCard = ({ trip, settlement }: SettlementProps) => {
       <SectionCard title={`Leftover refunded · ${money(trip.walletRefunded)}`}>
         <p className="text-sm text-slate-500">
           {trip.walletRefunded > 0
-            ? "Sent to the BRDRS Wallets of people who paid in."
+            ? "Sent to the BRDRS Wallets of people who paid in, in proportion to what each paid."
             : "There was nothing to refund."}
         </p>
-        {/* A few cents are always left over from dividing it evenly. */}
+        <RefundList trip={trip} refunds={settlement.refunds} />
+        {/* A few cents can be left over from dividing it up. */}
         {amount >= 1 && (
           <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
             {money(amount)} is still in the wallet because it couldn't be
@@ -565,7 +566,7 @@ const LeftoverCard = ({ trip, settlement }: SettlementProps) => {
           value="refund"
           checked
           onChange={() => {}}
-          label={`Refund evenly · ${money(perMember)} each`}
+          label="Refund in proportion to what each paid in"
           description={`To the BRDRS ${recipients === 1 ? "Wallet" : "Wallets"} of ${plural(recipients, "person", "people")} who paid in`}
         />
         {/* The backend can close this way, but nothing can use the money
@@ -580,7 +581,39 @@ const LeftoverCard = ({ trip, settlement }: SettlementProps) => {
           description="Coming soon: stays in a squad wallet you can reuse"
         />
       </fieldset>
+      <RefundList trip={trip} refunds={refundPreview} />
     </SectionCard>
+  );
+};
+
+/** Who gets what back, largest first. */
+const RefundList = ({
+  trip,
+  refunds,
+}: {
+  trip: Trip;
+  refunds: Settlement["refunds"];
+}) => {
+  const shown = refunds
+    .filter((refund) => refund.amount > 0)
+    .toSorted((a, b) => b.amount - a.amount);
+  if (!shown.length) return null;
+  return (
+    <ul className="mt-4 flex flex-col gap-2 border-t border-slate-200 pt-3.5 text-sm">
+      {shown.map((refund, i) => (
+        <li
+          key={refund.memberId ?? `refund-${i}`}
+          className="flex justify-between gap-3"
+        >
+          <span className="truncate text-slate-600">
+            {refund.name ? shortName(refund.name) : "Someone who left"}
+          </span>
+          <span className="tabular-nums text-slate-900">
+            {formatMoney(refund.amount, trip.currency)}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 };
 
@@ -631,7 +664,7 @@ const CLOSE_STEPS = [
   },
   {
     title: "Leftover money is refunded",
-    text: "Evenly, to the BRDRS Wallets of people who paid in",
+    text: "To the BRDRS Wallets of people who paid in, in proportion to what each paid",
   },
   {
     title: "Everyone is told it's settled",

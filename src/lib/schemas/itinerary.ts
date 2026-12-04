@@ -36,25 +36,26 @@ export interface PlanInput {
   pricePerPerson: number;
   /** Booked on BRDRS, rather than typed in. */
   offering?: OfferingRef;
-  /** Hold it with the supplier for 48 hours. */
+  /** Hold it with the supplier for 48 hours; BRDRS offerings only. */
   holdSpots: boolean;
+  /**
+   * Booked and paid outside BRDRS: it goes on locked, and nothing is held,
+   * approved or charged. Typed-in plans only.
+   */
+  alreadyBooked: boolean;
+  /** The booking's reference, for a plan booked elsewhere. */
+  bookingRef?: string;
   /**
    * Locking it shares the cost between the people going, through the
    * ledger, instead of the group wallet paying.
    */
   eachPays: boolean;
-  /**
-   * Only these people; null for everyone going. Left out when editing
-   * leaves who's going as it is.
-   */
-  memberIds?: string[] | null;
+  /** Only these people; null for everyone going. */
+  memberIds: string[] | null;
 }
 
-/**
- * Who's going: everyone going on the trip, only some of them, or, when
- * editing, whoever it is now. The backend says how many, not who.
- */
-export type PlanGoing = "everyone" | "some" | "unchanged";
+/** Who's going: everyone going on the trip, or only some of them. */
+export type PlanGoing = "everyone" | "some";
 
 export interface PlanFormValues {
   title: string;
@@ -71,6 +72,8 @@ export interface PlanFormValues {
   /** Picked from BRDRS; its price and kind come with it. */
   offering: BrdrsOffering | null;
   holdSpots: boolean;
+  alreadyBooked: boolean;
+  bookingRef: string;
   /** How it's paid: each person, or the group wallet. */
   eachPays: boolean;
 }
@@ -107,10 +110,12 @@ export const planSchema = (trip: Trip) =>
         .min(1, "Enter the price per person, or 0 if it's free")
         .transform(parseAmount)
         .pipe(z.number({ error: "Enter numbers only" }).min(0)),
-      going: z.enum(["everyone", "some", "unchanged"]),
+      going: z.enum(["everyone", "some"]),
       memberIds: z.array(z.string()),
       offering: z.custom<BrdrsOffering | null>(),
       holdSpots: z.boolean(),
+      alreadyBooked: z.boolean(),
+      bookingRef: z.string().trim().max(60, "Keep it under 60 characters"),
       eachPays: z.boolean(),
     })
     .transform((values, ctx): PlanInput => {
@@ -118,7 +123,7 @@ export const planSchema = (trip: Trip) =>
         values.going === "everyone"
           ? goingMembers(trip).length
           : values.memberIds.length;
-      if (values.going !== "unchanged" && !going) {
+      if (!going) {
         ctx.addIssue({
           code: "custom",
           path: ["memberIds"],
@@ -143,13 +148,13 @@ export const planSchema = (trip: Trip) =>
             }
           : undefined,
         holdSpots: !!values.offering && values.holdSpots,
+        alreadyBooked: !values.offering && values.alreadyBooked,
+        bookingRef:
+          !values.offering && values.alreadyBooked
+            ? values.bookingRef || undefined
+            : undefined,
         eachPays: values.eachPays,
-        memberIds:
-          values.going === "unchanged"
-            ? undefined
-            : values.going === "everyone"
-              ? null
-              : values.memberIds,
+        memberIds: values.going === "everyone" ? null : values.memberIds,
       };
     });
 
@@ -178,20 +183,26 @@ export interface PollFormValues {
   addWinner: boolean;
   /** Places only. */
   category: PlanCategory;
-  /** The day whose plan it decides, YYYY-MM-DD. */
+  /** The day whose plan it decides, YYYY-MM-DD; not for dates polls. */
   date: string;
   /** Places only. */
   time: string;
   closesOn: string;
 }
 
+/** Dates polls decide when, not what, so they put no plan on the itinerary. */
+export const pollAddsPlan = (kind: PollKind) => kind !== "dates";
+
 /** What Start a poll saves. */
 export interface PollInput {
   question: string;
   kind: PollKind;
-  /** YYYY-MM-DD, and which day of the trip that is, from 1. */
-  date: string;
-  day: number;
+  /**
+   * YYYY-MM-DD, and which day of the trip that is, from 1. Without them it
+   * puts no plan on the itinerary.
+   */
+  date?: string;
+  day?: number;
   /** When the winning place is; others have none. */
   time?: string;
   category: PlanCategory;
@@ -254,9 +265,13 @@ export const pollSchema = (trip: Trip) =>
         issue("options", "Enter prices in numbers only");
       }
 
-      // Every poll holds a place on the itinerary, which the winner fills.
-      const date = values.date;
-      if (!days.includes(date)) issue("date", "Choose a day of the trip");
+      // Polls that add a plan hold its place on the itinerary, which the
+      // winner fills.
+      const addsPlan = pollAddsPlan(values.kind);
+      const date = addsPlan ? values.date : undefined;
+      if (addsPlan && !days.includes(values.date)) {
+        issue("date", "Choose a day of the trip");
+      }
       if (places && !TIME.test(values.time)) issue("time", "Choose a time");
 
       const today = toISODate(startOfToday());
@@ -273,7 +288,7 @@ export const pollSchema = (trip: Trip) =>
         question: values.question,
         kind: values.kind,
         date,
-        day: days.indexOf(date) + 1,
+        day: date ? days.indexOf(date) + 1 : undefined,
         time: places ? values.time : undefined,
         category: places ? values.category : "Other",
         closesOn: values.closesOn,
