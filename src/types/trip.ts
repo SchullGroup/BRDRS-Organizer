@@ -24,8 +24,16 @@ export interface Member {
   paid: number;
   /** Excused from paying a share. */
   exempt?: boolean;
-  /** What this member pays, when it isn't the trip's budgetPerPerson. */
+  /**
+   * Their agreed share, when it isn't the trip's budgetPerPerson. Their room
+   * is on top of it.
+   */
   share?: number;
+  /** Their part of their room's cost, added to what they pay; 0 without one. */
+  roomShare: number;
+  /** Their own RSVP date, YYYY-MM-DD; null when the trip's deadline applies. */
+  rsvpBy: string | null;
+  /** The last time they did anything on the trip. */
   lastActiveAt: string | null;
   /** They've joined with a BRDRS account, so they can be notified. */
   hasAccount: boolean;
@@ -40,11 +48,32 @@ export interface JoinRequest {
   requestedAt: string;
 }
 
+export type ReadinessArea =
+  | "wallet"
+  | "rsvps"
+  | "payments"
+  | "documents"
+  | "rooms"
+  | "plans"
+  | "requests"
+  | "disputes";
+
+/** One area of the trip, and whether it's on track, from the backend. */
 export interface ReadinessItem {
-  id: string;
+  id: ReadinessArea;
   label: string;
   detail: string;
   state: "done" | "attention" | "blocked";
+  /** Path relative to the trip, to fix it; null when nothing needs doing. */
+  to: string | null;
+}
+
+export interface Readiness {
+  /** Every area is on track. */
+  ready: boolean;
+  items: ReadinessItem[];
+  /** Just what needs doing, failures first. */
+  actions: ReadinessItem[];
 }
 
 export interface Installment {
@@ -65,19 +94,36 @@ export interface ActionItem {
   to: string;
 }
 
+/** Something that happened on the trip, from the backend's feed. */
 export interface ActivityItem {
   id: string;
-  actor: string;
+  /** Like "PAYMENT", "SPLIT" or "MEMBER_ADDED". */
+  type: string;
   text: string;
   at: string;
+}
+
+/** A payment dispute a member raised. */
+export interface Dispute {
+  id: string;
+  title: string;
+  description: string | null;
+  amount: number | null;
+  status: "open" | "resolved" | "dismissed";
+  /** What the organizer said when closing it. */
+  resolution: string | null;
+  raisedBy: string;
+  raisedAt: string;
+  resolvedAt: string | null;
 }
 
 /** What every view of a trip has, from list cards to full pages. */
 export interface TripBasics {
   id: string;
   name: string;
-  destination: string;
-  /** ISO dates, YYYY-MM-DD. */
+  /** Null on a draft that doesn't have one yet. */
+  destination: string | null;
+  /** ISO dates, YYYY-MM-DD; null on a draft without them. */
   startDate: string | null;
   endDate: string | null;
   status: TripStatus;
@@ -94,6 +140,14 @@ export interface TripSummary extends TripBasics {
   target: number;
 }
 
+/** Money collected across trips in one currency. */
+export interface CurrencyTotal {
+  currency: Currency;
+  collected: number;
+  target: number;
+  percentOfTarget: number;
+}
+
 /** Totals across every trip you organize. */
 export interface TripsStats {
   upcomingTrips: number;
@@ -101,6 +155,21 @@ export interface TripsStats {
   travelersInvited: number;
   travelersInvitedThisWeek: number;
   joinRequests: number;
+  /** Money is never added across currencies: one total each. */
+  byCurrency: CurrencyTotal[];
+}
+
+/** The backend's figures for a trip, leaving out people who declined. */
+export interface TripFigures {
+  collected: number;
+  /** Everyone's share except people who declined or are excused. */
+  target: number;
+  collectedPercent: number;
+  /** People who've paid their whole share. */
+  fullyPaid: number;
+  /** Due by instalment dates that have passed, and not paid. */
+  overdueAmount: number;
+  overdueMembers: number;
 }
 
 /**
@@ -111,6 +180,7 @@ export interface TripsStats {
 export interface Trip extends TripBasics {
   /** Your role on it. */
   myRole: ManagerRole;
+  figures: TripFigures;
   rsvpDeadline: string | null;
   note: string;
   /** 0 when there's no budget yet. */
@@ -172,7 +242,13 @@ export interface Trip extends TripBasics {
   checklist: ChecklistItem[];
   /** Null until the settlement page has loaded it. */
   settlement: Settlement | null;
+  /** Newest first. */
   activity: ActivityItem[];
+  readiness: Readiness | null;
+  /** Newest first. */
+  disputes: Dispute[];
+  /** Reminders sent, and document requests; newest first. */
+  reminders: SentReminder[];
 }
 
 /** The parts of a trip about its group wallet, splits and balances. */
@@ -206,12 +282,34 @@ export type TripItineraryPart = Pick<
   "plans" | "polls" | "itineraryImport" | "soloBookings"
 >;
 
-export type TripLocalPart = Pick<
+/** What the overview shows besides the trip itself. */
+export type TripOverviewPart = Pick<
   Trip,
-  "chat" | "docRequests" | "settlement" | "activity"
+  "activity" | "readiness" | "disputes" | "reminders" | "docRequests"
 >;
 
+export type TripLocalPart = Pick<Trip, "chat" | "settlement">;
+
 export type TripRemotePart = Omit<Trip, keyof TripLocalPart>;
+
+/** A reminder or document request someone sent. */
+export interface SentReminder {
+  id: string;
+  kind: "payment" | "rsvp" | "documents";
+  message: string;
+  channels: ReminderChannel[];
+  memberIds: string[];
+  /** For document requests: what was asked for. */
+  docTypes: string[];
+  /** Sends again this often; null when it went once. */
+  repeatEveryDays: number | null;
+  /** The last day it repeats, YYYY-MM-DD; a document request's upload-by. */
+  stopOn: string | null;
+  /** It stopped repeating: everyone answered, paid or uploaded. */
+  stopped: boolean;
+  lastSentAt: string | null;
+  sentAt: string;
+}
 
 /**
  * "same": everyone pays budgetPerPerson. "custom": each member pays their
@@ -240,6 +338,10 @@ export interface SplitShare {
   amount: number;
   /** Paid back to whoever paid, or covered by the wallet. */
   settled: boolean;
+  /** Marked as paid by hand, so it can be undone; not paid in the app. */
+  confirmedManually: boolean;
+  /** When they were last nudged to pay it. */
+  lastNudgedAt: string | null;
 }
 
 export interface Split {
@@ -276,6 +378,8 @@ export interface MemberBalance {
   /** Below zero when they owe. */
   balance: number;
   nextDue: NextDue;
+  /** When an organizer last nudged them to pay. */
+  lastNudgedAt: string | null;
 }
 
 export type NextDue =
@@ -331,11 +435,19 @@ export interface TripDocument {
   docType: string;
   /** The name of who uploaded it; null if they've left. */
   uploadedBy: string | null;
+  /** Whose document it is, which can be someone other than the uploader. */
+  ownerId: string | null;
+  /** Null when they've left or declined. */
+  ownerName: string | null;
+  /** In bytes; null for documents added before sizes were saved. */
+  fileSize: number | null;
   /** The day it was added, YYYY-MM-DD. */
   addedAt: string;
   visibleTo: DocVisibility;
   /** A member reported it, and that hasn't been reviewed yet. */
   reported: boolean;
+  /** Why, and who said so, when it's reported. */
+  report: { reason: string | null; by: string | null } | null;
 }
 
 export interface DocSettings {
@@ -345,6 +457,8 @@ export interface DocSettings {
   defaultVisibility: DocVisibility;
   /** Types of document every member must upload, like "PASSPORT". */
   required: string[];
+  /** More types only organizers see, besides passports and visas. */
+  sensitive: string[];
 }
 
 /** Who has uploaded a required document, of everyone who hasn't declined. */
@@ -366,7 +480,16 @@ export interface ChecklistItem {
   text: string;
   /** Who's bringing it; without one, anyone can tick it off. */
   assigneeId?: string;
+  /** For everyone going, it's done once they all have. */
   done: boolean;
+  /** Each person ticks it for themselves, like "Sunscreen". */
+  everyone: {
+    doneByMe: boolean;
+    /** Members who've ticked it. */
+    doneBy: { id: string; name: string }[];
+    /** Everyone who hasn't declined. */
+    outOf: number;
+  } | null;
 }
 
 /** A list from BRDRS that can be added to a trip's checklist. */
@@ -383,12 +506,21 @@ export interface ChecklistTemplate {
 export type LeftoverChoice = "refund" | "keep";
 
 export interface Debt {
-  /** Names: the backend doesn't say which members they are. */
+  fromId: string;
   from: string;
+  /** Null when it's owed to the group wallet. */
+  toId: string | null;
   to: string;
   amount: number;
   /** Splits between the two of them, or the rest of their wallet share. */
   reason: "splits" | "share";
+}
+
+/** Money paid back to someone, or what they'd get back. */
+export interface Refund {
+  memberId: string | null;
+  name: string | null;
+  amount: number;
 }
 
 /** The backend's figures for closing a trip. */
@@ -402,12 +534,17 @@ export interface Settlement {
   leftover: {
     /** What's still in the wallet. */
     amount: number;
-    /** What each person who paid in gets back. */
-    perMember: number;
+    /**
+     * What each person who paid in would get back: in proportion to what
+     * they paid, never more.
+     */
+    refundPreview: Refund[];
     recipients: number;
     /** What happened to it; null until the trip is closed. */
     choice: LeftoverChoice | null;
   };
+  /** What was paid back when the trip closed, oldest first. */
+  refunds: Refund[];
   totals: {
     spent: number;
     perPerson: number;
@@ -429,7 +566,17 @@ export interface LedgerSettings {
 export type AnnouncementAudience = "everyone" | "going" | "unpaid";
 
 export type ChatAttachment =
-  | { kind: "file"; name: string; url: string; sizeKb?: number }
+  | {
+      kind: "file";
+      name: string;
+      /**
+       * A private file's link works for about 5 minutes after the messages
+       * load; null when it couldn't be made.
+       */
+      url: string | null;
+      sizeKb?: number;
+      isPrivate: boolean;
+    }
   | { kind: "location"; name: string; address: string };
 
 export interface ChatMessage {
@@ -466,6 +613,8 @@ export interface TripChat {
   locations: number;
   /** Messages you sent that aren't saved yet, oldest first. */
   outgoing: OutgoingMessage[];
+  /** Messages from others you haven't read. */
+  unread: number;
 }
 
 /** Shown in the chat straight away, before the backend has saved it. */
@@ -473,6 +622,8 @@ export interface OutgoingMessage {
   /** Only known in this browser. */
   localId: string;
   text: string;
+  /** A file being sent instead of text. */
+  file?: { name: string; sizeKb: number };
   at: string;
   /** It didn't send; you can send it again or remove it. */
   failed: boolean;
@@ -525,6 +676,10 @@ export interface Plan {
   total: number;
   /** How many members are booked in. */
   going: number;
+  /** Who's going to it. */
+  attendees: { id: string; name: string }[];
+  /** Booked and paid outside BRDRS, so locking it charged nothing. */
+  bookedElsewhere: boolean;
   bookingRef?: string;
   status: PlanStatus;
   pollId?: string;
@@ -589,8 +744,10 @@ export interface Poll {
   id: string;
   question: string;
   kind: PollKind;
-  /** The day of the trip whose plan it decides. */
+  /** The day of the trip whose plan it decides; none when it adds no plan. */
   date?: string;
+  /** Its winner becomes a plan on the itinerary. Dates polls don't. */
+  addsPlan: boolean;
   /** Who started it. */
   createdBy: string;
   status: "open" | "closed";

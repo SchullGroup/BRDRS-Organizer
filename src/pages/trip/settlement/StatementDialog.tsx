@@ -2,7 +2,7 @@ import { ReceiptText } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
 import { firstName, formatMoney, formatSignedMoney } from "@/lib/format";
 import { memberBalance, openPaybacks } from "@/lib/ledger";
-import { isClosed } from "@/lib/settlement";
+import { isClosed, refundPreviewFor, refundedTo } from "@/lib/settlement";
 import { cn } from "@/lib/utils";
 import type { Settlement, Trip } from "@/types/trip";
 
@@ -61,18 +61,18 @@ export const StatementDialog = ({
               <th scope="col" className={headCell}>
                 Splits
               </th>
-              {/* Who was refunded what isn't kept once the trip is closed. */}
-              {!closed && (
-                <th scope="col" className={headCell}>
-                  Refund
-                </th>
-              )}
+              <th scope="col" className={headCell}>
+                {closed ? "Refunded" : "Refund"}
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {people.map((member) => {
               const balance = memberBalance(trip, member);
               const splits = balance.owedToThem - balance.splitOwed;
+              const refund = closed
+                ? refundedTo(settlement, member.id)
+                : refundPreviewFor(settlement, member.id);
               return (
                 <tr key={member.id}>
                   <td className="px-3 py-3 text-sm text-slate-900">
@@ -96,13 +96,9 @@ export const StatementDialog = ({
                   >
                     {splits ? formatSignedMoney(splits, trip.currency) : "—"}
                   </td>
-                  {!closed && (
-                    <td className={cn(cell, "font-semibold text-slate-900")}>
-                      {member.paid > 0 && settlement.leftover.perMember > 0
-                        ? money(settlement.leftover.perMember)
-                        : "—"}
-                    </td>
-                  )}
+                  <td className={cn(cell, "font-semibold text-slate-900")}>
+                    {refund > 0 ? money(refund) : "—"}
+                  </td>
                 </tr>
               );
             })}

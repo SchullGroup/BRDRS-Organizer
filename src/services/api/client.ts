@@ -2,7 +2,7 @@
  * Calls BRDRS-BACKEND. Every response comes wrapped as
  *
  *   success: { success: true, message, data? }
- *   failure: { success: false, message, errors? }
+ *   failure: { success: false, message, errors?, code? }
  *
  * where `errors` (Zod validation, status 400) are "<dotted.path>: <message>"
  * strings. Requests carry the session's access token; a 401 refreshes the
@@ -26,16 +26,20 @@ export class ApiError extends Error {
   /** HTTP status, or 0 when the server couldn't be reached. */
   readonly status: number;
   readonly fieldErrors: ApiFieldError[];
+  /** What went wrong, for code to check, like "EMAIL_NOT_VERIFIED". */
+  readonly code: string | null;
 
   constructor(
     message: string,
     status: number,
     fieldErrors: ApiFieldError[] = [],
+    code: string | null = null,
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = code;
   }
 
   get isNetworkError() {
@@ -78,6 +82,7 @@ export interface ApiEnvelope<T> {
 interface ErrorBody {
   message?: unknown;
   errors?: unknown;
+  code?: unknown;
 }
 
 function buildUrl(path: string, query?: RequestOptions["query"]) {
@@ -120,7 +125,8 @@ async function toApiError(response: Response) {
         .filter((entry): entry is string => typeof entry === "string")
         .map(parseFieldError)
     : [];
-  return new ApiError(message, response.status, fieldErrors);
+  const code = typeof body?.code === "string" ? body.code : null;
+  return new ApiError(message, response.status, fieldErrors, code);
 }
 
 async function send(

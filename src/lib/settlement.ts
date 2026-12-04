@@ -4,31 +4,35 @@ import { tripPhase } from "./trip-stats";
 
 export const isClosed = (trip: Trip) => !!trip.settledAt;
 
-/** Settlement opens once the trip has ended. */
+/** Settlement opens once the trip has ended. Drafts and cancelled trips can't be closed. */
 export const canSettle = (trip: Trip) =>
-  isClosed(trip) || (trip.status !== "draft" && tripPhase(trip) === "past");
+  isClosed(trip) ||
+  (trip.status !== "draft" &&
+    trip.status !== "cancelled" &&
+    tripPhase(trip) === "past");
 
 /** Only the organizer can close a trip. */
 export const canClose = (trip: Trip) => trip.myRole === "organizer";
 
 /**
- * Who owes whom. The backend also lists the shares of people who aren't
- * going; they don't owe anything, so those are left out.
+ * Who owes whom. People who declined owe nothing, and unpaid shares are owed
+ * to the group wallet, not a person.
  */
-export function openDebts(trip: Trip, settlement: Settlement): Debt[] {
-  const going = new Set(
-    trip.members.filter((m) => m.rsvp === "going").map((m) => m.name),
-  );
-  return settlement.debts.filter(
-    (debt) => debt.reason !== "share" || going.has(debt.from),
-  );
-}
+export const openDebts = (settlement: Settlement): Debt[] => settlement.debts;
 
-/**
- * The leftover is split evenly between everyone who paid in, so someone who
- * paid little can get back more than they put in.
- */
-export const overRefunded = (trip: Trip, settlement: Settlement) =>
-  trip.members.filter(
-    (m) => m.paid > 0 && m.paid < settlement.leftover.perMember,
+/** Debts that involve this member, either way. */
+export const debtsOf = (settlement: Settlement, memberId: string) =>
+  settlement.debts.filter(
+    (debt) => debt.fromId === memberId || debt.toId === memberId,
   );
+
+/** What a member got back when the trip closed. */
+export const refundedTo = (settlement: Settlement, memberId: string) =>
+  settlement.refunds
+    .filter((refund) => refund.memberId === memberId)
+    .reduce((sum, refund) => sum + refund.amount, 0);
+
+/** What a member would get back if the trip closed now. */
+export const refundPreviewFor = (settlement: Settlement, memberId: string) =>
+  settlement.leftover.refundPreview.find((r) => r.memberId === memberId)
+    ?.amount ?? 0;

@@ -44,7 +44,7 @@ export const MembersTripsPage = () => {
     (trip) =>
       !query ||
       trip.name.toLowerCase().includes(query) ||
-      trip.destination.toLowerCase().includes(query),
+      trip.destination?.toLowerCase().includes(query),
   );
 
   return (
@@ -105,7 +105,8 @@ const TripRow = ({ trip }: { trip: TripSummary }) => {
           {trip.name}
         </p>
         <p className="truncate text-sm text-slate-500">
-          {trip.destination} · {formatDateRange(trip.startDate, trip.endDate)}
+          {trip.destination ?? "Destination not set"} ·{" "}
+          {formatDateRange(trip.startDate, trip.endDate)}
         </p>
       </div>
       <p className="hidden shrink-0 text-sm tabular-nums text-slate-600 sm:block">

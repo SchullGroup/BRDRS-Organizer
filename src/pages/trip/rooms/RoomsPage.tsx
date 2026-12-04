@@ -347,8 +347,12 @@ const Pool = ({
       )}
 
       <ToggleRow
-        label="Split room cost by occupants"
-        description="Each person pays for the room they're in. Balances don't include rooms yet."
+        label="Add room cost to each person's share"
+        description={
+          trip.roomSplit
+            ? "Each person's share includes their part of their room, so putting someone in a room, or moving them, changes what they owe."
+            : "Turn on to add each person's part of their room to what they owe the wallet."
+        }
         checked={trip.roomSplit}
         onChange={(on) =>
           void run(
@@ -503,7 +507,7 @@ const RoomCard = ({
           </span>
           <span className="font-semibold tabular-nums text-slate-900">
             {!trip.roomSplit
-              ? "Shared by everyone"
+              ? "Not in shares"
               : occupants.length
                 ? `${money(roomCostEach(trip, room))} each`
                 : "No one yet"}

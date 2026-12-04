@@ -58,6 +58,10 @@ interface BackendPlan {
   holdExpiresAt: string | null;
   autoLock: boolean;
   going: number;
+  /** Who's going to it. */
+  attendees: { id: string; name: string }[];
+  /** Locked as booked and paid outside BRDRS. */
+  bookedElsewhere: boolean;
   bookedSpots: number;
   needsSpots: number;
 }
@@ -364,6 +368,8 @@ function toPlan(
     pricePerPerson: each,
     total: plan.amount,
     going: plan.going,
+    attendees: plan.attendees ?? [],
+    bookedElsewhere: plan.bookedElsewhere ?? false,
     bookingRef: plan.bookingRef ?? undefined,
     status: STATUSES[plan.status],
     pollId: plan.pollId ?? undefined,
@@ -462,11 +468,15 @@ function toPoll(
   dates: Map<number, string>,
 ): Poll {
   const plan = plans.find((p) => p.pollId === poll.id);
+  const kind = POLL_KINDS[poll.type];
+  // Dates polls put nothing on the itinerary, so their day means nothing.
+  const addsPlan = !!plan || kind !== "dates";
   return {
     id: poll.id,
     question: poll.title,
-    kind: POLL_KINDS[poll.type],
-    date: dates.get(poll.day),
+    kind,
+    date: addsPlan ? dates.get(poll.day) : undefined,
+    addsPlan,
     createdBy: poll.createdBy,
     status: poll.status === "OPEN" ? "open" : "closed",
     closesOn: poll.closesAt ? toDay(poll.closesAt) : undefined,
@@ -608,24 +618,26 @@ export const itineraryService = {
       time: input.time,
       title: input.title,
       category: BACKEND_CATEGORIES[input.category],
-      // A BRDRS offering brings its own price, which always wins.
+      // A BRDRS offering brings its own price, which always wins. Its hold
+      // lapses after 48 hours; typed-in plans are never held.
       ...(input.offering
         ? {
             offeringId: input.offering.offeringId,
             branchId: input.offering.branchId,
+            holdSpots: input.holdSpots,
           }
         : { unitPrice: input.pricePerPerson, perPerson: true }),
       attendeeMemberIds: input.memberIds,
       paymentMode: input.eachPays ? "EACH_PERSON" : "GROUP_WALLET",
-      // A hold lapses after 48 hours. A typed-in plan has no supplier to hold
-      // it with, so it never has one.
-      holdSpots: input.holdSpots,
+      // Locked straight away: nothing is held, approved or charged.
+      alreadyBooked: !input.offering && input.alreadyBooked ? true : undefined,
+      bookingRef: input.bookingRef || undefined,
     });
   },
 
   /**
    * Sends only what changed. A new price makes it a price per person, as the
-   * form asks for one. Who's going is set per person, with setAttendance.
+   * form asks for one. Who's going is set with setAttendance.
    */
   updatePlan: async (tripId: string, plan: Plan, input: PlanInput) => {
     const changes: Record<string, unknown> = {};
@@ -646,14 +658,20 @@ export const itineraryService = {
     await api.patch(planUrl(tripId, plan.id), changes);
   },
 
-  /** Whether one member is going to a plan. Locked plans can't change. */
+  /**
+   * Whether these members are going to a plan: all of it, or none of it.
+   * They must be going on the trip. Locked plans can't change.
+   */
   setAttendance: async (
     tripId: string,
     planId: string,
-    memberId: string,
+    memberIds: string[],
     going: boolean,
   ) => {
-    await api.put(planUrl(tripId, planId, "/attendance"), { going, memberId });
+    await api.put(planUrl(tripId, planId, "/attendance"), {
+      going,
+      memberIds,
+    });
   },
 
   /** Removing a plan in a poll deletes the poll too. Locked plans can't be. */
@@ -669,11 +687,13 @@ export const itineraryService = {
     await api.delete(pollUrl(tripId, pollId));
   },
 
+  /** A poll without a day puts nothing on the itinerary, like a dates poll. */
   startPoll: async (tripId: string, input: PollInput) => {
     const category = BACKEND_CATEGORIES[input.category];
     await api.post(tripUrl(tripId, "/polls"), {
       title: input.question,
       type: BACKEND_POLL_KINDS[input.kind],
+      addToItinerary: input.day !== undefined,
       day: input.day,
       time: input.time ?? null,
       closesAt: endOfDay(input.closesOn),

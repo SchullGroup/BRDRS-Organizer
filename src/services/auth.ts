@@ -22,7 +22,7 @@ export interface ResetPasswordRequest {
 export const authService = {
   /**
    * Fails with a 401 for a wrong email or password, and for an unverified
-   * email (the backend emails a new code and says so in the message).
+   * email (code EMAIL_NOT_VERIFIED; the backend emails a new code).
    */
   login: async (credentials: LoginCredentials): Promise<Session> =>
     toSession(
@@ -52,11 +52,10 @@ export const authService = {
 };
 
 /**
- * Login refuses unverified accounts with a 401 and emails them a new code.
- * The backend sends no error code for this, so the message is all there is
- * to tell it apart from a wrong password.
+ * Login refuses an unverified email with a 401, like a wrong password, but
+ * says which with its code. It also emails a new verification code.
  */
 export const isUnverifiedEmailError = (error: unknown) =>
   error instanceof ApiError &&
   error.status === 401 &&
-  /verify your email/i.test(error.message);
+  error.code === "EMAIL_NOT_VERIFIED";

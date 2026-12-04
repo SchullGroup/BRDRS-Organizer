@@ -25,19 +25,16 @@ import {
   tripSettingsSchema,
   type TripFormValues,
 } from "@/lib/schemas/trip";
+import { canChangeMoney } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { CoverUpload, DestinationPicker } from "@/pages/trips/TripFields";
 import { useTrips } from "@/stores/trips-context";
 import { CURRENCIES, type Trip } from "@/types/trip";
 import { useTripOutlet } from "./trip-outlet";
+import { TripEndCard } from "./TripEndActions";
 
 /** Why the trip's settings can't be changed, or null when they can. */
 function lockedReason(trip: Trip) {
-  if (trip.myRole !== "organizer") {
-    // Co-organizers' changes are refused while the backend resets settings
-    // an update leaves out (docs/backend-gaps.md, "Fix first" 1 and 2).
-    return "Only the organizer can change the trip's settings.";
-  }
   if (trip.status !== "collecting") {
     return `This trip is ${trip.status}, so its settings can't be changed.`;
   }
@@ -69,7 +66,7 @@ export const SettingsPage = () => {
   }, [hash]);
 
   // A draft is finished, and its settings changed, from its own form.
-  if (trip.status === "draft" && trip.myRole === "organizer") {
+  if (trip.status === "draft") {
     return <Navigate to={tripPath(trip.id, "edit")} replace />;
   }
 
@@ -216,6 +213,8 @@ const SettingsForm = ({
           </div>
         </fieldset>
       </form>
+
+      <TripEndCard trip={trip} />
     </div>
   );
 };
@@ -399,6 +398,9 @@ const MoneyCard = ({
   setValue,
 }: CardProps & { trip: Trip }) => {
   const symbol = CURRENCY_SYMBOLS[trip.currency];
+  const organizer = trip.myRole === "organizer";
+  // The backend refuses co-organizers' money changes unless they're allowed.
+  const moneyLocked = !canChangeMoney(trip);
   // With a wallet, the share goes with its payment schedule, so it's
   // changed there.
   const budgetHint = trip.wallet ? (
@@ -423,6 +425,11 @@ const MoneyCard = ({
       }
     >
       <div className={cardClass}>
+        {moneyLocked && (
+          <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
+            Only the organizer can change these, unless they let co-organizers.
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="Budget per person"
@@ -435,7 +442,7 @@ const MoneyCard = ({
                 data-field="budgetPerPerson"
                 prefix={symbol}
                 inputMode="numeric"
-                disabled={!!trip.wallet}
+                disabled={!!trip.wallet || moneyLocked}
                 value={groupDigits(values.budgetPerPerson)}
                 onChange={(v) => setValue("budgetPerPerson", onlyDigits(v))}
               />
@@ -452,6 +459,7 @@ const MoneyCard = ({
                 data-field="approvalThreshold"
                 prefix={symbol}
                 inputMode="numeric"
+                disabled={moneyLocked}
                 value={groupDigits(values.approvalThreshold)}
                 onChange={(v) => setValue("approvalThreshold", onlyDigits(v))}
               />
@@ -472,6 +480,7 @@ const MoneyCard = ({
                 return (
                   <Chip
                     key={currency}
+                    disabled={moneyLocked}
                     data-field={index === 0 ? "currencies" : undefined}
                     selected={selected}
                     onClick={() =>
@@ -494,7 +503,12 @@ const MoneyCard = ({
         <ToggleRow
           className="border-t border-slate-200 pt-4"
           label="Allow co-organizers to edit money settings"
-          description="Otherwise only you can change the wallet"
+          description={
+            organizer
+              ? "Otherwise only you can change the wallet"
+              : "Only the organizer can change this"
+          }
+          disabled={!organizer}
           checked={values.coOrganizersEditMoney}
           onChange={(v) => setValue("coOrganizersEditMoney", v)}
         />

@@ -11,6 +11,7 @@ import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import { firstName } from "@/lib/format";
 import {
+  EVERYONE,
   checklistSchema,
   type ChecklistFormValues,
 } from "@/lib/schemas/logistics";
@@ -45,12 +46,16 @@ const NoChecklist = () => (
 const AssigneeOptions = ({
   trip,
   assigneeId,
+  everyone = false,
 }: {
   trip: Trip;
   assigneeId?: string;
+  /** Offer "Everyone", for each person to tick off themselves. */
+  everyone?: boolean;
 }) => (
   <>
     <option value={NO_ONE}>Anyone</option>
+    {everyone && <option value={EVERYONE}>Everyone packs one</option>}
     {trip.members
       .filter((m) => m.rsvp === "going" || m.id === assigneeId)
       .map((m) => (
@@ -114,7 +119,7 @@ const AddItemForm = ({ trip }: { trip: Trip }) => {
               value={values.assigneeId}
               onChange={(e) => setValue("assigneeId", e.target.value)}
             >
-              <AssigneeOptions trip={trip} />
+              <AssigneeOptions trip={trip} everyone />
             </Select>
           )}
         </Field>
@@ -137,6 +142,7 @@ const Checklist = ({ trip }: { trip: Trip }) => {
   );
   const total = trip.checklist.length;
   const done = trip.checklist.filter((i) => i.done).length;
+  const everyoneItems = trip.checklist.some((i) => i.everyone);
 
   const update = (item: ChecklistItem, patch: ChecklistPatch) =>
     void run(
@@ -168,6 +174,12 @@ const Checklist = ({ trip }: { trip: Trip }) => {
         <div className="mt-4">
           <FormAlert message={error} />
         </div>
+      )}
+      {everyoneItems && (
+        <p className="mt-3 text-xs text-slate-500">
+          Items everyone packs are done once everyone coming has ticked them.
+          Your tick is for you alone.
+        </p>
       )}
       {items.length ? (
         <ul className="mt-2 divide-y divide-slate-200">
@@ -203,14 +215,17 @@ const ChecklistRow = ({
 }) => {
   const [removing, setRemoving] = useState(false);
   const id = `checklist-${item.id}`;
+  const { everyone } = item;
+  // On an "everyone" item, the box is your own tick.
+  const ticked = everyone ? everyone.doneByMe : item.done;
   return (
     <li className="flex flex-wrap items-center gap-3 py-3 last:pb-1">
       <input
         id={id}
         type="checkbox"
-        checked={item.done}
+        checked={ticked}
         disabled={removing}
-        onChange={() => onUpdate({ done: !item.done })}
+        onChange={() => onUpdate({ done: !ticked })}
         className="size-4.5 shrink-0 cursor-pointer accent-blue-500"
       />
       <label
@@ -221,20 +236,34 @@ const ChecklistRow = ({
         )}
       >
         {item.text}
+        {everyone && <span className="sr-only">, yours</span>}
       </label>
-      <div className="w-28 shrink-0 sm:w-40">
-        <Select
-          aria-label={`Who's bringing ${item.text}`}
-          value={item.assigneeId ?? NO_ONE}
-          disabled={removing}
-          onChange={(e) =>
-            onUpdate({ assigneeId: e.target.value || undefined })
+      {everyone ? (
+        <span
+          title={
+            everyone.doneBy.length
+              ? `Packed: ${everyone.doneBy.map((m) => firstName(m.name)).join(", ")}`
+              : undefined
           }
-          className="h-8 text-sm"
+          className="w-28 shrink-0 text-sm tabular-nums text-slate-500 sm:w-40"
         >
-          <AssigneeOptions trip={trip} assigneeId={item.assigneeId} />
-        </Select>
-      </div>
+          {everyone.doneBy.length} of {everyone.outOf} packed
+        </span>
+      ) : (
+        <div className="w-28 shrink-0 sm:w-40">
+          <Select
+            aria-label={`Who's bringing ${item.text}`}
+            value={item.assigneeId ?? NO_ONE}
+            disabled={removing}
+            onChange={(e) =>
+              onUpdate({ assigneeId: e.target.value || undefined })
+            }
+            className="h-8 text-sm"
+          >
+            <AssigneeOptions trip={trip} assigneeId={item.assigneeId} />
+          </Select>
+        </div>
+      )}
       <button
         type="button"
         disabled={removing}

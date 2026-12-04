@@ -22,13 +22,20 @@ import {
   lastAsked,
   pluralDoc,
   requirementProgress,
+  ALWAYS_PROTECTED,
   SUGGESTED_REQUIREMENTS,
   VISIBILITY,
-  uploaderName,
+  ownerLabel,
   type DocStatus,
   type RequirementProgress,
 } from "@/lib/documents";
-import { firstName, formatShortDate, plural, startOfToday } from "@/lib/format";
+import {
+  firstName,
+  formatFileSize,
+  formatShortDate,
+  plural,
+  startOfToday,
+} from "@/lib/format";
 import { requirementSchema } from "@/lib/schemas/logistics";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
@@ -159,7 +166,8 @@ const Documents = ({
     (d) =>
       !query ||
       d.name.toLowerCase().includes(query) ||
-      d.uploadedBy?.toLowerCase().includes(query),
+      d.uploadedBy?.toLowerCase().includes(query) ||
+      d.ownerName?.toLowerCase().includes(query),
   );
   const requirements = requirementProgress(trip);
 
@@ -253,6 +261,16 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
         ? docSettings.required.filter((r) => r !== docType)
         : [...docSettings.required, docType],
     });
+  // Passports and visas are always sensitive; the trip can add its own.
+  const canBeSensitive = docSettings.required.filter(
+    (t) => !ALWAYS_PROTECTED.includes(t),
+  );
+  const toggleSensitive = (docType: string) =>
+    update({
+      sensitive: docSettings.sensitive.includes(docType)
+        ? docSettings.sensitive.filter((t) => t !== docType)
+        : [...docSettings.sensitive, docType],
+    });
 
   return (
     <section
@@ -307,6 +325,33 @@ const DocSettingsBar = ({ trip }: { trip: Trip }) => {
           />
         </div>
       </fieldset>
+      {canBeSensitive.length > 0 && (
+        <fieldset className="col-span-full flex min-w-0 flex-col gap-1.5 border-t border-slate-200 pt-4">
+          <legend className="sr-only">Sensitive documents</legend>
+          <p aria-hidden className="text-sm text-slate-700">
+            Sensitive documents
+          </p>
+          <p className="text-xs text-slate-500">
+            Only organizers ever see these, whoever uploads them. Passports and
+            visas always are.
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {canBeSensitive.map((docType) => {
+              const on = docSettings.sensitive.includes(docType);
+              return (
+                <Chip
+                  key={docType}
+                  selected={on}
+                  onClick={() => toggleSensitive(docType)}
+                >
+                  {on && <span aria-hidden>✓ </span>}
+                  {docLabel(docType)}
+                </Chip>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
     </section>
   );
 };
@@ -421,7 +466,7 @@ const DocumentTable = ({
                   Document
                 </th>
                 <th scope="col" className={headCell}>
-                  Uploaded by
+                  Whose
                 </th>
                 <th scope="col" className={headCell}>
                   Visible to
@@ -439,21 +484,28 @@ const DocumentTable = ({
             </thead>
             <tbody className="divide-y divide-slate-200">
               {docs.map((doc) => {
-                const status = STATUS[docStatus(doc)];
-                const locked = isProtected(doc.docType);
+                const status = STATUS[docStatus(trip, doc)];
+                const locked = isProtected(trip, doc.docType);
                 return (
                   <tr key={doc.id}>
                     {/* Takes the width that's left, so long names truncate. */}
                     <td className="w-full max-w-0 px-4 py-3">
                       <div className="flex items-center gap-3">
                         <FileBadge type={doc.fileType} />
-                        <span className="min-w-0 truncate text-[15px] text-slate-900">
-                          {doc.name}
+                        <span className="min-w-0">
+                          <span className="block truncate text-[15px] text-slate-900">
+                            {doc.name}
+                          </span>
+                          {doc.fileSize !== null && (
+                            <span className="block text-xs text-slate-500">
+                              {formatFileSize(doc.fileSize)}
+                            </span>
+                          )}
                         </span>
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-[15px] text-slate-700">
-                      {uploaderName(doc)}
+                      {ownerLabel(doc)}
                     </td>
                     <td className="px-4 py-3">
                       <Select
@@ -641,7 +693,7 @@ const RequirementCard = ({
       ) : (
         <p className="text-sm text-slate-500">No one's on this trip yet.</p>
       )}
-      {isProtected(docType) && (
+      {isProtected(trip, docType) && (
         <p className="mt-4 text-xs text-slate-500">
           {title} are only shown to organizers.
         </p>
