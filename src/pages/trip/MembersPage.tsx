@@ -52,6 +52,7 @@ import { InviteDialog } from "./InviteDialog";
 import { InviteLink } from "./InviteLink";
 import { InviteLinkSettings } from "./InviteLinkSettings";
 import { ReminderDialog } from "./ReminderDialog";
+import { SentRemindersCard } from "./SentRemindersCard";
 import { useTripOutlet } from "./trip-outlet";
 
 const TABS = [
@@ -298,6 +299,8 @@ export const MembersPage = () => {
           />
         </section>
       )}
+
+      {invited.length > 0 && <SentRemindersCard trip={trip} />}
     </div>
   );
 };
