@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Check, Store, Users, type LucideIcon } from "lucide-react";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
 import { Button } from "@/components/ui/Button";
-import { VENDOR_LOGIN_URL } from "@/config/env";
+import { VENDOR_LOGIN_URL, VENDOR_SIGNUP_URL } from "@/config/env";
 import { cn } from "@/lib/utils";
 import { PartnerAuthLayout } from "./PartnerAuthLayout";
 
@@ -101,6 +101,21 @@ export const ChooseAccountPage = () => {
           Super admins use admin.brdrs.app
         </a>
       </p>
+
+      <div className="mt-8 flex flex-col gap-4 border-t border-slate-200 pt-8 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-semibold text-slate-900">New to BRDRS?</p>
+          <p className="mt-1 text-sm text-slate-500">
+            List your business or start hosting group trips.
+          </p>
+        </div>
+        <a
+          href={VENDOR_SIGNUP_URL}
+          className="inline-flex h-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Become a partner
+        </a>
+      </div>
     </PartnerAuthLayout>
   );
 };

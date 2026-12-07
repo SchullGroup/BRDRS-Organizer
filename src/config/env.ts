@@ -23,3 +23,10 @@ export const UPLOAD_PROJECT_NAME = "brdrs";
 export const VENDOR_LOGIN_URL =
   import.meta.env.VITE_VENDOR_LOGIN_URL ||
   "https://brdrs-vendor.vercel.app/login";
+
+/**
+ * Where "Become a partner" on the account picker sends people who don't have
+ * a partner account yet: the business sign-up page on the BRDRS website.
+ */
+export const VENDOR_SIGNUP_URL =
+  import.meta.env.VITE_VENDOR_SIGNUP || "https://brdrs.io/register-business";
