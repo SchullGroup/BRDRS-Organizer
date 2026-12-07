@@ -249,6 +249,8 @@ export interface Trip extends TripBasics {
   disputes: Dispute[];
   /** Reminders sent, and document requests; newest first. */
   reminders: SentReminder[];
+  /** The wallet's automatic instalment reminders, one per person; newest first. */
+  automaticReminders: AutomaticReminder[];
 }
 
 /** The parts of a trip about its group wallet, splits and balances. */
@@ -285,7 +287,12 @@ export type TripItineraryPart = Pick<
 /** What the overview shows besides the trip itself. */
 export type TripOverviewPart = Pick<
   Trip,
-  "activity" | "readiness" | "disputes" | "reminders" | "docRequests"
+  | "activity"
+  | "readiness"
+  | "disputes"
+  | "reminders"
+  | "automaticReminders"
+  | "docRequests"
 >;
 
 export type TripLocalPart = Pick<Trip, "chat" | "settlement">;
@@ -299,15 +306,38 @@ export interface SentReminder {
   message: string;
   channels: ReminderChannel[];
   memberIds: string[];
+  /** Who it went to; name is null for anyone since removed from the trip. */
+  recipients: { memberId: string; name: string | null }[];
   /** For document requests: what was asked for. */
   docTypes: string[];
   /** Sends again this often; null when it went once. */
   repeatEveryDays: number | null;
   /** The last day it repeats, YYYY-MM-DD; a document request's upload-by. */
   stopOn: string | null;
-  /** It stopped repeating: everyone answered, paid or uploaded. */
+  /**
+   * It stopped repeating: everyone answered, paid or uploaded, the stop date
+   * passed, or the trip closed.
+   */
   stopped: boolean;
   lastSentAt: string | null;
+  sentAt: string;
+}
+
+/**
+ * When an automatic instalment reminder went: 3 days before the due date,
+ * on it, or every 3 days after it until it's paid.
+ */
+export type AutomaticReminderSlot =
+  { when: "before" } | { when: "due" } | { when: "overdue"; days: number };
+
+/** One automatic instalment reminder, sent to one person by push and email. */
+export interface AutomaticReminder {
+  memberId: string;
+  /** Null for anyone since removed from the trip. */
+  name: string | null;
+  /** The instalment's name; null if it has since been removed. */
+  instalment: string | null;
+  slot: AutomaticReminderSlot;
   sentAt: string;
 }
 
