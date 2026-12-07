@@ -26,6 +26,7 @@ const EMPTY: TripLocalPart & TripLogisticsPart & TripOverviewPart = {
   readiness: null,
   disputes: [],
   reminders: [],
+  automaticReminders: [],
 };
 
 /**

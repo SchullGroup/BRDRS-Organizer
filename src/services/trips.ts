@@ -19,6 +19,8 @@ import type {
   Readiness,
   ReadinessArea,
   ReadinessItem,
+  AutomaticReminder,
+  AutomaticReminderSlot,
   ReminderChannel,
   Rsvp,
   SentReminder,
@@ -202,6 +204,16 @@ interface BackendReminder {
   createdAt: string;
 }
 
+/** An automatic instalment reminder: one person, one slot. */
+interface BackendAutomaticReminder {
+  memberId: string;
+  name: string | null;
+  installment: string | null;
+  /** BEFORE, DUE, or OVERDUE_n: n rounds of 3 days late. */
+  slot: string;
+  sentAt: string;
+}
+
 /* ---------- Mapping ---------- */
 
 const STATUSES: Record<BackendStatus, TripStatus> = {
@@ -371,12 +383,29 @@ const toSentReminder = (reminder: BackendReminder): SentReminder => ({
   message: reminder.message,
   channels: reminder.channels.map((c) => c.toLowerCase() as ReminderChannel),
   memberIds: reminder.recipients.map((r) => r.memberId),
+  recipients: reminder.recipients,
   docTypes: reminder.docTypes,
   repeatEveryDays: reminder.repeatEveryDays,
   stopOn: reminder.stopAt && toDay(reminder.stopAt),
   stopped: !!reminder.stoppedAt,
   lastSentAt: reminder.lastSentAt,
   sentAt: reminder.createdAt,
+});
+
+const toSlot = (slot: string): AutomaticReminderSlot => {
+  if (slot === "BEFORE") return { when: "before" };
+  const rounds = Number(slot.match(/^OVERDUE_(\d+)$/)?.[1]);
+  return rounds ? { when: "overdue", days: rounds * 3 } : { when: "due" };
+};
+
+const toAutomaticReminder = (
+  reminder: BackendAutomaticReminder,
+): AutomaticReminder => ({
+  memberId: reminder.memberId,
+  name: reminder.name,
+  instalment: reminder.installment,
+  slot: toSlot(reminder.slot),
+  sentAt: reminder.sentAt,
 });
 
 /** Who was asked for which document, and when they were last asked. */
@@ -601,7 +630,10 @@ export const tripsService = {
       api.get<{ open: number; disputes: BackendDispute[] }>(
         tripUrl(tripId, "/disputes"),
       ),
-      api.get<{ reminders: BackendReminder[] }>(tripUrl(tripId, "/reminders")),
+      api.get<{
+        reminders: BackendReminder[];
+        automatic?: BackendAutomaticReminder[];
+      }>(tripUrl(tripId, "/reminders")),
     ]);
     const reminders = history.reminders.map(toSentReminder);
     return {
@@ -609,6 +641,7 @@ export const tripsService = {
       readiness: toReadiness(readiness),
       disputes: disputes.disputes.map(toDispute),
       reminders,
+      automaticReminders: (history.automatic ?? []).map(toAutomaticReminder),
       docRequests: toDocRequests(reminders),
     };
   },
