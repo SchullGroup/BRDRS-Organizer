@@ -1,22 +1,22 @@
 import type { ComponentPropsWithoutRef } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { cn } from "@/lib/utils";
+import "../portal.css";
 
 export const DropdownMenu = DropdownMenuPrimitive.Root;
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 
 export const DropdownMenuContent = ({
   className,
-  sideOffset = 4,
+  sideOffset = 8,
+  collisionPadding = 12,
   ...props
 }: ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>) => (
   <DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Content
       sideOffset={sideOffset}
-      className={cn(
-        "z-50 min-w-48 overflow-hidden rounded-xl border border-slate-200 bg-white p-1 text-slate-900 shadow-lg",
-        className,
-      )}
+      collisionPadding={collisionPadding}
+      className={cn("o-menu", className)}
       {...props}
     />
   </DropdownMenuPrimitive.Portal>
@@ -27,10 +27,7 @@ export const DropdownMenuItem = ({
   ...props
 }: ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item>) => (
   <DropdownMenuPrimitive.Item
-    className={cn(
-      "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-3 py-2 text-sm outline-hidden transition-colors data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-slate-100",
-      className,
-    )}
+    className={cn("o-menu-item", className)}
     {...props}
   />
 );
@@ -40,10 +37,7 @@ export const DropdownMenuLabel = ({
   ...props
 }: ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>) => (
   <DropdownMenuPrimitive.Label
-    className={cn(
-      "px-3 py-1.5 text-xs font-medium uppercase text-slate-500",
-      className,
-    )}
+    className={cn("px-3.5 pt-2 pb-1.5 text-[14px] text-(--soft)", className)}
     {...props}
   />
 );
@@ -53,7 +47,7 @@ export const DropdownMenuSeparator = ({
   ...props
 }: ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Separator>) => (
   <DropdownMenuPrimitive.Separator
-    className={cn("-mx-1 my-1 h-px bg-slate-100", className)}
+    className={cn("mx-3 my-1.5 h-px bg-(--line-2)", className)}
     {...props}
   />
 );

@@ -1,0 +1,364 @@
+import { useState } from "react";
+import { Landmark } from "lucide-react";
+import {
+  Btn,
+  Card,
+  Empty,
+  Field,
+  Lines,
+  Notice,
+  Page,
+  Sheet,
+  Status,
+  Table,
+  type Tone,
+} from "@/kit/kit";
+import { KitLink } from "@/kit/link";
+import { toast } from "@/kit/toast";
+import { downloadCsv } from "@/lib/csv";
+import { eventPath } from "@/config/navigation";
+import { day, money, shortDay, useShow, useTitle } from "../lib";
+import { Head } from "../parts/bits";
+import { useEv } from "../parts/useEv";
+import { totals } from "../stats";
+import type { Payout } from "../types";
+
+const STATE: Record<Payout["state"], { tone: Tone; name: string }> = {
+  held: { tone: "plain", name: "Held" },
+  scheduled: { tone: "info", name: "On its way" },
+  sent: { tone: "good", name: "Paid" },
+  failed: { tone: "bad", name: "Came back" },
+};
+
+function AccountSheet({
+  onSave,
+  onClose,
+}: {
+  onSave: (last4: string) => void;
+  onClose: () => void;
+}) {
+  const [holder, setHolder] = useState("");
+  const [bank, setBank] = useState("");
+  const [number, setNumber] = useState("");
+  const [again, setAgain] = useState("");
+  const [tried, setTried] = useState(false);
+  const bad = {
+    holder: !holder.trim() ? "Enter the name on the account" : undefined,
+    bank: !bank.trim() ? "Enter the bank" : undefined,
+    number: number.length < 6 ? "Check the account number" : undefined,
+    again: again !== number ? "These don't match" : undefined,
+  };
+  const err = (k: keyof typeof bad) => (tried ? bad[k] : undefined);
+  const digits = (s: string) => s.replace(/\D/g, "").slice(0, 20);
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title="Where we pay you"
+      actions={
+        <Btn
+          onClick={() => {
+            setTried(true);
+            if (!Object.values(bad).some(Boolean)) onSave(number.slice(-4));
+          }}
+        >
+          Save account
+        </Btn>
+      }
+    >
+      <div className="k-form gap-5!">
+        <p className="k-soft leading-relaxed">
+          It has to be in your name or your company's. We check it before the
+          first payout.
+        </p>
+        <Field
+          label="Name on the account"
+          value={holder}
+          onChange={(x) => setHolder(x.target.value)}
+          error={err("holder")}
+          autoComplete="off"
+        />
+        <Field
+          label="Bank"
+          value={bank}
+          onChange={(x) => setBank(x.target.value)}
+          error={err("bank")}
+          autoComplete="off"
+        />
+        <Field
+          label="Account number"
+          inputMode="numeric"
+          value={number}
+          onChange={(x) => setNumber(digits(x.target.value))}
+          error={err("number")}
+          autoComplete="off"
+        />
+        <Field
+          label="Account number again"
+          inputMode="numeric"
+          value={again}
+          onChange={(x) => setAgain(digits(x.target.value))}
+          error={err("again")}
+          autoComplete="off"
+        />
+      </div>
+    </Sheet>
+  );
+}
+
+export function Payouts() {
+  const e = useEv();
+  useTitle(`Payouts, ${e.name}`);
+  const show = useShow();
+  // TODO(backend): the account and its checks belong to the organiser, not the event.
+  const [account, setAccount] = useState<{
+    last4: string;
+    checking: boolean;
+  } | null>(
+    show === "no-account"
+      ? null
+      : { last4: "0142", checking: show === "checking" },
+  );
+  const [editing, setEditing] = useState(false);
+  const t = totals(e);
+  const costumes = e.masquerade.reduce((n, m) => n + m.paid, 0);
+  const merch = e.merch.reduce((n, m) => n + m.sold * m.price, 0);
+  const total = t.net + costumes + merch;
+  const payouts: Payout[] =
+    show === "failed"
+      ? [
+          {
+            id: "f1",
+            amount: total,
+            label: "First payout",
+            state: "failed",
+            on: "2026-12-27",
+          },
+        ]
+      : e.payouts;
+  const failed = payouts.find((p) => p.state === "failed");
+  const sent = payouts
+    .filter((p) => p.state === "sent")
+    .reduce((n, p) => n + p.amount, 0);
+  const done = e.status === "finished" && !failed;
+
+  const sheet = editing && (
+    <AccountSheet
+      onClose={() => setEditing(false)}
+      onSave={(last4) => {
+        setAccount({ last4, checking: true });
+        setEditing(false);
+        toast("Account saved. We're checking it now");
+      }}
+    />
+  );
+  if (e.status === "cancelled")
+    return (
+      <Page title="Payouts">
+        <Notice
+          title="Nothing to pay out"
+          actions={
+            <Btn small kind="soft" to={eventPath(e.id, "orders?tab=refunded")}>
+              See refunds
+            </Btn>
+          }
+        >
+          This event was cancelled and every order was refunded.
+        </Notice>
+      </Page>
+    );
+  if (show === "empty" || (!e.orders.length && !payouts.length))
+    return (
+      <Page title="Payouts">
+        <Empty
+          title="Nothing to pay out yet"
+          actions={
+            account ? undefined : (
+              <Btn onClick={() => setEditing(true)}>Add your bank account</Btn>
+            )
+          }
+        >
+          Ticket money collects here as you sell.
+        </Empty>
+        {sheet}
+      </Page>
+    );
+  return (
+    <Page title="Payouts">
+      {failed && (
+        <Notice
+          tone="bad"
+          alert
+          title={`Your bank sent back ${money(failed.amount, e.currency)}`}
+          actions={
+            <Btn small kind="white" onClick={() => setEditing(true)}>
+              Check your account details
+            </Btn>
+          }
+        >
+          The money is safe with us. The name or number didn't match. Fix the
+          details and we'll send it again.
+        </Notice>
+      )}
+      {!account && (
+        <Notice
+          tone="warn"
+          title="We don't know where to pay you"
+          actions={
+            <Btn small kind="white" onClick={() => setEditing(true)}>
+              Add your bank account
+            </Btn>
+          }
+        >
+          Add it now and it's one less thing to do after the event.
+        </Notice>
+      )}
+      <div className="ev-owed">
+        <p>
+          <b>{money(done ? sent : total, e.currency)}</b>
+          <span>
+            {done
+              ? "paid to you for this event"
+              : failed
+                ? "waiting for your account details"
+                : "collected so far, after refunds and before fees"}
+          </span>
+        </p>
+      </div>
+      <div className="ev-two">
+        <div className="ev-gap">
+          <Head title="How it adds up" />
+          <Lines
+            rows={[
+              { label: "Tickets", value: money(t.gross, e.currency) },
+              ...(costumes
+                ? [
+                    {
+                      label: "Costume deposits and balances",
+                      value: money(costumes, e.currency),
+                    },
+                  ]
+                : []),
+              ...(merch
+                ? [{ label: "Merch", value: money(merch, e.currency) }]
+                : []),
+              {
+                label: "Refunds",
+                value: t.refunded
+                  ? money(-t.refunded, e.currency)
+                  : money(0, e.currency),
+              },
+              // TODO(copy): BRDRS to confirm the service fee and who pays it, then show it on paid events too.
+              ...(done
+                ? []
+                : [{ label: "BRDRS service fee", value: "To be confirmed" }]),
+            ]}
+            total={
+              done
+                ? { label: "Paid to you", value: money(sent, e.currency) }
+                : { label: "Before the fee", value: money(total, e.currency) }
+            }
+          />
+        </div>
+        <Card title="Where we pay you">
+          {account ? (
+            <div className="grid gap-5">
+              <div className="flex items-center gap-4">
+                <span className="ev-ico">
+                  <Landmark aria-hidden />
+                </span>
+                <div className="leading-snug">
+                  <b className="font-bold">Account ending {account.last4}</b>
+                  <p className="k-soft">
+                    {account.checking
+                      ? "Being checked"
+                      : failed
+                        ? "Your bank didn't accept it"
+                        : "Checked and ready"}
+                  </p>
+                </div>
+              </div>
+              <Btn
+                kind="soft"
+                className="justify-self-start"
+                onClick={() => setEditing(true)}
+              >
+                Change account
+              </Btn>
+            </div>
+          ) : (
+            <p className="k-soft">No account yet.</p>
+          )}
+        </Card>
+      </div>
+      <Head
+        title="Payouts"
+        action={
+          payouts.length > 0 && (
+            <Btn
+              small
+              kind="soft"
+              onClick={() => {
+                downloadCsv(`${e.id}-payouts.csv`, [
+                  ["Payout", "Date", `Amount (${e.currency})`, "Status"],
+                  ...payouts.map((p) => [
+                    p.label,
+                    p.on ?? "",
+                    p.amount,
+                    STATE[p.state].name,
+                  ]),
+                ]);
+                toast("Payouts exported");
+              }}
+            >
+              Export
+            </Btn>
+          )
+        }
+      />
+      {payouts.length ? (
+        <div className="k-card flush">
+          <Table
+            label="Payouts"
+            rows={payouts}
+            keyOf={(p) => p.id}
+            columns={[
+              { head: "Payout", cell: (p) => <b>{p.label}</b> },
+              {
+                head: "Date",
+                cell: (p) => (p.on ? day(p.on, true) : "Not set"),
+              },
+              {
+                head: "Status",
+                cell: (p) => (
+                  <Status tone={STATE[p.state].tone}>
+                    {STATE[p.state].name}
+                  </Status>
+                ),
+              },
+              {
+                head: "Amount",
+                cell: (p) => money(p.amount, e.currency),
+                end: true,
+              },
+            ]}
+          />
+        </div>
+      ) : (
+        // TODO(copy): BRDRS to confirm when organisers are paid.
+        <p className="k-soft leading-relaxed">
+          Your first payout shows here with its date once{" "}
+          {e.end ? `the event ends on ${shortDay(e.end)}` : "the event is over"}
+          . Refunds before then come out of the total.{" "}
+          <KitLink
+            className="k-link"
+            to={eventPath(e.id, "orders?tab=refunded")}
+          >
+            See refunds
+          </KitLink>
+        </p>
+      )}
+      {sheet}
+    </Page>
+  );
+}

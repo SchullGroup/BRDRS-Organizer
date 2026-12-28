@@ -1,0 +1,307 @@
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  DoorOpen,
+  HeartPulse,
+  Mic2,
+  Store,
+  Toilet,
+  Trash2,
+  Utensils,
+  X,
+} from "lucide-react";
+import { Btn, Field, Page, Pills, TextArea } from "@/kit/kit";
+import { toast } from "@/kit/toast";
+import { eventPath } from "@/config/navigation";
+import { liveUrl, newId, useShow, useTitle } from "../lib";
+import { useEv } from "../parts/useEv";
+import { edit } from "../store";
+import type { MapPlace, PlaceKind } from "../types";
+
+const KINDS: {
+  id: PlaceKind;
+  name: string;
+  glyph: typeof Mic2;
+  w: number;
+  h: number;
+  how: string;
+}[] = [
+  { id: "stage", name: "Stage or room", glyph: Mic2, w: 34, h: 16, how: "" },
+  {
+    id: "food",
+    name: "Food and drink",
+    glyph: Utensils,
+    w: 26,
+    h: 12,
+    how: "",
+  },
+  { id: "stand", name: "Stands", glyph: Store, w: 26, h: 12, how: "" },
+  {
+    id: "help",
+    name: "First aid and help",
+    glyph: HeartPulse,
+    w: 0,
+    h: 0,
+    how: "",
+  },
+  { id: "toilet", name: "Toilets", glyph: Toilet, w: 0, h: 0, how: "" },
+  { id: "way", name: "Way in or out", glyph: DoorOpen, w: 0, h: 0, how: "" },
+];
+const kindOf = (k: PlaceKind) => KINDS.find((x) => x.id === k) ?? KINDS[0];
+/** Too small for a name: the plan shows its stand number instead. */
+const tiny = (p: MapPlace) => p.w > 0 && p.w < 13;
+const clamp = (n: number, a: number, b: number) =>
+  Math.round(Math.max(a, Math.min(b, n)));
+
+export function VenueMap() {
+  const e = useEv();
+  useTitle(`Venue map, ${e.name}`);
+  const show = useShow();
+  // ?show=empty hides what the sample came with, so you can still try adding to a bare map.
+  const [hidden] = useState(
+    () => new Set(show === "empty" ? e.places.map((p) => p.id) : []),
+  );
+  const places = e.places.filter((p) => !hidden.has(p.id));
+  const [on, setOn] = useState<string | null>(
+    show === "place" ? (places[0]?.id ?? null) : null,
+  );
+  const plan = useRef<HTMLDivElement>(null);
+  const grab = useRef<{ id: string; dx: number; dy: number } | null>(null);
+  const place = places.find((p) => p.id === on);
+  const put = (id: string, change: Partial<MapPlace>) =>
+    edit(e.id, (x) => ({
+      places: x.places.map((p) => (p.id === id ? { ...p, ...change } : p)),
+    }));
+  const at = (x: PointerEvent) => {
+    const r = plan.current?.getBoundingClientRect();
+    return r
+      ? {
+          x: ((x.clientX - r.left) / r.width) * 100,
+          y: ((x.clientY - r.top) / r.height) * 120,
+        }
+      : { x: 50, y: 60 };
+  };
+  const down = (x: PointerEvent<HTMLElement>, p: MapPlace) => {
+    x.currentTarget.setPointerCapture(x.pointerId);
+    const from = at(x);
+    grab.current = { id: p.id, dx: p.x - from.x, dy: p.y - from.y };
+    setOn(p.id);
+  };
+  const move = (x: PointerEvent) => {
+    const g = grab.current;
+    if (!g) return;
+    const to = at(x);
+    put(g.id, { x: clamp(to.x + g.dx, 3, 97), y: clamp(to.y + g.dy, 3, 117) });
+  };
+  const keys = (x: KeyboardEvent, p: MapPlace) => {
+    const by = {
+      ArrowLeft: [-2, 0],
+      ArrowRight: [2, 0],
+      ArrowUp: [0, -2],
+      ArrowDown: [0, 2],
+    }[x.key];
+    if (!by) return;
+    x.preventDefault();
+    put(p.id, { x: clamp(p.x + by[0], 3, 97), y: clamp(p.y + by[1], 3, 117) });
+  };
+  const add = (k: PlaceKind) => {
+    const kind = kindOf(k);
+    const id = newId();
+    const n = places.filter((p) => p.kind === k).length;
+    edit(e.id, (x) => ({
+      places: [
+        ...x.places,
+        {
+          id,
+          kind: k,
+          name: n ? `${kind.name} ${n + 1}` : kind.name,
+          x: 50,
+          y: 60,
+          w: kind.w,
+          h: kind.h,
+          how: "",
+        },
+      ],
+    }));
+    setOn(id);
+  };
+  const drop = (p: MapPlace) => {
+    edit(e.id, (x) => ({ places: x.places.filter((o) => o.id !== p.id) }));
+    setOn(null);
+    toast(`${p.name} removed`, {
+      label: "Undo",
+      run: () => edit(e.id, (x) => ({ places: [...x.places, p] })),
+    });
+  };
+
+  return (
+    <Page
+      title="Venue map"
+      intro="Drag things to where they'll be. Changes save as you go."
+      actions={
+        e.page.live && e.status !== "draft" ? (
+          <Btn kind="soft" href={`${liveUrl(e)}/map`}>
+            View live map
+          </Btn>
+        ) : (
+          <Btn kind="soft" to={eventPath(e.id, "page?panel=pages")}>
+            Show it on your page
+          </Btn>
+        )
+      }
+    >
+      <div className="ev-plan-wrap">
+        <div
+          className="ev-plan"
+          ref={plan}
+          onPointerDown={(x) => {
+            if (x.target === x.currentTarget) setOn(null);
+          }}
+        >
+          <svg viewBox="0 0 100 120" aria-hidden>
+            <path className="ground" d={e.plan.ground} />
+            {e.plan.lines && <path className="lines" d={e.plan.lines} />}
+          </svg>
+          {places.map((p) => {
+            const Glyph = kindOf(p.kind).glyph;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                data-kind={p.kind}
+                data-area={p.w > 0 ? "" : undefined}
+                aria-pressed={on === p.id}
+                title={tiny(p) ? p.name : undefined}
+                aria-label={`${p.name}. Press the arrow keys to move it.`}
+                style={{
+                  left: `${p.x}%`,
+                  top: `${(p.y / 120) * 100}%`,
+                  ...(p.w > 0 && {
+                    width: `${p.w}%`,
+                    height: `${(p.h / 120) * 100}%`,
+                  }),
+                }}
+                onPointerDown={(x) => down(x, p)}
+                onPointerMove={move}
+                onPointerUp={() => (grab.current = null)}
+                onPointerCancel={() => (grab.current = null)}
+                onFocus={() => setOn(p.id)}
+                onKeyDown={(x) => keys(x, p)}
+              >
+                {tiny(p) ? (
+                  <span>
+                    {e.stands.find((s) => s.name === p.name)?.stand ??
+                      p.name[0]}
+                  </span>
+                ) : (
+                  <>
+                    <Glyph aria-hidden />
+                    <span>{p.name}</span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+          {!places.length && (
+            <p className="none">An empty yard. Start with the way in.</p>
+          )}
+        </div>
+        <aside>
+          {place ? (
+            <div className="k-form ev-form gap-5!" key={place.id}>
+              <div className="flex items-center justify-between">
+                <h2 className="k-h2">{kindOf(place.kind).name}</h2>
+                <button
+                  type="button"
+                  className="k-x"
+                  aria-label="Done with this place"
+                  onClick={() => setOn(null)}
+                >
+                  <X aria-hidden />
+                </button>
+              </div>
+              <Field
+                label="Name"
+                value={place.name}
+                onChange={(x) => put(place.id, { name: x.target.value })}
+              />
+              <TextArea
+                label="How to find it"
+                value={place.how}
+                onChange={(x) => put(place.id, { how: x.target.value })}
+                placeholder="Behind the main stage, up the ramp."
+                hint="People read this when they tap it"
+              />
+              <Pills
+                label="What is it?"
+                value={place.kind}
+                onPick={(kind) => put(place.id, { kind })}
+                items={KINDS}
+              />
+              {place.w > 0 && (
+                <div className="ev-ranges">
+                  <label>
+                    Wide
+                    <input
+                      type="range"
+                      min={8}
+                      max={92}
+                      value={place.w}
+                      onChange={(x) =>
+                        put(place.id, { w: Number(x.target.value) })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Deep
+                    <input
+                      type="range"
+                      min={6}
+                      max={70}
+                      value={place.h}
+                      onChange={(x) =>
+                        put(place.id, { h: Number(x.target.value) })
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+              <Btn
+                kind="ghost"
+                className="justify-self-start"
+                onClick={() => drop(place)}
+              >
+                <Trash2 aria-hidden />
+                Remove
+              </Btn>
+            </div>
+          ) : (
+            <>
+              <h2 className="k-h2">Add to the map</h2>
+              <div className="ev-kinds">
+                {KINDS.map(({ glyph: Glyph, ...k }) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    data-kind={k.id}
+                    onClick={() => add(k.id)}
+                  >
+                    <i>
+                      <Glyph aria-hidden />
+                    </i>
+                    {k.name}
+                  </button>
+                ))}
+              </div>
+              {places.length > 0 && (
+                <p className="k-soft leading-relaxed">
+                  Tap anything on the map to rename it, resize it or add
+                  directions.
+                </p>
+              )}
+            </>
+          )}
+        </aside>
+      </div>
+    </Page>
+  );
+}

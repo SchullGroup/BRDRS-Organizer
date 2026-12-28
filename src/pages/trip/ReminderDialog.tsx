@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Eye, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { RadioOption } from "@/components/form/RadioOption";
 import { Select } from "@/components/form/Select";
@@ -7,54 +7,55 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
+import { textLinkClass } from "@/components/ui/link-styles";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   formatMoney,
   formatWeekdayDate,
   plural,
+  shortName,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   REPEAT_DAYS,
   reminderSchema,
   type ReminderValues,
 } from "@/lib/schemas/members";
 import { isUnanswered, memberOwes, reminderCandidates } from "@/lib/trip-stats";
-import { cn } from "@/lib/utils";
 import type { ReminderKind, ReminderPreview } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
 
 const CHANNELS = [
-  { value: "push", label: "In-app push" },
+  { value: "push", label: "App notification" },
   { value: "email", label: "Email" },
-  { value: "sms", label: "SMS" },
+  { value: "sms", label: "Text" },
 ] as const;
 
 const COPY = {
   payment: {
-    title: "Send a payment reminder",
-    selectAll: "Select everyone who owes",
-    hint: "{amount owed} is each person's own, splits included, and {due date} their next instalment's. They get a Pay now button.",
+    title: "Remind people to pay",
+    selectAll: "Everyone who owes",
+    hint: "We fill in {amount owed} and {due date} for each person. They get a Pay now button.",
     repeat: "Keep reminding until paid",
     repeatDetail: (days: string) =>
-      `Sends now, then every ${plural(Number(days), "day")} to anyone who still hasn't paid`,
+      `Goes now, then every ${plural(Number(days), "day")} to anyone who still owes`,
   },
   rsvp: {
-    title: "Ask people to answer the RSVP",
-    selectAll: "Select everyone who hasn't answered",
-    hint: "{deadline} is each person's RSVP date. Texts include the link to answer.",
+    title: "Ask people for an answer",
+    selectAll: "Everyone who hasn’t answered",
+    hint: "We fill in {deadline} for each person. Texts include the link to answer.",
     repeat: "Keep reminding until they answer",
     repeatDetail: (days: string) =>
-      `Sends now, then every ${plural(Number(days), "day")} to anyone who still hasn't answered`,
+      `Goes now, then every ${plural(Number(days), "day")} to anyone still thinking`,
   },
 } satisfies Record<ReminderKind, unknown>;
 
 function defaultMessage(trip: Trip, kind: ReminderKind) {
   if (kind === "payment") {
-    return `Hi {first name}, you still owe {amount owed} for ${trip.name}. It's due {due date}. Tap Pay now to settle from your BRDRS Wallet.`;
+    return `Hi {first name}, you still owe {amount owed} for ${trip.name}. It’s due {due date}. Tap Pay now to settle from your BRDRS Wallet.`;
   }
   return trip.rsvpDeadline
     ? `Hi {first name}, are you coming to ${trip.name}? Please answer the RSVP by {deadline} so we can plan.`
@@ -84,7 +85,7 @@ export const ReminderDialog = ({
     open={open}
     onOpenChange={onOpenChange}
     title={COPY[kind].title}
-    description="Only the people you pick will get it"
+    description="Only the people listed here get it."
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <ReminderForm
@@ -141,7 +142,7 @@ const ReminderForm = ({
     if (!data) return;
     const sent = await run(
       async () => onSent?.(await sendReminder(trip.id, data)),
-      "We couldn't send the reminder. Try again.",
+      "We couldn’t send the reminder. Try again.",
     );
     if (sent) onDone();
   };
@@ -152,7 +153,7 @@ const ReminderForm = ({
     const of = values;
     await previewing.run(async () => {
       setPreview({ of, result: await previewReminder(trip.id, data) });
-    }, "We couldn't preview the reminder. Try again.");
+    }, "We couldn’t preview the reminder. Try again.");
   };
 
   const stopHint =
@@ -169,13 +170,13 @@ const ReminderForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error || previewing.error} />
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
-          <span id="reminder-to" className="text-sm text-slate-700">
-            To
+          <span id="reminder-to" className="o-label">
+            Who gets it
           </span>
           {candidates.length > 0 && !allSelected && (
             <button
@@ -188,7 +189,7 @@ const ReminderForm = ({
                   ]),
                 ])
               }
-              className="cursor-pointer text-sm font-semibold text-blue-600 hover:underline"
+              className={textLinkClass}
             >
               {copy.selectAll} ({candidates.length})
             </button>
@@ -197,23 +198,16 @@ const ReminderForm = ({
         <ul
           aria-labelledby="reminder-to"
           aria-describedby={errors.memberIds ? "reminder-to-error" : undefined}
-          className={cn(
-            "flex min-h-12 flex-wrap items-center gap-2 rounded-lg border p-2",
-            errors.memberIds ? "border-red-500" : "border-slate-200",
-          )}
+          className="flex flex-wrap gap-2"
         >
           {recipients.length ? (
             recipients.map((member) => (
               <li
                 key={member.id}
-                className="flex items-center gap-2 rounded-lg border border-slate-200 py-1 pl-1.5 pr-1 text-sm"
+                className="flex min-h-11 items-center gap-2 rounded-full bg-(--raise) py-1 pr-1 pl-1.5 text-[15px]"
               >
-                <Avatar
-                  name={member.name}
-                  single
-                  className="size-5 text-[10px]"
-                />
-                <span className="text-slate-900">{member.name}</span>
+                <Avatar name={member.name} className="size-8 text-[12px]" />
+                <span className="font-semibold">{shortName(member.name)}</span>
                 <RecipientDetail trip={trip} kind={kind} member={member} />
                 <button
                   type="button"
@@ -226,22 +220,23 @@ const ReminderForm = ({
                       values.memberIds.filter((id) => id !== member.id),
                     )
                   }
-                  className="cursor-pointer rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  className="o-icon size-8.5 [&_svg]:size-4"
                 >
-                  <X className="size-3.5" />
-                  <span className="sr-only">Remove {member.name}</span>
+                  <X aria-hidden />
+                  <span className="sr-only">Leave out {member.name}</span>
                 </button>
               </li>
             ))
           ) : (
-            <li className="px-1.5 text-sm text-slate-400">
-              Nobody yet. {copy.selectAll.replace("Select", "Pick")}, or close
-              and select people in the table.
+            <li className="o-hint py-2">
+              {candidates.length
+                ? "Nobody yet. Add everyone with the button above, or close this and pick people in the list."
+                : "Nobody needs this reminder right now."}
             </li>
           )}
         </ul>
         {errors.memberIds && (
-          <p id="reminder-to-error" className="text-xs text-red-600">
+          <p id="reminder-to-error" className="o-err">
             {errors.memberIds}
           </p>
         )}
@@ -249,11 +244,11 @@ const ReminderForm = ({
 
       <Field
         group
-        label="Send via"
+        label="How"
         error={errors.channels}
         hint={
           values.channels.includes("sms")
-            ? "Texts go to people with a phone number on the trip or their profile."
+            ? "Texts only reach people who’ve given a phone number."
             : undefined
         }
       >
@@ -291,19 +286,19 @@ const ReminderForm = ({
             rows={3}
             value={values.message}
             onChange={(e) => setValue("message", e.target.value)}
-            className={cn(inputClass, "h-auto resize-y py-2.5")}
+            className={inputClass}
           />
         )}
       </Field>
 
-      <fieldset className="flex flex-col gap-3">
+      <fieldset className="min-w-0 flex flex-col gap-3">
         <legend className="sr-only">How often</legend>
         <RadioOption
           name="cadence"
           value="once"
           checked={!values.repeat}
           onChange={() => setValue("repeat", false)}
-          label="Send once, now"
+          label="Just once, now"
           description="One reminder to each person"
         />
         <RadioOption
@@ -315,7 +310,7 @@ const ReminderForm = ({
           description={copy.repeatDetail(values.everyDays)}
         />
         {values.repeat && (
-          <div className="grid gap-4 pl-8 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Every">
               {(control) => (
                 <Select
@@ -356,25 +351,24 @@ const ReminderForm = ({
         />
       )}
 
-      <div className="flex flex-wrap justify-end gap-3">
-        <Button
-          type="button"
-          variant="ghost"
-          isLoading={previewing.pending}
-          disabled={!!shownPreview}
-          onClick={() => void showPreview()}
-          className="mr-auto"
-        >
-          <Eye aria-hidden className="size-4" />
-          Preview
-        </Button>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
+      <div className="o-foot">
         <Button type="submit" isLoading={pending}>
           {recipients.length
-            ? `Send to ${plural(recipients.length, "member")}`
+            ? `Send to ${plural(recipients.length, "person", "people")}`
             : "Send"}
+        </Button>
+        {!shownPreview && (
+          <Button
+            type="button"
+            variant="outline"
+            isLoading={previewing.pending}
+            onClick={() => void showPreview()}
+          >
+            See what they’ll get
+          </Button>
+        )}
+        <Button type="button" variant="ghost" onClick={onDone}>
+          Cancel
         </Button>
       </div>
     </form>
@@ -393,16 +387,16 @@ const RecipientDetail = ({
 }) => {
   if (kind === "rsvp") {
     return isUnanswered(member) ? (
-      <span className="text-slate-500">
+      <span className="text-(--soft)">
         {member.rsvp === "maybe" ? "Maybe" : "No answer"}
       </span>
     ) : (
-      <span className="text-amber-700">Already answered</span>
+      <span className="text-(--warn)">Already answered</span>
     );
   }
   const owes = memberOwes(trip, member);
   return owes > 0 ? (
-    <span className="tabular-nums text-red-600">
+    <span className="tabular-nums text-(--bad)">
       {formatMoney(owes, trip.currency)}
     </span>
   ) : null;
@@ -422,37 +416,36 @@ const PreviewPanel = ({
   return (
     <section
       aria-label="Preview"
-      className="flex flex-col gap-3 rounded-lg bg-slate-50 p-4"
+      className="flex flex-col gap-4 rounded-(--r) bg-(--raise) p-5"
     >
-      <p className="text-sm font-medium text-slate-900">
+      <p className="font-semibold">
         Goes to {plural(preview.count, "person", "people")}
         {preview.count < selected && (
-          <span className="font-normal text-slate-500">
-            {" "}
-            · {selected - preview.count} of those picked already answered
+          <span className="font-normal text-(--soft)">
+            . {selected - preview.count} of those you picked already answered.
           </span>
         )}
       </p>
-      <ul className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-4">
         {preview.messages.map((message) => (
-          <li key={message.memberId} className="flex flex-col gap-1 text-sm">
-            <span className="text-xs font-medium text-slate-500">
+          <li key={message.memberId} className="flex flex-col gap-1.5">
+            <span className="text-[14px] font-semibold text-(--soft)">
               {message.name}
             </span>
-            <p className="rounded-lg bg-white px-3 py-2 text-slate-900 shadow-xs">
+            <p className="rounded-[18px] rounded-tl-md bg-(--surface) px-4 py-3 text-[15.5px] leading-normal">
               {message.text}
             </p>
             {sms && (
-              <p className="text-xs text-slate-500">
-                <span className="font-medium">By text:</span> {message.sms}
+              <p className="o-hint">
+                <span className="font-semibold">As a text:</span> {message.sms}
               </p>
             )}
           </li>
         ))}
       </ul>
       {more > 0 && (
-        <p className="text-xs text-slate-500">
-          And {plural(more, "more person", "more people")}, with their own
+        <p className="o-hint">
+          And {plural(more, "more person", "more people")}, each with their own
           details.
         </p>
       )}

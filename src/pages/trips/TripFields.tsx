@@ -1,8 +1,9 @@
 /** Fields shared by the create-trip form and a trip's settings. */
 import { useRef, useState, type DragEvent } from "react";
-import { Plus, X } from "lucide-react";
-import { Chip, Field, inputClass } from "@/components/form/Field";
+import { ImagePlus, Plus, X } from "lucide-react";
+import { Chip, Field } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
+import { textLinkClass } from "@/components/ui/link-styles";
 import { COVER_TYPES } from "@/lib/schemas/trip";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +37,7 @@ export const DestinationPicker = ({
   };
 
   return (
-    <Field group label="Destination" error={error}>
+    <Field group label="Where to?" error={error}>
       {() => (
         <div className="flex flex-wrap gap-2">
           {cities.map((city, index) => (
@@ -50,7 +51,7 @@ export const DestinationPicker = ({
             </Chip>
           ))}
           {adding ? (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-2">
               <input
                 autoFocus
                 aria-label="City name"
@@ -64,29 +65,28 @@ export const DestinationPicker = ({
                     setAdding(false);
                   }
                 }}
-                placeholder="City"
-                className={cn(inputClass, "h-9 w-36 text-sm")}
+                placeholder="City or country"
+                className="o-input small w-44"
               />
               <Button type="button" size="sm" onClick={addCity}>
                 Add
               </Button>
-              <Button
+              <button
                 type="button"
-                size="sm"
-                variant="ghost"
+                className="o-icon"
                 onClick={() => setAdding(false)}
               >
-                <X className="size-4" />
+                <X aria-hidden />
                 <span className="sr-only">Cancel</span>
-              </Button>
+              </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-3.5 text-sm text-slate-700 hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="k-pill inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Plus className="size-3.5" /> Add city
+              <Plus aria-hidden className="size-4" /> Somewhere else
             </button>
           )}
         </div>
@@ -121,7 +121,7 @@ export const CoverUpload = ({
   };
 
   return (
-    <Field group label="Cover image" error={error}>
+    <Field group label="Cover photo (optional)" error={error}>
       {(control) => (
         <div
           onDragOver={(e) => {
@@ -131,17 +131,26 @@ export const CoverUpload = ({
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           className={cn(
-            "relative flex min-h-24 flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border border-dashed p-4 text-center transition-colors",
-            dragging ? "border-blue-500 bg-blue-50" : "border-slate-200",
-            control["aria-invalid"] && "border-red-500",
+            "relative flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-(--r) p-5 text-center transition-colors",
+            preview
+              ? "isolate min-h-52 justify-end text-white"
+              : "min-h-36 border-[1.5px] border-dashed border-(--line-2)",
+            dragging && "border-(--ink) bg-(--tint)",
+            control["aria-invalid"] && "border-(--bad)",
           )}
         >
           {preview && (
-            <img
-              src={preview}
-              alt=""
-              className="absolute inset-0 size-full object-cover opacity-30"
-            />
+            <>
+              <img
+                src={preview}
+                alt=""
+                className="absolute inset-0 -z-10 size-full object-cover"
+              />
+              <span
+                aria-hidden
+                className="absolute inset-0 -z-10 bg-linear-to-t from-black/80 to-black/5"
+              />
+            </>
           )}
           <input
             ref={inputRef}
@@ -155,27 +164,41 @@ export const CoverUpload = ({
               e.target.value = "";
             }}
           />
-          <button
-            type="button"
-            data-field="coverImage"
-            aria-describedby={control["aria-describedby"]}
-            onClick={() => inputRef.current?.click()}
-            className="relative cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            {file || preview ? "Replace image" : "Click to upload"}
-          </button>
-          <p className="relative text-xs text-slate-500">
-            {file ? file.name : "PNG or JPG, up to 5MB"}
-          </p>
-          {(file || preview) && (
+          {!preview && (
+            <ImagePlus aria-hidden className="mb-1 size-7 text-(--ink)" />
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => onChange(null)}
-              className="relative cursor-pointer text-xs text-slate-600 underline-offset-2 hover:underline"
+              data-field="coverImage"
+              aria-describedby={control["aria-describedby"]}
+              onClick={() => inputRef.current?.click()}
+              className={
+                preview ? "k-btn white sm" : cn(textLinkClass, "text-base")
+              }
             >
-              Remove
+              {file || preview ? "Swap the photo" : "Choose a photo"}
             </button>
-          )}
+            {(file || preview) && (
+              <button
+                type="button"
+                onClick={() => onChange(null)}
+                className={
+                  preview ? "k-btn sm bg-black/60 text-white" : "k-btn ghost sm"
+                }
+              >
+                Take it off
+              </button>
+            )}
+          </div>
+          <p
+            className={cn(
+              "text-[14px]",
+              preview ? "text-white/90" : "text-(--soft)",
+            )}
+          >
+            {file ? file.name : preview ? null : "PNG or JPG, up to 5 MB"}
+          </p>
         </div>
       )}
     </Field>

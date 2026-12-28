@@ -1,15 +1,15 @@
 import { useId, useState } from "react";
 import { Check, ImageOff, Search } from "lucide-react";
 import { inputClass } from "@/components/form/Field";
+import { textLinkClass } from "@/components/ui/link-styles";
 import { useBrdrsSearch } from "@/hooks/useBrdrsSearch";
 import {
   formatMoney,
-  formatMoneyShort,
   formatShortDate,
   plural,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import { tripDays } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import type { BrdrsOffering, Trip } from "@/types/trip";
@@ -31,9 +31,6 @@ interface OfferingSearchProps {
   /** No more can be picked; the picked ones can still be unpicked. */
   full?: boolean;
 }
-
-const linkClass =
-  "cursor-pointer rounded font-medium text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500";
 
 /** Finds food, stays and experiences sold on BRDRS near the trip. */
 export const OfferingSearch = ({
@@ -68,18 +65,18 @@ export const OfferingSearch = ({
   else if (!offerings.length) {
     status = `Nothing on BRDRS ${where}${query.trim() ? ` for “${query.trim()}”` : ""}.`;
   } else {
-    status = `${plural(offerings.length, "result")} ${where}. BRDRS sells food, stays and experiences.`;
+    status = `${plural(offerings.length, "result")} ${where}.`;
   }
 
   return (
     <div className="flex flex-col gap-2">
-      <label htmlFor={id} className="text-sm text-slate-700">
+      <label htmlFor={id} className="o-label">
         {label}
       </label>
       <div className="relative">
         <Search
           aria-hidden
-          className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400"
+          className="pointer-events-none absolute left-4.5 top-1/2 size-5 -translate-y-1/2 text-(--faint)"
         />
         <input
           id={id}
@@ -91,14 +88,14 @@ export const OfferingSearch = ({
             if (e.key === "Enter") e.preventDefault();
           }}
           maxLength={100}
-          placeholder="Restaurants, hotels, tours"
+          placeholder="Food, stays, things to do"
           autoComplete="off"
           aria-describedby={`${id}-status`}
-          className={cn(inputClass, "pl-10 pr-28")}
+          className={cn(inputClass, "pl-12.5 pr-28")}
         />
         <span
           aria-hidden
-          className="pointer-events-none absolute right-3.5 top-1/2 max-w-24 -translate-y-1/2 truncate text-xs text-slate-400"
+          className="pointer-events-none absolute right-4 top-1/2 max-w-24 -translate-y-1/2 truncate text-[14px] text-(--faint)"
         >
           {everywhere ? "Anywhere" : trip.destination}
         </span>
@@ -123,25 +120,27 @@ export const OfferingSearch = ({
                   disabled={!isPicked && full}
                   onClick={() => onPick(offering)}
                   className={cn(
-                    "flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50",
+                    "flex w-full cursor-pointer items-center gap-3.5 rounded-(--r) p-3 text-left transition-shadow disabled:cursor-not-allowed disabled:opacity-50",
+                    "focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--ink)",
                     isPicked
-                      ? "border-blue-500 bg-blue-50/60"
-                      : "border-slate-200 hover:border-slate-300",
+                      ? "bg-(--tint) shadow-[inset_0_0_0_2.5px_var(--ink)]"
+                      : "shadow-[inset_0_0_0_1.5px_var(--line)] hover:shadow-[inset_0_0_0_1.5px_var(--line-2)]",
                   )}
                 >
                   <PickMark picked={isPicked} multiple={multiple} />
                   <OfferingImage src={offering.imageUrl} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-semibold text-slate-900">
+                    <span className="block text-[15px] font-semibold text-(--text) sm:truncate">
                       {offering.title}
                     </span>
-                    <span className="block truncate text-xs text-slate-500">
-                      {[offering.category, offering.summary]
-                        .filter(Boolean)
-                        .join(" · ")}
+                    <span className="block text-[14px] text-(--soft)">
+                      {offering.supplier}, {offering.location}
                     </span>
-                    <span className="block truncate text-xs text-slate-500">
-                      {offering.supplier} · {offering.location}
+                    <span className="block text-[14px] text-(--soft) sm:hidden">
+                      <b className="font-semibold tabular-nums text-(--text)">
+                        {formatMoney(offering.price, trip.currency)}
+                      </b>{" "}
+                      {offering.unit}
                     </span>
                     <OfferingNote
                       trip={trip}
@@ -149,7 +148,9 @@ export const OfferingSearch = ({
                       going={going}
                     />
                   </span>
-                  <OfferingPrice trip={trip} offering={offering} />
+                  <span className="shrink-0 max-sm:hidden">
+                    <OfferingPrice trip={trip} offering={offering} />
+                  </span>
                 </button>
               </li>
             );
@@ -157,16 +158,16 @@ export const OfferingSearch = ({
         </ul>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px]">
         <span
           id={`${id}-status`}
           role="status"
-          className={error ? "text-red-600" : "text-slate-500"}
+          className={error ? "text-(--bad)" : "text-(--soft)"}
         >
           {status}
         </span>
         {error ? (
-          <button type="button" onClick={retry} className={linkClass}>
+          <button type="button" onClick={retry} className={textLinkClass}>
             Try again
           </button>
         ) : (
@@ -175,7 +176,7 @@ export const OfferingSearch = ({
             <button
               type="button"
               onClick={() => setEverywhere((on) => !on)}
-              className={linkClass}
+              className={textLinkClass}
             >
               {everywhere
                 ? `Only near ${trip.destination}`
@@ -200,8 +201,8 @@ const PickMark = ({
     <span
       aria-hidden
       className={cn(
-        "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border",
-        picked ? "border-blue-500 bg-blue-500 text-white" : "border-slate-300",
+        "flex size-6 shrink-0 items-center justify-center rounded-lg border-2",
+        picked ? "border-(--blue) bg-(--blue) text-white" : "border-(--line-2)",
       )}
     >
       {picked && <Check className="size-3.5" strokeWidth={3} />}
@@ -210,8 +211,8 @@ const PickMark = ({
     <span
       aria-hidden
       className={cn(
-        "mt-0.5 size-5 shrink-0 rounded-full border bg-white",
-        picked ? "border-[6px] border-blue-500" : "border-slate-300",
+        "size-5.5 shrink-0 rounded-full border-2",
+        picked ? "border-[7px] border-(--ink)" : "border-(--line-2)",
       )}
     />
   );
@@ -222,7 +223,7 @@ const OfferingImage = ({ src }: { src: string | null }) => {
     return (
       <span
         aria-hidden
-        className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400"
+        className="flex size-14 shrink-0 items-center justify-center rounded-[13px] bg-(--raise) text-(--faint)"
       >
         <ImageOff className="size-4" />
       </span>
@@ -234,7 +235,7 @@ const OfferingImage = ({ src }: { src: string | null }) => {
       alt=""
       loading="lazy"
       onError={() => setFailed(true)}
-      className="size-12 shrink-0 rounded-lg bg-slate-100 object-cover"
+      className="size-14 shrink-0 rounded-[13px] bg-(--raise) object-cover"
     />
   );
 };
@@ -248,10 +249,10 @@ export const OfferingPrice = ({
   offering: BrdrsOffering;
 }) => (
   <span className="shrink-0 text-right">
-    <span className="block text-[15px] font-semibold tabular-nums text-slate-900">
+    <span className="block text-[15px] font-semibold tabular-nums text-(--text)">
       {formatMoney(offering.price, trip.currency)}
     </span>
-    <span className="block text-xs text-slate-500">{offering.unit}</span>
+    <span className="block text-[14px] text-(--soft)">{offering.unit}</span>
   </span>
 );
 
@@ -267,20 +268,20 @@ const OfferingNote = ({
 }) => {
   if (offering.overApprovalLimit) {
     return (
-      <span className="block text-xs text-amber-700">
-        Over the {formatMoneyShort(trip.approvalThreshold ?? 0, trip.currency)}{" "}
-        approval limit for {plural(going, "person", "people")}
+      <span className="block text-[14px] text-(--warn)">
+        Over the {formatMoney(trip.approvalThreshold ?? 0, trip.currency)} limit
+        for {plural(going, "person", "people")}
       </span>
     );
   }
   const until = offering.freeCancellationUntil;
   if (!until) return null;
   return until >= toISODate(startOfToday()) ? (
-    <span className="block text-xs text-green-700">
+    <span className="block text-[14px] text-(--good)">
       Free cancellation until {formatShortDate(until)}
     </span>
   ) : (
-    <span className="block text-xs text-slate-500">
+    <span className="block text-[14px] text-(--soft)">
       Free cancellation has ended
     </span>
   );
@@ -294,14 +295,14 @@ export const PickedOffering = ({
   trip: Trip;
   offering: BrdrsOffering;
 }) => (
-  <div className="flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
+  <div className="flex min-w-0 flex-1 items-center gap-3 rounded-[14px] bg-(--raise) px-3 py-2">
     <OfferingImage src={offering.imageUrl} />
     <span className="min-w-0 flex-1">
-      <span className="block truncate text-[15px] text-slate-900">
+      <span className="block truncate text-[15px] text-(--text)">
         {offering.title}
       </span>
-      <span className="block truncate text-xs text-slate-500">
-        {offering.supplier} · {offering.location}
+      <span className="block truncate text-[14px] text-(--soft)">
+        {offering.supplier}, {offering.location}
       </span>
     </span>
     <OfferingPrice trip={trip} offering={offering} />

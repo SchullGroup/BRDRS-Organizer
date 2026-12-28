@@ -1,371 +1,429 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Check, X } from "lucide-react";
-import { PageHeader } from "@/components/PageHeader";
+import {
+  Banknote,
+  BedDouble,
+  CalendarCheck,
+  ChartNoAxesColumn,
+  Check,
+  FileText,
+  MessageCircleWarning,
+  PartyPopper,
+  UserPlus,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import { Btn, Empty, Notice, RowLink, Timeline } from "@/kit/kit";
+import {
+  countdown,
+  daysUntil,
+  formatDateRange,
+  formatDayLabel,
+  formatMoney,
+  formatShortDate,
+  formatWeekdayDate,
+  plain,
+  plural,
+} from "@/components/format";
+import { Avatar } from "@/components/ui/Avatar";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { textLinkClass } from "@/components/ui/link-styles";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { StatGroup, type Stat } from "@/components/ui/StatGroup";
 import { tripPath } from "@/config/navigation";
 import { useCopy } from "@/hooks/useCopy";
 import {
-  daysUntil,
-  formatAge,
-  formatDateRange,
-  formatMoney,
-  formatMoneyShort,
-  formatShortDate,
-  plural,
-} from "@/lib/format";
-import {
   bookingStats,
   installmentStates,
+  isActiveTrip,
   tripActionItems,
   tripPhase,
   tripStats,
   type InstallmentState,
+  type TripPhase,
 } from "@/lib/trip-stats";
 import { canDelete } from "@/lib/trip-status";
 import { cn } from "@/lib/utils";
-import type {
-  ActionItem,
-  Readiness as TripReadiness,
-  ReadinessItem,
-  Trip,
-} from "@/types/trip";
+import { TripPhoto } from "@/pages/trips/TripPhoto";
+import type { ActionItem, Trip } from "@/types/trip";
 import { inviteUrl } from "./invite";
 import { LockBookingsDialog } from "./LockBookingsDialog";
 import { useTripOutlet } from "./trip-outlet";
 import { DeleteTripButton } from "./TripEndActions";
 
-function timing(trip: Trip) {
-  const phase = tripPhase(trip);
-  if (phase === "draft") return "Draft";
-  if (phase === "cancelled") return "Cancelled";
-  if (phase === "past") return "Trip ended";
-  if (phase === "ongoing") return "Happening now";
-  const days = trip.startDate ? daysUntil(trip.startDate) : null;
-  return days === null ? null : `${plural(days, "day")} to go`;
+function timing(trip: Trip, phase: TripPhase) {
+  if (phase === "draft") return "Only you can see it until you publish it.";
+  if (phase === "cancelled") return "This trip was cancelled.";
+  if (phase === "past")
+    return trip.settledAt
+      ? "Over and settled."
+      : "It’s over. Time to close it out.";
+  if (phase === "ongoing" || !trip.startDate) return "It’s happening now.";
+  const { big, small } = countdown(daysUntil(trip.startDate));
+  return `${big} ${small}.`;
 }
 
 export const TripOverviewPage = () => {
   const trip = useTripOutlet();
-  const stats = tripStats(trip);
-  const { copied, copy } = useCopy();
   const [lockOpen, setLockOpen] = useState(false);
-  const navigate = useNavigate();
-
-  const description = [
-    trip.destination,
-    formatDateRange(trip.startDate, trip.endDate),
-    timing(trip),
-    trip.myRole === "organizer"
-      ? "You're the organizer"
-      : "You're a co-organizer",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
+  const phase = tripPhase(trip);
   const bookings = bookingStats(trip);
-  const pendingBookings = bookings.total - bookings.locked;
-  const overview: Stat[] = [
-    {
-      label: "Going",
-      value: `${stats.going} of ${stats.total}`,
-      hint: stats.maybe ? `${stats.maybe} maybe` : undefined,
-    },
-    {
-      label: "Collected",
-      value: formatMoney(stats.collected, trip.currency),
-      hint: stats.target
-        ? `${stats.collectedPercent}% of ${formatMoneyShort(stats.target, trip.currency)}`
-        : "No budget set",
-    },
-    {
-      label: "Bookings locked",
-      value: `${bookings.locked} of ${bookings.total}`,
-      hint: pendingBookings > 0 ? `${pendingBookings} pending` : undefined,
-      hintTone: "warning",
-    },
-    {
-      label: "Overdue",
-      value: formatMoney(stats.overdueAmount, trip.currency),
-      hint: stats.overdueMembers
-        ? plural(stats.overdueMembers, "member")
-        : "Nobody",
-      hintTone: stats.overdueMembers ? "danger" : "muted",
-    },
-  ];
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title={trip.name}
-        description={description}
-        actions={
-          <>
-            {canDelete(trip) && (
-              <DeleteTripButton trip={trip} variant="outline" />
-            )}
-            {trip.status !== "cancelled" && (
-              <Button variant="outline" onClick={() => copy(inviteUrl(trip))}>
-                {copied ? "Link copied" : "Copy invite link"}
-              </Button>
-            )}
-            {trip.status === "draft" ? (
-              <Button onClick={() => navigate(tripPath(trip.id, "edit"))}>
-                Finish and publish
-              </Button>
-            ) : trip.status === "cancelled" ? null : (
-              <Button
-                disabled={!bookings.held.length}
-                title={
-                  bookings.held.length ? undefined : "No held bookings to lock"
-                }
-                onClick={() => setLockOpen(true)}
-              >
-                Lock bookings
-              </Button>
-            )}
-          </>
-        }
-      />
+    <div className="k-page">
+      <header className="o-hero">
+        <TripPhoto trip={trip} />
+        <div className="words">
+          <h1>{trip.name}</h1>
+          <p>
+            {[
+              trip.destination,
+              trip.startDate && formatDateRange(trip.startDate, trip.endDate),
+            ]
+              .filter(Boolean)
+              .join(", ") || "No destination or dates yet"}
+            . {timing(trip, phase)}
+          </p>
+        </div>
+        <Actions
+          trip={trip}
+          phase={phase}
+          canLock={bookings.held.length > 0}
+          onLock={() => setLockOpen(true)}
+        />
+      </header>
       <LockBookingsDialog
         trip={trip}
         open={lockOpen}
         onOpenChange={setLockOpen}
         plans={bookings.held}
       />
-      <span role="status" className="sr-only">
-        {copied ? "Invite link copied" : ""}
-      </span>
 
-      <StatGroup stats={overview} />
+      <StatGroup stats={numbers(trip, bookings)} />
 
-      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <Readiness trip={trip} readiness={trip.readiness} />
-          <PaymentSchedule trip={trip} />
-        </div>
-        <div className="flex flex-col gap-5">
-          <NeedsAction trip={trip} items={tripActionItems(trip)} />
-          <RecentActivity trip={trip} />
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        {phase === "cancelled" ? (
+          <Notice title="This trip was cancelled">
+            Everything on it stays here to look back at, but nothing can be
+            changed.
+          </Notice>
+        ) : (
+          <ToDo trip={trip} />
+        )}
+        <div className="grid grid-cols-1 gap-5">
+          <WhosComing trip={trip} />
+          <PaymentDates trip={trip} />
+          <Lately trip={trip} />
         </div>
       </div>
     </div>
   );
 };
 
-const READINESS_ICON: Record<ReadinessItem["state"], ReactNode> = {
-  done: (
-    <span className="flex size-7 items-center justify-center rounded-full bg-green-50 text-green-600">
-      <Check className="size-3.5" strokeWidth={2.5} />
-      <span className="sr-only">Done</span>
-    </span>
-  ),
-  attention: (
-    <span className="flex size-7 items-center justify-center rounded-full bg-amber-50 text-xs font-bold text-amber-600">
-      !<span className="sr-only">Needs attention</span>
-    </span>
-  ),
-  blocked: (
-    <span className="flex size-7 items-center justify-center rounded-full bg-red-50 text-red-500">
-      <X className="size-3.5" strokeWidth={2.5} />
-      <span className="sr-only">Not ready</span>
-    </span>
-  ),
-};
-
-/** The backend's checks of each area of the trip. */
-const Readiness = ({
+/** What makes sense to do with the trip as it stands, the main thing first. */
+const Actions = ({
   trip,
-  readiness,
+  phase,
+  canLock,
+  onLock,
 }: {
   trip: Trip;
-  readiness: TripReadiness | null;
+  phase: TripPhase;
+  canLock: boolean;
+  onLock: () => void;
 }) => {
-  const items = readiness?.items ?? [];
-  const done = items.filter((item) => item.state === "done").length;
+  const { copied, copy } = useCopy();
+  const navigate = useNavigate();
+  const copyLink = (
+    <Button variant="outline" onClick={() => copy(inviteUrl(trip))}>
+      {copied ? "Link copied" : "Copy invite link"}
+    </Button>
+  );
+  return (
+    <div className="k-acts">
+      {phase === "draft" ? (
+        <>
+          <Button onClick={() => navigate(tripPath(trip.id, "edit"))}>
+            Finish and publish
+          </Button>
+          {copyLink}
+        </>
+      ) : phase === "past" ? (
+        <>
+          <Btn to={tripPath(trip.id, "finished")}>
+            {trip.settledAt ? "See the final accounts" : "Close it out"}
+          </Btn>
+          <Btn kind="soft" to={tripPath(trip.id, "copy")}>
+            Copy this trip
+          </Btn>
+        </>
+      ) : phase !== "cancelled" ? (
+        <>
+          {canLock && <Button onClick={onLock}>Lock bookings</Button>}
+          {copyLink}
+        </>
+      ) : null}
+      {canDelete(trip) && <DeleteTripButton trip={trip} variant="outline" />}
+      <span role="status" className="sr-only">
+        {copied ? "Invite link copied" : ""}
+      </span>
+    </div>
+  );
+};
+
+function numbers(
+  trip: Trip,
+  bookings: ReturnType<typeof bookingStats>,
+): Stat[] {
+  const stats = tripStats(trip);
+  const pending = bookings.total - bookings.locked;
+  return [
+    {
+      label: "Going",
+      value: `${stats.going} of ${stats.total}`,
+      hint: stats.maybe ? `${stats.maybe} maybe` : undefined,
+    },
+    {
+      label: "Paid in",
+      value: formatMoney(stats.collected, trip.currency),
+      hint: stats.target
+        ? `${stats.collectedPercent}% of ${formatMoney(stats.target, trip.currency)}`
+        : "No budget set",
+    },
+    {
+      label: "Bookings locked",
+      value: `${bookings.locked} of ${bookings.total}`,
+      hint: pending > 0 ? `${pending} still open` : undefined,
+      hintTone: "warning",
+    },
+    {
+      label: "Late",
+      value: formatMoney(stats.overdueAmount, trip.currency),
+      hint: stats.overdueMembers
+        ? `From ${plural(stats.overdueMembers, "person", "people")}`
+        : "Nobody is late",
+      hintTone: stats.overdueMembers ? "danger" : "muted",
+    },
+  ];
+}
+
+const ICONS: Record<string, LucideIcon> = {
+  wallet: Wallet,
+  rsvps: Users,
+  payments: Banknote,
+  documents: FileText,
+  rooms: BedDouble,
+  plans: CalendarCheck,
+  requests: UserPlus,
+  disputes: MessageCircleWarning,
+};
+
+/** `readiness-payments`, `poll-…`, `doc-reported-…` or `settle`. */
+const iconFor = (item: ActionItem) =>
+  item.id.startsWith("poll-")
+    ? ChartNoAxesColumn
+    : item.id === "settle"
+      ? PartyPopper
+      : (ICONS[item.id.replace("readiness-", "")] ?? FileText);
+
+const TONES: Record<ActionItem["tone"], string> = {
+  danger: "bg-(--bad-bg) text-(--bad)",
+  warning: "bg-(--warn-bg) text-(--warn)",
+  info: "bg-(--tint) text-(--ink)",
+};
+
+/** Everything waiting for the organiser, then what's already sorted. */
+const ToDo = ({ trip }: { trip: Trip }) => {
+  const items = tripActionItems(trip);
+  const done = (trip.readiness?.items ?? []).filter((i) => i.state === "done");
+
   return (
     <SectionCard
-      title="Trip readiness"
-      action={
-        items.length > 0 && (
-          <Badge tone={readiness?.ready ? "success" : "warning"}>
-            {done} of {items.length} ready
-          </Badge>
-        )
+      flush
+      title={
+        items.length
+          ? `${plural(items.length, "thing")} to sort out`
+          : "Nothing to sort out"
       }
     >
       {items.length ? (
-        <ul className="divide-y divide-slate-100">
-          {items.map((item) => (
-            <li key={item.id} className="flex items-start gap-3 py-3">
-              {READINESS_ICON[item.state]}
-              <div className="min-w-0 flex-1">
-                <p className="text-[15px] text-slate-900">{item.label}</p>
-                <p className="text-xs text-slate-500">{item.detail}</p>
-              </div>
-              {item.state !== "done" && item.to !== null && (
-                <Link
-                  to={tripPath(trip.id, item.to)}
-                  className="shrink-0 self-center text-sm font-semibold text-blue-600 hover:underline"
-                >
-                  Open<span className="sr-only">: {item.label}</span>
-                </Link>
-              )}
+        <ul>
+          {items.map((item) => {
+            const Icon = iconFor(item);
+            const poll = trip.polls.find((p) => item.id === `poll-${p.id}`);
+            return (
+              <li key={item.id}>
+                <RowLink
+                  to={tripPath(
+                    trip.id,
+                    item.id === "settle" ? "finished" : item.to,
+                  )}
+                  icon={
+                    <span
+                      className={cn(
+                        "grid size-11 shrink-0 place-items-center rounded-full",
+                        TONES[item.tone],
+                      )}
+                    >
+                      <Icon aria-hidden className="size-5" />
+                    </span>
+                  }
+                  title={
+                    item.id === "settle"
+                      ? "The trip is over. Close it out"
+                      : poll?.closesOn
+                        ? `Voting closes ${formatWeekdayDate(poll.closesOn)}`
+                        : item.title
+                  }
+                  note={plain(item.detail)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : trip.readiness ? (
+        <Empty mood="happy" title="You’re on top of it">
+          {done.length
+            ? "Everything on the list is sorted. We’ll tell you when something needs you."
+            : "Things to do show up here once people start joining and paying."}
+        </Empty>
+      ) : (
+        <p className="px-6 pb-6 text-(--soft)">
+          We couldn’t load the checks. They’ll show when the trip next
+          refreshes.
+        </p>
+      )}
+      {done.length > 0 && (
+        <ul className="flex flex-wrap gap-x-6 gap-y-2 border-t border-(--line) px-6 py-5 text-[15px] text-(--soft)">
+          {done.map((item) => (
+            <li key={item.id} className="flex items-center gap-2">
+              <Check
+                aria-label="Sorted"
+                strokeWidth={2.8}
+                className="size-4 text-(--good)"
+              />
+              {item.label}
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="text-sm text-slate-500">
-          {readiness
-            ? "Checks appear here once people start joining and paying."
-            : "We couldn't load the checks. They'll show when the trip next refreshes."}
-        </p>
       )}
     </SectionCard>
   );
 };
 
-const INSTALLMENT_BADGE: Record<
-  InstallmentState,
-  { label: string; tone: BadgeTone }
-> = {
-  collected: { label: "Collected", tone: "success" },
-  overdue: { label: "Overdue", tone: "danger" },
-  next: { label: "Next", tone: "info" },
-  scheduled: { label: "Scheduled", tone: "neutral" },
+/** Faces first: a trip is its people. */
+const WhosComing = ({ trip }: { trip: Trip }) => {
+  const going = trip.members.filter((m) => m.rsvp === "going");
+  const { maybe, pending } = tripStats(trip);
+  const shown = going.slice(0, going.length > 8 ? 7 : 8);
+  return (
+    <SectionCard
+      title={tripPhase(trip) === "past" ? "Who went" : "Who’s coming"}
+      action={
+        <Link to={tripPath(trip.id, "members")} className={textLinkClass}>
+          See everyone
+        </Link>
+      }
+    >
+      <div className="flex flex-wrap pl-2">
+        {shown.map((m) => (
+          <span
+            key={m.id}
+            title={m.name}
+            className="-ml-2 rounded-full ring-3 ring-(--surface)"
+          >
+            <Avatar name={m.name} className="size-11.5" />
+          </span>
+        ))}
+        {going.length > shown.length && (
+          <span className="k-avatar -ml-2 size-11.5 bg-(--raise) text-[14px] text-(--text) ring-3 ring-(--surface)">
+            +{going.length - shown.length}
+          </span>
+        )}
+      </div>
+      <p className="mt-4 text-[15px] text-(--soft)">
+        {[
+          `${going.length} ${tripPhase(trip) === "past" ? "went" : "going"}`,
+          maybe && `${maybe} maybe`,
+          pending && `${pending} still to answer`,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      </p>
+    </SectionCard>
+  );
 };
 
-const PaymentSchedule = ({ trip }: { trip: Trip }) => (
+const DUE_BADGE: Record<InstallmentState, { label: string; tone: BadgeTone }> =
+  {
+    collected: { label: "All in", tone: "success" },
+    overdue: { label: "Some late", tone: "danger" },
+    next: { label: "Next", tone: "info" },
+    scheduled: { label: "Later", tone: "neutral" },
+  };
+
+const PaymentDates = ({ trip }: { trip: Trip }) => (
   <SectionCard
-    title="Payment schedule"
+    title="Payment dates"
     action={
-      <Link
-        to={tripPath(trip.id, "wallet")}
-        className="text-sm font-medium text-blue-600 hover:underline"
-      >
-        Edit
-      </Link>
+      isActiveTrip(trip) && (
+        <Link to={tripPath(trip.id, "wallet")} className={textLinkClass}>
+          Change
+        </Link>
+      )
     }
   >
     {trip.paymentSchedule.length ? (
       <>
-        <ul className="flex flex-col">
-          {installmentStates(trip).map(({ installment, state }) => {
-            const badge = INSTALLMENT_BADGE[state];
-            return (
-              <li
-                key={installment.id}
-                className="grid grid-cols-[auto_4rem_1fr_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[auto_4rem_1fr_auto_9rem]"
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "size-3.5 rounded-full",
-                    state === "collected" && "bg-green-500",
-                    state === "overdue" && "bg-red-500",
-                    state === "next" && "border-2 border-blue-500",
-                    state === "scheduled" && "border-2 border-slate-300",
-                  )}
-                />
-                <span className="text-sm text-slate-500">
-                  {formatShortDate(installment.dueDate)}
-                </span>
-                <span className="text-[15px] text-slate-900">
-                  {installment.label}
-                </span>
-                <span className="text-right text-[15px] font-semibold tabular-nums text-slate-900">
+        <ul className="o-list -my-1">
+          {installmentStates(trip).map(({ installment, state }) => (
+            <li
+              key={installment.id}
+              className="flex items-center justify-between gap-4 py-3"
+            >
+              <span className="min-w-0">
+                <b className="block font-semibold tabular-nums">
                   {formatMoney(installment.amount, trip.currency)}
-                </span>
-                <span className="col-start-3 sm:col-start-auto sm:text-right">
-                  <Badge tone={badge.tone}>{badge.label}</Badge>
-                </span>
-              </li>
-            );
-          })}
+                </b>
+                <small className="block text-[14px] text-(--soft)">
+                  {installment.label}, by {formatShortDate(installment.dueDate)}
+                </small>
+              </span>
+              <Badge tone={DUE_BADGE[state].tone}>
+                {DUE_BADGE[state].label}
+              </Badge>
+            </li>
+          ))}
         </ul>
-        <p className="mt-2 text-xs text-slate-500">
+        <p className="mt-3 text-[14px] text-(--soft)">
           {trip.wallet?.mode === "custom"
-            ? "For the standard share · scales to each person's own"
-            : "Per person"}
+            ? "For the standard share. Anyone paying more or less pays in proportion."
+            : "Each person pays this."}
         </p>
       </>
     ) : (
-      <p className="text-sm text-slate-500">
-        No payments scheduled yet. Set amounts and due dates in the group
-        wallet.
+      <p className="text-[15px] text-(--soft)">
+        No payment dates yet. Set how much and when in the group wallet.
       </p>
     )}
   </SectionCard>
 );
 
-const DOT_TONE: Record<ActionItem["tone"], string> = {
-  warning: "bg-orange-500",
-  danger: "bg-red-500",
-  info: "bg-blue-500",
-};
-
-const NeedsAction = ({ trip, items }: { trip: Trip; items: ActionItem[] }) => (
-  <SectionCard
-    title="Needs your action"
-    action={
-      items.length > 0 && <Badge tone="danger">{items.length} open</Badge>
-    }
-  >
-    {items.length ? (
-      <ul className="flex flex-col gap-2">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className="flex items-center gap-3 rounded-lg border border-slate-200 px-3.5 py-3"
-          >
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                DOT_TONE[item.tone],
-              )}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="text-[15px] text-slate-900">{item.title}</p>
-              <p className="truncate text-xs text-slate-500">{item.detail}</p>
-            </div>
-            <Link
-              to={tripPath(trip.id, item.to)}
-              className="shrink-0 text-sm font-semibold text-blue-600 hover:underline"
-            >
-              Open<span className="sr-only">: {item.title}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <p className="text-sm text-slate-500">You're all caught up.</p>
-    )}
-  </SectionCard>
-);
-
-const RecentActivity = ({ trip }: { trip: Trip }) => (
-  <SectionCard title="Recent activity">
+const Lately = ({ trip }: { trip: Trip }) => (
+  <SectionCard title="Lately">
     {trip.activity.length ? (
-      <ul className="flex flex-col gap-2.5">
-        {trip.activity.slice(0, 6).map((item) => (
-          <li key={item.id} className="flex items-baseline gap-3 text-sm">
-            <span
-              aria-hidden
-              className="size-1.5 shrink-0 -translate-y-0.5 rounded-full bg-slate-400"
-            />
-            <p className="min-w-0 flex-1 text-slate-700">{item.text}</p>
-            <time dateTime={item.at} className="shrink-0 text-slate-400">
-              {formatAge(item.at)}
-            </time>
-          </li>
-        ))}
-      </ul>
+      <div className="-mb-5">
+        <Timeline
+          items={trip.activity.slice(0, 6).map((item) => ({
+            title: item.text,
+            note: <time dateTime={item.at}>{formatDayLabel(item.at)}</time>,
+          }))}
+        />
+      </div>
     ) : (
-      <p className="text-sm text-slate-500">Nothing yet.</p>
+      <p className="text-[15px] text-(--soft)">Nothing has happened yet.</p>
     )}
   </SectionCard>
 );

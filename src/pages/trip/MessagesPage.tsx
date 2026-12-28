@@ -8,23 +8,22 @@ import {
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BellOff,
+  ChevronRight,
   CircleAlert,
   Clock,
-  CloudOff,
   EllipsisVertical,
   FileText,
   MapPin,
   Megaphone,
-  MessageSquare,
   Pin,
   Plus,
-  SearchX,
   X,
 } from "lucide-react";
+import { Empty, RowLink } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { Field, inputClass } from "@/components/form/Field";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Avatar } from "@/components/ui/Avatar";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
@@ -47,7 +46,7 @@ import {
   formatMoney,
   plural,
   shortName,
-} from "@/lib/format";
+} from "@/components/format";
 import { openSplits, splitProgress } from "@/lib/ledger";
 import {
   announcementSchema,
@@ -70,14 +69,14 @@ import { useTripOutlet } from "./trip-outlet";
 
 const AUDIENCES = [
   { value: "everyone", label: "Everyone" },
-  { value: "going", label: "Going only" },
-  { value: "unpaid", label: "Haven't paid" },
+  { value: "going", label: "Going" },
+  { value: "unpaid", label: "Still owe" },
 ] as const;
 
 const AUDIENCE_LABEL: Record<AnnouncementAudience, string> = {
   everyone: "everyone",
   going: "people going",
-  unpaid: "people who haven't paid",
+  unpaid: "people who still owe",
 };
 
 /** A new header (avatar, name, time) after a gap this long. */
@@ -132,8 +131,8 @@ export const MessagesPage = () => {
   if (!trip.chat) {
     return error ? (
       <PageMessage
-        icon={CloudOff}
-        title="We couldn't load the chat"
+        mood="oops"
+        title="We couldn’t load the chat"
         text={errorMessage(error, "Something went wrong on our side.")}
         action={
           <Button variant="outline" onClick={() => setAttempt((n) => n + 1)}>
@@ -149,7 +148,7 @@ export const MessagesPage = () => {
   return (
     <div className="flex flex-col">
       <h1 className="sr-only">Messages</h1>
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21.25rem]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <ChatPanel trip={trip} chat={trip.chat} />
         <div className="flex flex-col gap-5">
           <AnnouncementCard trip={trip} />
@@ -181,7 +180,7 @@ function useMessageSearch(tripId: string, query: string) {
           setFound({
             query,
             messages: null,
-            error: errorMessage(failure, "We couldn't search the chat."),
+            error: errorMessage(failure, "We couldn’t search the chat."),
           }),
       );
     }, 300);
@@ -236,12 +235,12 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
     onPin: (message) =>
       void run(
         () => pinMessage(trip.id, message.id),
-        "We couldn't pin the message. Try again.",
+        "We couldn’t pin the message. Try again.",
       ),
     onUnpin: (message) =>
       void run(
         () => unpinMessage(trip.id, message.id),
-        "We couldn't unpin the message. Try again.",
+        "We couldn’t unpin the message. Try again.",
       ),
     onDelete: (message) => {
       setDeleting(message);
@@ -258,62 +257,69 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
   return (
     <section
       aria-labelledby="chat-title"
-      className="flex h-[75dvh] min-h-120 flex-col overflow-hidden rounded-xl border border-slate-200 xl:h-[calc(100dvh-11rem)]"
+      className="k-card flush flex h-[calc(100dvh-8.5rem)] min-h-120 flex-col xl:h-[calc(100dvh-9rem)]"
     >
-      <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3.5">
+      <div className="flex items-center gap-3 border-b border-(--line) px-5 py-4 sm:px-6">
         <div className="min-w-0 flex-1">
-          <h2 id="chat-title" className="font-semibold text-slate-900">
+          <h2 id="chat-title" className="k-h2">
             Trip chat
           </h2>
-          <p className="truncate text-xs text-slate-500">
-            {plural(trip.members.length, "member")} · only people on this trip
-            can see it
+          <p className="text-[15px] text-(--soft)">
+            {plural(trip.members.length, "person", "people")}. Nobody else can
+            read it.
           </p>
         </div>
         <Button
           variant="outline"
+          size="sm"
           aria-pressed={chat.muted}
-          onClick={() =>
-            void run(
+          disabled={pending}
+          onClick={async () => {
+            const done = await run(
               () => setChatMuted(trip.id, !chat.muted),
-              "We couldn't change your chat notifications. Try again.",
-            )
-          }
+              "We couldn’t change your chat notifications. Try again.",
+            );
+            if (done) toast(chat.muted ? "Chat unmuted" : "Chat muted for you");
+          }}
           className="shrink-0"
         >
-          {chat.muted && <BellOff aria-hidden className="size-4" />}
-          {chat.muted ? "Unmute" : "Mute for me"}
+          {chat.muted && <BellOff aria-hidden />}
+          {chat.muted ? "Unmute" : "Mute"}
         </Button>
       </div>
 
       {error && (
         <p
           role="alert"
-          className="border-b border-red-100 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+          className="bg-(--bad-bg) px-5 py-3 text-[15px] font-semibold text-(--bad) sm:px-6"
         >
           {error}
         </p>
       )}
 
       {pinned && !query && (
-        <div className="flex items-center gap-3 border-b border-slate-200 bg-blue-50/60 px-4 py-2.5">
+        <div className="flex items-start gap-3 bg-(--tint) py-3 pr-3 pl-5 sm:pl-6">
           <Pin
             aria-hidden
-            className="size-4 shrink-0 rotate-45 text-blue-600"
+            className="mt-0.5 size-4.5 shrink-0 rotate-45 text-(--ink)"
           />
-          <p className="min-w-0 flex-1 truncate text-sm text-slate-700">
-            <span className="font-semibold text-slate-900">
-              Pinned · {authorName(pinned, members)}:
-            </span>{" "}
+          <p className="line-clamp-2 min-w-0 flex-1 text-[15px]">
+            <b className="font-semibold">
+              Pinned by{" "}
+              {authorName(pinned, members) === "You"
+                ? "you"
+                : authorName(pinned, members)}
+              .
+            </b>{" "}
             {pinned.text}
           </p>
           <button
             type="button"
             disabled={pending}
             onClick={() => actions.onUnpin(pinned)}
-            className="shrink-0 cursor-pointer rounded-md p-1 text-slate-500 hover:bg-blue-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed"
+            className="o-icon -my-2"
           >
-            <X className="size-4" />
+            <X aria-hidden />
             <span className="sr-only">Unpin</span>
           </button>
         </div>
@@ -322,7 +328,7 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
       {query && (
         <p
           role="status"
-          className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600"
+          className="bg-(--raise) px-5 py-3 text-[15px] text-(--soft) sm:px-6"
         >
           {search.error ||
             (search.messages
@@ -343,7 +349,7 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
             ? () =>
                 run(
                   () => loadEarlierMessages(trip.id),
-                  "We couldn't load earlier messages. Try again.",
+                  "We couldn’t load earlier messages. Try again.",
                 )
             : undefined
         }
@@ -358,12 +364,15 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
           description={
             deleting.authorId === trip.members.find((m) => m.isYou)?.id
               ? "It shows as deleted for everyone."
-              : `${authorName(deleting, members)}'s message shows as deleted for everyone.`
+              : `${authorName(deleting, members)}’s message shows as deleted for everyone.`
           }
-          confirmLabel="Delete"
+          confirmLabel="Delete it"
           cancelLabel="Keep it"
-          onConfirm={() => deleteMessage(trip.id, deleting.id)}
-          errorMessage="We couldn't delete the message. Try again."
+          onConfirm={async () => {
+            await deleteMessage(trip.id, deleting.id);
+            toast("Message deleted");
+          }}
+          errorMessage="We couldn’t delete the message. Try again."
         />
       )}
     </section>
@@ -433,26 +442,14 @@ const MessageList = ({
 
   if (!rows.length) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+      <div className="grid flex-1 place-items-center overflow-y-auto">
         {searching ? (
-          <>
-            <SearchX className="size-5 text-slate-400" />
-            <p className="text-sm font-medium text-slate-900">
-              No messages match
-            </p>
-            <p className="text-sm text-slate-500">Try a different word.</p>
-          </>
+          <Empty title="No messages match">Try a different word.</Empty>
         ) : (
-          <>
-            <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-              <MessageSquare className="size-5" />
-            </span>
-            <p className="mt-2 font-semibold text-slate-900">No messages yet</p>
-            <p className="max-w-xs text-sm text-pretty text-slate-500">
-              Say hello, or post an announcement to get everyone on the same
-              page.
-            </p>
-          </>
+          <Empty mood="hello" title="Say hello">
+            Nobody has written anything yet. What you post here goes to everyone
+            on the trip.
+          </Empty>
         )}
       </div>
     );
@@ -463,11 +460,12 @@ const MessageList = ({
       ref={scrollRef}
       role="log"
       aria-label="Messages"
-      className="flex flex-1 flex-col gap-1 overflow-y-auto px-4 py-5"
+      className="flex flex-1 flex-col gap-1 overflow-y-auto px-5 py-6 sm:px-6"
     >
       {earlier && (
         <Button
           variant="outline"
+          size="sm"
           isLoading={loadingEarlier}
           onClick={async () => {
             setLoadingEarlier(true);
@@ -496,7 +494,7 @@ const MessageList = ({
             className={cn(startsGroup && index > 0 && "mt-3")}
           >
             {newDay && (
-              <p className="mb-3 flex items-center gap-3 text-xs font-medium text-slate-400 before:h-px before:flex-1 before:bg-slate-200 after:h-px after:flex-1 after:bg-slate-200">
+              <p className="mt-2 mb-4 text-center text-[14px] font-semibold text-(--faint)">
                 {day}
               </p>
             )}
@@ -523,7 +521,7 @@ const MessageList = ({
 };
 
 const bubble =
-  "max-w-[min(34rem,85%)] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[15px]";
+  "max-w-[min(34rem,85%)] whitespace-pre-wrap break-words rounded-[20px] px-4 py-2.5 text-[15.5px] leading-normal";
 
 const MessageMenu = ({
   message,
@@ -535,8 +533,8 @@ const MessageMenu = ({
   const pinned = actions.pinnedId === message.id;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 opacity-0 hover:bg-slate-100 hover:text-slate-700 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 group-hover:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
-        <EllipsisVertical className="size-4" />
+      <DropdownMenuTrigger className="o-icon size-9 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
+        <EllipsisVertical aria-hidden />
         <span className="sr-only">Message actions</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -548,7 +546,7 @@ const MessageMenu = ({
           {pinned ? "Unpin message" : "Pin message"}
         </DropdownMenuItem>
         <DropdownMenuItem
-          className="text-red-600 data-highlighted:bg-red-50"
+          className="bad"
           onSelect={() => actions.onDelete(message)}
         >
           Delete message
@@ -584,7 +582,7 @@ const MessageItem = ({
   if (message.system) {
     return (
       <p className="flex justify-center">
-        <span className="rounded-full bg-slate-100 px-3 py-1 text-center text-xs text-slate-600">
+        <span className="text-center text-[14px] text-(--soft)">
           {message.text}
         </span>
       </p>
@@ -612,7 +610,7 @@ const MessageItem = ({
   const failed = !!outgoing?.message.failed;
   // A message that didn't send has a warning beside it, not the menu.
   const menu = failed ? (
-    <CircleAlert aria-hidden className="size-4.5 shrink-0 text-red-600" />
+    <CircleAlert aria-hidden className="size-4.5 shrink-0 text-(--bad)" />
   ) : (
     !message.deleted &&
     !outgoing && <MessageMenu message={message} actions={actions} />
@@ -622,7 +620,7 @@ const MessageItem = ({
     menu ? (
       <div
         className={cn(
-          "group flex w-full items-center gap-1",
+          "group flex w-full min-w-0 items-center gap-1 *:first:min-w-0",
           yours && "flex-row-reverse",
         )}
       >
@@ -638,15 +636,15 @@ const MessageItem = ({
       formatClock(message.at),
       isLastYours && message.seenBy !== undefined
         ? message.seenBy
-          ? `Seen by ${message.seenBy}`
-          : "Sent"
+          ? `seen by ${message.seenBy}`
+          : "sent"
         : null,
     ].filter(Boolean);
     return (
       <div className="flex flex-col items-end gap-1.5">
         {message.announcement && (
-          <p className="flex items-center gap-1.5 text-xs font-medium text-blue-700">
-            <Megaphone aria-hidden className="size-3.5" />
+          <p className="flex items-center gap-2 text-[14px] font-semibold text-(--ink)">
+            <Megaphone aria-hidden className="size-4" />
             Announcement to {AUDIENCE_LABEL[message.announcement]}
           </p>
         )}
@@ -657,10 +655,10 @@ const MessageItem = ({
                 bubble,
                 "rounded-br-md",
                 message.deleted
-                  ? "border border-slate-200 italic text-slate-500"
+                  ? "bg-(--raise) text-(--faint)"
                   : message.announcement
-                    ? "border border-blue-200 bg-blue-50 text-slate-900"
-                    : "bg-blue-500 text-white",
+                    ? "bg-(--tint) text-(--text) shadow-[inset_0_0_0_1.5px_var(--ink)]"
+                    : "bg-(--blue) text-white",
               )}
             >
               {message.text}
@@ -670,9 +668,9 @@ const MessageItem = ({
         {outgoing ? (
           <OutgoingStatus {...outgoing} />
         ) : (
-          <p className="text-xs text-slate-400">
-            <span className="sr-only">You · </span>
-            {meta.join(" · ")}
+          <p className="text-[14px] text-(--faint)">
+            <span className="sr-only">You, </span>
+            {meta.join(", ")}
           </p>
         )}
       </div>
@@ -681,23 +679,23 @@ const MessageItem = ({
 
   const role =
     author?.role === "co-organizer"
-      ? "Co-organizer"
+      ? "Co-organiser"
       : author?.role === "organizer"
-        ? "Organizer"
+        ? "Organiser"
         : null;
 
   return (
     <div className="flex gap-3">
-      <div className="w-8 shrink-0">
-        {showHeader && author && <Avatar name={author.name} single />}
+      <div className="w-10 shrink-0">
+        {showHeader && author && <Avatar name={author.name} />}
       </div>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
         {showHeader && (
-          <p className="text-xs text-slate-500">
-            <span className="font-semibold text-slate-900">
+          <p className="text-[14px] text-(--soft)">
+            <b className="mr-1 font-semibold text-(--text)">
               {authorName(message, members)}
-            </span>{" "}
-            {[role, formatClock(message.at)].filter(Boolean).join(" · ")}
+            </b>{" "}
+            {[role, formatClock(message.at)].filter(Boolean).join(", ")}
           </p>
         )}
         {message.text &&
@@ -705,8 +703,8 @@ const MessageItem = ({
             <p
               className={cn(
                 bubble,
-                "rounded-tl-md bg-slate-100 text-slate-900",
-                message.deleted && "italic text-slate-500",
+                "rounded-tl-md bg-(--raise) text-(--text)",
+                message.deleted && "text-(--faint)",
               )}
             >
               {message.text}
@@ -718,8 +716,7 @@ const MessageItem = ({
   );
 };
 
-const statusLink =
-  "cursor-pointer rounded-sm font-medium underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500";
+const statusLink = "k-link cursor-pointer text-[14px]";
 
 /** Under a message of yours that isn't saved yet. */
 const OutgoingStatus = ({
@@ -732,32 +729,26 @@ const OutgoingStatus = ({
   onDiscard: () => void;
 }) =>
   message.failed ? (
-    <p className="flex flex-wrap items-center justify-end gap-x-1.5 text-xs text-red-700">
-      <span className="sr-only">You · </span>
-      Not sent
-      <span aria-hidden>·</span>
+    <p className="flex flex-wrap items-center justify-end gap-x-3 text-[14px] font-semibold text-(--bad)">
+      <span className="sr-only">Your message, </span>
+      Didn’t send
       <button type="button" onClick={onResend} className={statusLink}>
-        Resend
+        Try again
       </button>
-      <span aria-hidden>·</span>
       <button
         type="button"
         onClick={onDiscard}
-        className={cn(statusLink, "text-slate-500")}
+        className={cn(statusLink, "text-(--soft)")}
       >
         Remove
       </button>
     </p>
   ) : (
-    <p className="flex items-center gap-1 text-xs text-slate-400">
-      <span className="sr-only">You · </span>
-      {formatClock(message.at)} ·
-      <Clock aria-hidden className="size-3" />
+    <p className="flex items-center gap-1 text-[14px] text-(--faint)">
+      <Clock aria-hidden className="size-3.5" />
       Sending
     </p>
   );
-
-const METHOD_LABEL = { even: "even", custom: "custom", "by-room": "by room" };
 
 const SplitCard = ({ trip, splitId }: { trip: Trip; splitId: string }) => {
   const split = trip.splits.find((s) => s.id === splitId);
@@ -766,29 +757,27 @@ const SplitCard = ({ trip, splitId }: { trip: Trip; splitId: string }) => {
   return (
     <Link
       to={`${tripPath(trip.id, "splits")}?split=${split.id}`}
-      className="flex w-full max-w-86 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+      className="flex w-full max-w-86 items-center gap-3.5 rounded-(--r) bg-(--raise) p-3.5 transition-colors hover:bg-(--line) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)"
     >
       <span
         aria-hidden
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-green-50 font-bold text-green-700"
+        className="grid size-11 shrink-0 place-items-center rounded-full bg-(--good-bg) text-lg font-bold text-(--good)"
       >
         {CURRENCY_SYMBOLS[trip.currency]}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-slate-900">
-          Split · {split.title}
+        <span className="block truncate text-[15px] font-semibold text-(--text)">
+          {split.title}
         </span>
-        <span className="block truncate text-xs text-slate-500">
-          {formatMoney(split.amount, trip.currency)} ·{" "}
-          {METHOD_LABEL[split.method]} ·{" "}
-          {plural(split.shares.length, "person", "people")}
+        <span className="block text-[14px] text-(--soft)">
+          {formatMoney(split.amount, trip.currency)} between{" "}
+          {plural(split.shares.length, "person", "people")}.{" "}
+          {progress.done
+            ? "All paid back"
+            : `${progress.settled} of ${progress.total} paid back`}
         </span>
       </span>
-      <Badge tone={progress.done ? "success" : "warning"}>
-        {progress.done
-          ? "Settled"
-          : `${progress.settled} of ${progress.total} paid`}
-      </Badge>
+      <ChevronRight aria-hidden className="size-5 shrink-0 text-(--faint)" />
     </Link>
   );
 };
@@ -818,29 +807,31 @@ const AttachmentCard = ({
       : "File"
     : attachment.address;
   const card =
-    "flex w-full max-w-86 items-center gap-3 rounded-xl border border-slate-200 bg-white p-3";
+    "flex w-full max-w-86 items-center gap-3.5 rounded-(--r) bg-(--raise) p-3.5";
   const content = (
     <>
       <span
         aria-hidden
         className={cn(
-          "flex size-9 shrink-0 items-center justify-center rounded-lg",
-          isFile ? "bg-slate-100 text-slate-600" : "bg-red-50 text-red-500",
+          "grid size-11 shrink-0 place-items-center rounded-full",
+          isFile ? "bg-(--line) text-(--text)" : "bg-(--warn-bg) text-(--warn)",
         )}
       >
-        <Icon className="size-4" />
+        <Icon className="size-5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-slate-900">
+        <span className="block truncate text-[15px] font-semibold text-(--text)">
           {attachment.name}
         </span>
-        <span className="block truncate text-xs text-slate-500">{detail}</span>
+        <span className="block truncate text-[14px] text-(--soft)">
+          {detail}
+        </span>
       </span>
     </>
   );
   const clickable = cn(
     card,
-    "cursor-pointer text-left transition-colors hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
+    "cursor-pointer text-left transition-colors hover:bg-(--line) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)",
   );
   if (privateFile && sent) {
     return (
@@ -904,7 +895,7 @@ const PrivateFileCard = ({
   };
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       {blocked ? (
         <a
           href={blocked}
@@ -930,16 +921,16 @@ const PrivateFileCard = ({
       <p
         role="status"
         className={cn(
-          "text-xs",
+          "text-[14px]",
           state === "failed"
-            ? "text-red-600"
+            ? "text-(--bad)"
             : blocked
-              ? "text-slate-500"
+              ? "text-(--soft)"
               : "sr-only",
         )}
       >
         {state === "failed"
-          ? "We couldn't open the file. Try again."
+          ? "We couldn’t open the file. Try again."
           : blocked
             ? "Your browser stopped the new tab. Click the file again to open it."
             : ""}
@@ -984,11 +975,11 @@ const Composer = ({ trip }: { trip: Trip }) => {
         sendMessage(trip.id, text);
         setDraft("");
       }}
-      className="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3 sm:p-4"
+      className="flex flex-wrap items-center gap-2 border-t border-(--line) p-3 sm:px-4"
     >
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
-          <Plus className="size-4" />
+        <DropdownMenuTrigger className="o-icon size-12 bg-(--raise) text-(--text)">
+          <Plus aria-hidden />
           <span className="sr-only">Share something</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top">
@@ -1004,7 +995,9 @@ const Composer = ({ trip }: { trip: Trip }) => {
             Split a cost
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => navigate(tripPath(trip.id, "itinerary"))}
+            onSelect={() =>
+              navigate(`${tripPath(trip.id, "itinerary")}?new=poll`)
+            }
           >
             Start a poll
           </DropdownMenuItem>
@@ -1019,12 +1012,12 @@ const Composer = ({ trip }: { trip: Trip }) => {
         value={draft}
         maxLength={2000}
         onChange={(e) => setDraft(e.target.value)}
-        className={cn(inputClass, "min-w-0 flex-1")}
+        className={cn(inputClass, "min-w-0 flex-1 rounded-full px-5")}
       />
       <Button
         type="submit"
         disabled={!text || cancelled}
-        className="h-11 shrink-0"
+        className="min-h-12 shrink-0"
       >
         Send
       </Button>
@@ -1040,7 +1033,7 @@ const Composer = ({ trip }: { trip: Trip }) => {
         }}
       />
       {fileProblem && (
-        <p role="alert" className="w-full text-xs text-red-600">
+        <p role="alert" className="o-err w-full px-2">
           {fileProblem}
         </p>
       )}
@@ -1051,34 +1044,24 @@ const Composer = ({ trip }: { trip: Trip }) => {
 const AnnouncementCard = ({ trip }: { trip: Trip }) => {
   // A new key starts the form over once a post goes out.
   const [round, setRound] = useState(0);
-  const [posted, setPosted] = useState("");
-
-  useEffect(() => {
-    if (!posted) return;
-    const timer = setTimeout(() => setPosted(""), 4000);
-    return () => clearTimeout(timer);
-  }, [posted]);
 
   return (
-    <SectionCard title="Post an announcement">
-      <p className="-mt-1.5 mb-4 text-sm text-slate-500">
-        Goes to the chat and as a push notification
-      </p>
+    <SectionCard
+      title="Make an announcement"
+      note="It goes in the chat and to people’s phones."
+    >
       <AnnouncementForm
         key={round}
         trip={trip}
         onPosted={(notified) => {
           setRound((n) => n + 1);
-          setPosted(
+          toast(
             notified
-              ? `Posted · ${plural(notified, "person", "people")} notified`
-              : "Posted to the chat",
+              ? `Posted. ${plural(notified, "person", "people")} told`
+              : "Posted in the chat",
           );
         }}
       />
-      <p role="status" className="mt-2 text-center text-xs text-green-700">
-        {posted}
-      </p>
     </SectionCard>
   );
 };
@@ -1112,19 +1095,19 @@ const AnnouncementForm = ({
         let notified = 0;
         const done = await run(async () => {
           notified = await postAnnouncement(trip.id, data);
-        }, "We couldn't post the announcement. Try again.");
+        }, "We couldn’t post the announcement. Try again.");
         if (done) onPosted(notified);
       }}
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-5"
     >
       <FormAlert message={error} />
       <Field
         group
-        label="Send to"
+        label="Who should see it?"
         hint={
           reach
-            ? `Reaches ${plural(reach, "person", "people")}`
-            : "No one in this group right now"
+            ? `That’s ${plural(reach, "person", "people")}.`
+            : "There’s nobody in this group right now."
         }
         error={errors.audience}
       >
@@ -1134,7 +1117,6 @@ const AnnouncementForm = ({
             options={AUDIENCES}
             value={values.audience}
             onChange={(v) => setValue("audience", v)}
-            className="w-full [&>button]:flex-1"
           />
         )}
       </Field>
@@ -1146,17 +1128,17 @@ const AnnouncementForm = ({
             data-field="text"
             rows={4}
             maxLength={600}
-            placeholder="Write an update for the group…"
+            placeholder="What do they need to know?"
             value={values.text}
             onChange={(e) => setValue("text", e.target.value)}
-            className={cn(inputClass, "h-auto resize-none py-2.5")}
+            className={inputClass}
           />
         )}
       </Field>
 
       <div className="flex items-center justify-between gap-3">
-        <label htmlFor="announcement-pin" className="text-sm text-slate-700">
-          Pin to top of chat
+        <label htmlFor="announcement-pin" className="o-label">
+          Keep it at the top of the chat
         </label>
         <Switch
           id="announcement-pin"
@@ -1166,48 +1148,38 @@ const AnnouncementForm = ({
       </div>
 
       <Button type="submit" isLoading={pending} className="w-full">
-        Post announcement
+        Post it
       </Button>
     </form>
   );
 };
 
 const SharedInChat = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
-  const rows = [
-    {
-      label: "Polls",
-      value: `${trip.polls.filter((p) => p.status === "open").length} open`,
-      to: tripPath(trip.id, "itinerary"),
-    },
-    {
-      label: "Split requests",
-      value: `${openSplits(trip).length} waiting`,
-      to: tripPath(trip.id, "splits"),
-    },
-    { label: "Files", value: String(chat.files) },
-    { label: "Locations", value: String(chat.locations) },
-  ];
+  const polls = trip.polls.filter((p) => p.status === "open").length;
+  const splits = openSplits(trip).length;
+  const shared = [
+    chat.files && plural(chat.files, "file"),
+    chat.locations && plural(chat.locations, "place"),
+  ].filter(Boolean);
   return (
-    <SectionCard title="Shared in chat">
-      <dl className="flex flex-col gap-2.5 text-sm">
-        {rows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-3">
-            <dt className="text-slate-500">
-              {row.to ? (
-                <Link
-                  to={row.to}
-                  className="hover:text-blue-600 hover:underline"
-                >
-                  {row.label}
-                </Link>
-              ) : (
-                row.label
-              )}
-            </dt>
-            <dd className="tabular-nums text-slate-900">{row.value}</dd>
-          </div>
-        ))}
-      </dl>
+    <SectionCard flush title="From the chat">
+      <RowLink
+        to={tripPath(trip.id, "itinerary")}
+        title={polls ? `${plural(polls, "poll")} still open` : "No open polls"}
+      />
+      <RowLink
+        to={tripPath(trip.id, "splits")}
+        title={
+          splits
+            ? `${plural(splits, "split")} waiting to be paid back`
+            : "No splits to pay back"
+        }
+      />
+      {shared.length > 0 && (
+        <p className="border-t border-(--line) px-6 py-4 text-[15px] text-(--soft)">
+          {shared.join(" and ")} shared so far
+        </p>
+      )}
     </SectionCard>
   );
 };

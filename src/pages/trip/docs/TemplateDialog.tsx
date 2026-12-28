@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { ListPlus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
-import { plural } from "@/lib/format";
+import { plain, plural } from "@/components/format";
 import { errorMessage } from "@/services/api/client";
 import { checklistService, type TemplateResult } from "@/services/logistics";
+import { Loading } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { useTrips } from "@/stores/trips-context";
 import type { ChecklistTemplate, Trip } from "@/types/trip";
 
@@ -25,9 +26,8 @@ export const TemplateDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<ListPlus className="size-5" />}
-    title="Use a template"
-    description="Adds a ready-made list to your checklist. Anything already on it is skipped."
+    title="Start from a ready-made list"
+    description="We’ll add it to your checklist and skip anything you already have."
   >
     {/* Mounted only while open, so it starts fresh each time. */}
     <TemplateList trip={trip} onDone={() => onOpenChange(false)} />
@@ -35,10 +35,9 @@ export const TemplateDialog = ({
 );
 
 function resultText({ added, skipped }: TemplateResult) {
-  if (!added) return "Everything in it is already on your list.";
-  const text = `Added ${plural(added, "item")} to your checklist.`;
-  if (!skipped) return text;
-  return `${text} ${skipped} ${skipped === 1 ? "was" : "were"} already on it.`;
+  if (!added) return "You already had everything in it";
+  const text = `${plural(added, "thing")} added`;
+  return skipped ? `${text}. You already had the other ${skipped}.` : text;
 }
 
 const TemplateList = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
@@ -49,7 +48,6 @@ const TemplateList = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const [attempt, setAttempt] = useState(0);
   /** The one being added. */
   const [chosen, setChosen] = useState<string | null>(null);
-  const [result, setResult] = useState<TemplateResult | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -58,7 +56,7 @@ const TemplateList = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       (failure: unknown) =>
         current &&
         setLoadError(
-          errorMessage(failure, "We couldn't load the templates. Try again."),
+          errorMessage(failure, "We couldn’t load the templates. Try again."),
         ),
     );
     return () => {
@@ -68,40 +66,25 @@ const TemplateList = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
 
   const apply = async (template: ChecklistTemplate) => {
     setChosen(template.id);
-    await run(
-      async () => setResult(await applyTemplate(trip.id, template.id)),
-      `We couldn't add ${template.title}. Try again.`,
-    );
+    await run(async () => {
+      const result = await applyTemplate(trip.id, template.id);
+      onDone();
+      toast(resultText(result));
+    }, `We couldn’t add ${template.title}. Try again.`);
   };
 
-  if (result) {
-    return (
-      <div className="mt-5 flex flex-col gap-5">
-        <p role="status" className="text-[15px] text-slate-700">
-          {resultText(result)}
-        </p>
-        <div className="flex justify-end">
-          <Button autoFocus onClick={onDone}>
-            Done
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="mt-5 flex flex-col gap-5">
+    <div className="mt-6 flex flex-col gap-6">
       <FormAlert message={loadError || error} />
       {templates?.length ? (
-        <ul className="flex flex-col divide-y divide-slate-200 rounded-xl border border-slate-200">
+        <ul className="o-list rounded-(--r) bg-(--raise)">
           {templates.map((template) => (
-            <li key={template.id} className="flex items-center gap-3 p-3">
+            <li key={template.id} className="flex items-center gap-4 p-4">
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] text-slate-900">{template.title}</p>
-                <p className="text-xs text-slate-500">
-                  {[plural(template.items, "item"), template.description]
-                    .filter(Boolean)
-                    .join(" · ")}
+                <p className="font-semibold">{template.title}</p>
+                <p className="text-[15px] text-(--soft)">
+                  {plural(template.items, "thing")}
+                  {template.description && `. ${plain(template.description)}`}
                 </p>
               </div>
               <Button
@@ -116,17 +99,14 @@ const TemplateList = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             </li>
           ))}
         </ul>
+      ) : templates ? (
+        <p className="text-(--soft)">There aren’t any lists yet.</p>
       ) : (
-        <p role="status" className="text-[15px] text-slate-700">
-          {templates
-            ? "There are no templates yet."
-            : !loadError && "Loading the templates…"}
-        </p>
+        !loadError && <Loading>Getting the lists</Loading>
       )}
-      <div className="flex justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="o-foot">
         {loadError && (
           <Button
-            variant="outline"
             onClick={() => {
               setLoadError("");
               setAttempt((n) => n + 1);

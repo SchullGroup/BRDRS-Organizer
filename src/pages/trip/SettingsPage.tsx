@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
+import { Users } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { SaveBar } from "@/components/SaveBar";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { textLinkClass } from "@/components/ui/link-styles";
 import { SectionCard } from "@/components/ui/SectionCard";
@@ -18,7 +19,7 @@ import {
   onlyDigits,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   sameTripValues,
   tripFormValues,
@@ -26,7 +27,8 @@ import {
   type TripFormValues,
 } from "@/lib/schemas/trip";
 import { canChangeMoney } from "@/lib/trip-stats";
-import { cn } from "@/lib/utils";
+import { Notice, RowLink } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { CoverUpload, DestinationPicker } from "@/pages/trips/TripFields";
 import { useTrips } from "@/stores/trips-context";
 import { CURRENCIES, type Trip } from "@/types/trip";
@@ -35,25 +37,16 @@ import { TripEndCard } from "./TripEndActions";
 
 /** Why the trip's settings can't be changed, or null when they can. */
 function lockedReason(trip: Trip) {
-  if (trip.status !== "collecting") {
-    return `This trip is ${trip.status}, so its settings can't be changed.`;
-  }
-  return null;
+  if (trip.status === "collecting") return null;
+  return trip.status === "cancelled"
+    ? "This trip was cancelled"
+    : "This trip is closed";
 }
 
 export const SettingsPage = () => {
   const trip = useTripOutlet();
   const { hash } = useLocation();
-  const [saved, setSaved] = useState({ text: "", count: 0 });
-
-  useEffect(() => {
-    if (!saved.text) return;
-    const timer = setTimeout(
-      () => setSaved((current) => ({ ...current, text: "" })),
-      3000,
-    );
-    return () => clearTimeout(timer);
-  }, [saved]);
+  const [saves, setSaves] = useState(0);
 
   // "Change deadline" on Members lands on the deadline itself.
   useEffect(() => {
@@ -73,24 +66,21 @@ export const SettingsPage = () => {
   return (
     <SettingsForm
       // A new form after each save, filled in from what was saved.
-      key={`${trip.id}-${saved.count}`}
+      key={`${trip.id}-${saves}`}
       trip={trip}
-      notice={saved.text}
-      onSaved={() =>
-        setSaved(({ count }) => ({ text: "Changes saved", count: count + 1 }))
-      }
+      onSaved={() => {
+        setSaves((n) => n + 1);
+        toast("Changes saved");
+      }}
     />
   );
 };
 
 const SettingsForm = ({
   trip,
-  notice,
   onSaved,
 }: {
   trip: Trip;
-  /** Says the last save worked. */
-  notice: string;
   onSaved: () => void;
 }) => {
   const { saveTrip } = useTrips();
@@ -128,52 +118,22 @@ const SettingsForm = ({
           ...rest,
           coverImageUrl: await cover.url(coverImage),
         }),
-      "We couldn't save the settings. Try again.",
+      "We couldn’t save the settings. Try again.",
     );
     if (done) onSaved();
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
         title="Trip settings"
-        description="What the trip is, who can join, and its money rules"
-        actions={
-          <>
-            <span
-              role="status"
-              className={notice ? "text-sm text-green-700" : "sr-only"}
-            >
-              {notice}
-            </span>
-            {dirty && !pending && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  cover.reset();
-                  setValues(latest);
-                }}
-              >
-                Discard changes
-              </Button>
-            )}
-            <Button
-              type="submit"
-              form="trip-settings"
-              disabled={!dirty || !!locked}
-              isLoading={pending}
-            >
-              Save changes
-            </Button>
-          </>
-        }
+        description="The basics, who can join, and the rules about money."
       />
 
       {locked && (
-        <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
-          {locked}
-        </p>
+        <Notice title={locked}>
+          You can read its settings, but not change them.
+        </Notice>
       )}
       <FormAlert message={error} />
 
@@ -197,7 +157,7 @@ const SettingsForm = ({
             onCover={cover.change}
             disabled={disabled}
           />
-          <div className="flex min-w-0 flex-col gap-5">
+          <div className="grid min-w-0 gap-5">
             <RsvpCard
               trip={trip}
               values={values}
@@ -214,7 +174,27 @@ const SettingsForm = ({
         </fieldset>
       </form>
 
-      <TripEndCard trip={trip} />
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <SectionCard flush>
+          <RowLink
+            to={`/trips/${trip.id}/team`}
+            icon={<Users aria-hidden />}
+            title="Co-organisers"
+            note="Share the work, and choose what each person can do"
+          />
+        </SectionCard>
+        <TripEndCard trip={trip} />
+      </div>
+
+      <SaveBar
+        show={dirty && !locked}
+        form="trip-settings"
+        pending={pending}
+        onUndo={() => {
+          cover.reset();
+          setValues(latest);
+        }}
+      />
     </div>
   );
 };
@@ -230,7 +210,7 @@ interface CardProps {
   setValue: SetValue;
 }
 
-const cardClass = "flex flex-col gap-4";
+const cardClass = "flex flex-col gap-6";
 
 const DetailsCard = ({
   values,
@@ -244,7 +224,7 @@ const DetailsCard = ({
   onCover: (file: File | null) => void;
   disabled: boolean;
 }) => (
-  <SectionCard title="Trip details">
+  <SectionCard title="The basics">
     <div className={cardClass}>
       <Field label="Trip name" error={errors.name}>
         {(control) => (
@@ -265,8 +245,8 @@ const DetailsCard = ({
         onChange={(city) => setValue("destination", city)}
       />
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Start date" error={errors.startDate}>
+      <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
+        <Field label="First day" error={errors.startDate}>
           {(control) => (
             <input
               {...control}
@@ -278,7 +258,7 @@ const DetailsCard = ({
             />
           )}
         </Field>
-        <Field label="End date" error={errors.endDate}>
+        <Field label="Last day" error={errors.endDate}>
           {(control) => (
             <input
               {...control}
@@ -301,7 +281,7 @@ const DetailsCard = ({
         onChange={onCover}
       />
 
-      <Field label="Note to travelers" error={errors.note}>
+      <Field label="A note for everyone (optional)" error={errors.note}>
         {(control) => (
           <textarea
             {...control}
@@ -309,8 +289,8 @@ const DetailsCard = ({
             rows={4}
             value={values.note}
             onChange={(e) => setValue("note", e.target.value)}
-            placeholder="What's the plan? Where you're staying, highlights, what to bring."
-            className={cn(inputClass, "h-auto resize-y py-2.5")}
+            placeholder="Where you’re staying, what to bring, what you can’t wait for."
+            className={inputClass}
           />
         )}
       </Field>
@@ -327,12 +307,12 @@ const RsvpCard = ({
   const today = toISODate(startOfToday());
   const people = trip.members.length;
   return (
-    <SectionCard id={RSVP_SECTION} title="RSVP & joining">
+    <SectionCard id={RSVP_SECTION} title="Who can join">
       <div className={cardClass}>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
           <Field
-            label="RSVP deadline"
-            hint="The last day invitees can say if they're going"
+            label="Answers in by"
+            hint="The last day people can say if they’re going"
             error={errors.rsvpDeadline}
           >
             {(control) => (
@@ -349,8 +329,8 @@ const RsvpCard = ({
             )}
           </Field>
           <Field
-            label="Max group size"
-            hint={`${people} on the trip now`}
+            label="Room for"
+            hint={`${people} on the trip so far`}
             error={errors.maxGroupSize}
           >
             {(control) => (
@@ -368,20 +348,20 @@ const RsvpCard = ({
           </Field>
         </div>
 
-        <div className="flex flex-col gap-4 border-t border-slate-200 pt-4">
+        <div className="flex flex-col gap-6">
           <ToggleRow
-            label="Approve join requests"
+            label="Check people before they join"
             description={
               values.approveJoinRequests || !trip.joinRequests.length
-                ? "People with the link ask to join, and you approve them"
-                : "Anyone with the link joins. Requests already sent still need an answer on Members."
+                ? "Anyone with the link asks first, and you say yes or no"
+                : "Anyone with the link can join. People who’ve already asked still need an answer from you."
             }
             checked={values.approveJoinRequests}
             onChange={(v) => setValue("approveJoinRequests", v)}
           />
           <ToggleRow
-            label="Trusted contacts for the trip"
-            description="Members become each other's safety contacts until the trip ends"
+            label="Trusted contacts"
+            description="People on the trip are each other’s safety contacts until it ends"
             checked={values.trustedContacts}
             onChange={(v) => setValue("trustedContacts", v)}
           />
@@ -405,34 +385,29 @@ const MoneyCard = ({
   // changed there.
   const budgetHint = trip.wallet ? (
     <>
-      Change it on{" "}
+      Change it in the{" "}
       <Link to={tripPath(trip.id, "wallet")} className={textLinkClass}>
-        Group wallet
+        group wallet
       </Link>
-      , with the payment schedule
     </>
   ) : (
-    "Shown on the invite"
+    "People see this on the invite"
   );
 
   return (
     <SectionCard
       title="Money"
-      action={
-        <span className="text-sm text-slate-500">
-          Amounts in {trip.currency}
-        </span>
-      }
+      action={<span className="text-(--soft)">In {trip.currency}</span>}
     >
       <div className={cardClass}>
         {moneyLocked && (
-          <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
-            Only the organizer can change these, unless they let co-organizers.
-          </p>
+          <Notice title="Only the organiser can change these">
+            They can let co-organisers do it too.
+          </Notice>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
           <Field
-            label="Budget per person"
+            label="Each person pays"
             hint={budgetHint}
             error={errors.budgetPerPerson}
           >
@@ -449,8 +424,8 @@ const MoneyCard = ({
             )}
           </Field>
           <Field
-            label="Approval needed above"
-            hint="Bookings over this need the organizer"
+            label="Ask me above"
+            hint="Bookings over this wait for the organiser"
             error={errors.approvalThreshold}
           >
             {(control) => (
@@ -469,8 +444,8 @@ const MoneyCard = ({
 
         <Field
           group
-          label="Accepted currencies"
-          hint={`Members pay in their currency, the wallet converts to ${trip.currency}`}
+          label="What can people pay in?"
+          hint={`The wallet turns it into ${trip.currency}.`}
           error={errors.currencies}
         >
           {() => (
@@ -501,12 +476,11 @@ const MoneyCard = ({
         </Field>
 
         <ToggleRow
-          className="border-t border-slate-200 pt-4"
-          label="Allow co-organizers to edit money settings"
+          label="Co-organisers can change these too"
           description={
             organizer
-              ? "Otherwise only you can change the wallet"
-              : "Only the organizer can change this"
+              ? "When it’s off, only you can"
+              : "Only the organiser can change this"
           }
           disabled={!organizer}
           checked={values.coOrganizersEditMoney}

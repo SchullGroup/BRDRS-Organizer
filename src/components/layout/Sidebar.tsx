@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { ChevronDown, ChevronUp, LogOut } from "lucide-react";
-import logo from "@/assets/logo.png";
 import { Avatar } from "@/components/ui/Avatar";
 import {
   DropdownMenu,
@@ -18,6 +17,7 @@ import {
   tripPath,
   type NavItem,
 } from "@/config/navigation";
+import { EventsMenu } from "@/features/events/EventsMenu";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-context";
 import type { TripBasics } from "@/types/trip";
@@ -31,14 +31,15 @@ interface SidebarProps {
 }
 
 const itemClass =
-  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500";
+  "flex items-center gap-3 rounded-full px-4 py-2.5 text-[15px] font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ink)";
 
-const activeClass = "bg-blue-100/70 text-blue-600";
-const idleClass = "text-slate-800 hover:bg-slate-200/60";
+const activeClass = "bg-(--text) text-(--canvas)";
+const idleClass = "text-(--soft) hover:bg-(--raise) hover:text-(--text)";
 
 export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState<string[]>([]);
+  const onEvents = /^\/events(\/|$)/.test(pathname);
   // A trip's overview is opened from My trips, so it stays lit there too.
   const onMyTrips = /^\/trips(\/[^/]+)?\/?$/.test(pathname);
 
@@ -71,7 +72,7 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
         <li key={item.label}>
           <span
             aria-disabled
-            className={cn(itemClass, "cursor-not-allowed text-slate-400")}
+            className={cn(itemClass, "cursor-not-allowed text-(--faint)")}
           >
             <Icon className="size-5 shrink-0" strokeWidth={1.75} />
             {item.label}
@@ -95,35 +96,12 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
     );
   };
 
-  return (
-    <aside
-      className={cn(
-        "flex h-full w-66 shrink-0 flex-col gap-3 overflow-y-auto bg-[#F4F6F8] px-4 py-3",
-        className,
-      )}
-    >
-      <div className="flex items-center gap-2">
-        <Link
-          to="/trips"
-          className="flex flex-1 items-center gap-2 rounded-xl bg-white px-3 py-2.5 shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <img src={logo} alt="" className="size-6" />
-          <span className="text-xl font-bold tracking-tight text-blue-600">
-            BRDRS
-          </span>
-          <span className="ml-auto rounded-full bg-blue-50 px-2 py-0.5 text-xs font-semibold text-blue-700">
-            Organizer
-          </span>
-        </Link>
-        {headerAction}
-      </div>
-
+  const tripMenu = (
+    <>
       <TripSwitcher trip={trip} />
 
       <nav aria-label="Main" className="flex flex-1 flex-col">
-        <p className="mt-3 px-1 text-xs font-medium uppercase text-slate-500">
-          Trip
-        </p>
+        <p className="mt-3 px-4 text-sm font-semibold text-(--soft)">Trip</p>
         <ul className="mt-1 flex flex-col gap-0.5">
           <li>
             <Link
@@ -148,7 +126,7 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
                 aria-expanded={open}
                 aria-controls={listId}
                 onClick={() => toggleGroup(group.label)}
-                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold uppercase text-slate-600 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-4 py-0.5 text-sm font-semibold text-(--soft) hover:text-(--text) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ink)"
               >
                 {open ? (
                   <ChevronUp className="size-3.5" />
@@ -166,21 +144,21 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
           );
         })}
 
-        <div className="mt-auto flex flex-col gap-1 pt-6 text-sm text-slate-500">
+        <div className="mt-auto flex flex-col gap-1 pt-6 text-sm text-(--soft)">
           {trip ? (
             <NavLink
               to={tripPath(trip.id, "settings")}
               className={({ isActive }) =>
                 cn(
-                  "rounded-md px-1.5 py-1 hover:text-slate-900",
-                  isActive && "text-blue-600",
+                  "rounded-md px-1.5 py-1 hover:text-(--text)",
+                  isActive && "text-(--ink)",
                 )
               }
             >
               Trip settings
             </NavLink>
           ) : (
-            <span aria-disabled className="px-1.5 py-1 text-slate-400">
+            <span aria-disabled className="px-1.5 py-1 text-(--faint)">
               Trip settings
             </span>
           )}
@@ -188,37 +166,89 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
             to="/help"
             className={({ isActive }) =>
               cn(
-                "rounded-md px-1.5 py-1 hover:text-slate-900",
-                isActive && "text-blue-600",
+                "rounded-md px-1.5 py-1 hover:text-(--text)",
+                isActive && "text-(--ink)",
               )
             }
           >
-            Help Centre
+            Help
           </NavLink>
         </div>
       </nav>
+    </>
+  );
 
-      <UserMenu />
+  return (
+    <aside
+      className={cn(
+        "flex h-full w-66 shrink-0 flex-col gap-3 overflow-y-auto bg-(--canvas) px-4 py-3",
+        className,
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <Link
+          to={onEvents ? "/events" : "/trips"}
+          className="flex flex-1 items-center px-4 py-3"
+        >
+          <img
+            src="/brand/brdrs.png"
+            alt={onEvents ? "BRDRS, your events" : "BRDRS, your trips"}
+            className="brand-img"
+          />
+        </Link>
+        {headerAction}
+      </div>
+
+      <ProductSwitch onEvents={onEvents} />
+
+      {onEvents ? <EventsMenu /> : tripMenu}
+
+      <UserMenu role={onEvents ? "Event organiser" : "Trip organiser"} />
     </aside>
   );
 };
 
-const UserMenu = () => {
+/** Group trips and events are separate tools with their own menus. */
+const ProductSwitch = ({ onEvents }: { onEvents: boolean }) => (
+  <nav
+    aria-label="Switch between group trips and events"
+    className="grid shrink-0 grid-cols-2 rounded-full bg-(--raise) p-1"
+  >
+    {[
+      { to: "/trips", name: "Group trips", on: !onEvents },
+      { to: "/events", name: "Events", on: onEvents },
+    ].map((item) => (
+      <Link
+        key={item.to}
+        to={item.to}
+        aria-current={item.on ? "true" : undefined}
+        className={cn(
+          "rounded-full px-3 py-2 text-center text-sm font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ink)",
+          item.on
+            ? "bg-(--text) text-(--canvas)"
+            : "text-(--soft) hover:text-(--text)",
+        )}
+      >
+        {item.name}
+      </Link>
+    ))}
+  </nav>
+);
+
+const UserMenu = ({ role }: { role: string }) => {
   const { user, logout } = useAuth();
   const name = user?.name ?? "";
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
-        <Avatar name={name} className="size-9 bg-blue-500" />
+      <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ink)">
+        <Avatar name={name} className="size-9" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold text-slate-900">
             {name}
           </span>
-          <span className="block truncate text-xs text-slate-500">
-            Trip organizer
-          </span>
+          <span className="block truncate text-xs text-(--soft)">{role}</span>
         </span>
-        <ChevronDown aria-hidden className="size-4 shrink-0 text-slate-400" />
+        <ChevronDown aria-hidden className="size-4 shrink-0 text-(--faint)" />
         <span className="sr-only">Account menu</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent

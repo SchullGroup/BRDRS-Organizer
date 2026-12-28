@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, CloudOff, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { Field, inputClass } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
@@ -9,16 +9,19 @@ import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { Stepper } from "@/components/ui/Stepper";
-import { Switch } from "@/components/ui/Switch";
+import { SectionCard } from "@/components/ui/SectionCard";
+import { textLinkClass } from "@/components/ui/link-styles";
 import { tripPath } from "@/config/navigation";
 import { useAction } from "@/hooks/useAction";
 import {
   formatDateRange,
   formatMoney,
-  formatWeekdayDate,
+  plain,
   plural,
-} from "@/lib/format";
-import { timeLabel, tripDays } from "@/lib/itinerary";
+  timeLabel,
+} from "@/components/format";
+import { Lines, Notice } from "@/kit/kit";
+import { tripDays } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/services/api/client";
 import type {
@@ -31,7 +34,7 @@ import type { PlanCategory } from "@/types/trip";
 import { importFrom } from "./import-path";
 
 /** The import is step 1; the draft's own form takes over from step 2. */
-const STEPS = ["Review itinerary", "Budget & guardrails", "Invite people"];
+const STEPS = ["Choose what to bring", "Money and rules", "Invite people"];
 
 /** 208,000 → 200,000: a friendly budget to suggest, rounded down. */
 function suggestBudget(total: number) {
@@ -69,8 +72,8 @@ const ImportLoader = ({ from }: { from: ImportFrom }) => {
   if (error) {
     return (
       <PageMessage
-        icon={CloudOff}
-        title="We couldn't open that itinerary"
+        mood="oops"
+        title="We couldn’t open that itinerary"
         text={errorMessage(error, "Something went wrong on our side.")}
         action={
           <Button
@@ -86,7 +89,7 @@ const ImportLoader = ({ from }: { from: ImportFrom }) => {
       />
     );
   }
-  return <PageLoading label="Loading the itinerary…" />;
+  return <PageLoading label="Unpacking your itinerary" />;
 };
 
 type DayPlan = ImportPlan & { day: number };
@@ -148,11 +151,10 @@ const ImportReview = ({
     if (!name.trim()) next.name = "Give the trip a name";
     else if (name.trim().length > 120)
       next.name = "Keep it under 120 characters";
-    if (!startDate || !endDate)
-      next.dates = "Choose when the trip starts and ends";
+    if (!startDate || !endDate) next.dates = "Choose the first and last day";
     else if (endDate < startDate)
-      next.dates = "End the trip on or after the day it starts";
-    if (!coming.length) next.plans = "Choose at least one plan to bring over";
+      next.dates = "The last day can’t be before the first";
+    if (!coming.length) next.plans = "Choose at least one plan to bring";
     setErrors(next);
     if (next.dates) setChangingDates(true);
     return !Object.keys(next).length;
@@ -174,7 +176,7 @@ const ImportReview = ({
         budgetPerPerson: kind === "next" && suggested ? suggested : null,
       });
       tripId = result.tripId;
-    }, "We couldn't import the itinerary. Try again.");
+    }, "We couldn’t import the itinerary. Try again.");
     setSaving(null);
     if (!done) return;
     navigate(
@@ -184,11 +186,13 @@ const ImportReview = ({
     );
   };
 
+  const allOn = selected.length === plans.length;
+
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
-        title="Import a solo itinerary"
-        description="Check what comes over to the group. You can change all of it later."
+        title="Import a solo trip"
+        description={`Choose what to bring from “${preview.title}”. You can change all of it later.`}
         actions={
           <Button
             variant="outline"
@@ -196,47 +200,35 @@ const ImportReview = ({
             isLoading={saving === "draft"}
             onClick={() => void submit("draft")}
           >
-            Save draft
+            Save as a draft
           </Button>
         }
       />
       <Stepper steps={STEPS} current={1} />
       <FormAlert message={error} />
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21.25rem]">
-        <section
-          aria-labelledby="import-plans-title"
-          className="overflow-hidden rounded-xl border border-slate-200"
-        >
-          <div className="flex flex-col gap-3 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2
-                id="import-plans-title"
-                className="font-semibold text-slate-900"
-              >
-                Plans from “{preview.title}”
-              </h2>
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,23rem)] lg:grid-rows-[auto_1fr]">
+        <div className="grid min-w-0 gap-5">
+          <SectionCard
+            flush
+            title={`${coming.length} of ${plural(plans.length, "plan")} coming`}
+            action={
               <button
                 type="button"
-                onClick={() =>
-                  setSelected(
-                    selected.length === plans.length
-                      ? []
-                      : plans.map((p) => p.id),
-                  )
-                }
-                className="shrink-0 cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+                onClick={() => setSelected(allOn ? [] : plans.map((p) => p.id))}
+                className={textLinkClass}
               >
-                {selected.length === plans.length ? "Clear all" : "Select all"}
+                {allOn ? "Untick them all" : "Tick them all"}
               </button>
-            </div>
-            {preview.sharedBy && (
-              <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-                Shared by {preview.sharedBy}. Plans, times and places come over;
-                their prices and bookings don't.
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
+            }
+          >
+            <div className="grid gap-4 px-6 pb-5">
+              {preview.sharedBy && (
+                <Notice title={`${preview.sharedBy} shared this`}>
+                  You get their plans, times and places, but not their prices or
+                  bookings.
+                </Notice>
+              )}
               {preview.days.length > 0 && (
                 <SegmentedTabs
                   label="Day"
@@ -246,189 +238,138 @@ const ImportReview = ({
                   }))}
                   value={day}
                   onChange={setDay}
-                  className="min-w-0"
                 />
               )}
-              <p
-                aria-live="polite"
-                className="ml-auto shrink-0 whitespace-nowrap text-sm text-slate-500"
-              >
-                {coming.length} of {plural(plans.length, "plan")} selected
-              </p>
+              {errors.plans && (
+                <p role="alert" className="o-err">
+                  {errors.plans}
+                </p>
+              )}
             </div>
-            {errors.plans && (
-              <p role="alert" className="text-xs text-red-600">
-                {errors.plans}
+
+            {shown.length ? (
+              <PlanRows
+                plans={shown}
+                selected={selected}
+                polls={polls}
+                fits={fits}
+                money={money}
+                onSelect={(id) => {
+                  setSelected((s) => toggle(s, id));
+                  setErrors((x) => ({ ...x, plans: undefined }));
+                }}
+                onPoll={(id) => setPolls((p) => toggle(p, id))}
+              />
+            ) : (
+              <p className="border-t border-(--line) px-6 py-5 text-(--soft)">
+                Nothing planned for this day.
               </p>
             )}
-          </div>
 
-          {shown.length ? (
-            <PlanRows
-              plans={shown}
-              selected={selected}
-              polls={polls}
-              fits={fits}
-              money={money}
-              onSelect={(id) => {
-                setSelected((s) => toggle(s, id));
-                setErrors((x) => ({ ...x, plans: undefined }));
-              }}
-              onPoll={(id) => setPolls((p) => toggle(p, id))}
-            />
-          ) : (
-            <p className="border-t border-slate-200 py-10 text-center text-sm text-slate-500">
-              Nothing planned for this day.
-            </p>
-          )}
-
-          {preview.privateNotes > 0 && (
-            <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3">
-              <Lock aria-hidden className="size-4 shrink-0 text-slate-400" />
-              <p className="min-w-0 flex-1 text-sm text-slate-600">
+            {preview.privateNotes > 0 && (
+              <p className="flex items-center gap-3 border-t border-(--line) px-6 py-4.5 text-[15px] text-(--soft)">
+                <Lock aria-hidden className="size-5 shrink-0" />
                 {preview.privateNotes === 1
-                  ? "1 private note stays"
-                  : `${preview.privateNotes} private notes stay`}{" "}
-                on your solo itinerary. The group never sees them.
+                  ? "Your private note stays"
+                  : `Your ${preview.privateNotes} private notes stay`}{" "}
+                with you. The group never sees them.
               </p>
-              <Badge tone="neutral">Not imported</Badge>
+            )}
+          </SectionCard>
+        </div>
+
+        <aside className="grid gap-5 lg:row-span-2">
+          <SectionCard title="Your group trip">
+            <div className="grid grid-cols-1 gap-6">
+              <Field
+                label="Trip name"
+                hint={
+                  name.trim() !== preview.title
+                    ? `It was called “${preview.title}”`
+                    : undefined
+                }
+                error={errors.name}
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    maxLength={120}
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setErrors((x) => ({ ...x, name: undefined }));
+                    }}
+                    className={inputClass}
+                  />
+                )}
+              </Field>
+              <Dates
+                preview={preview}
+                changing={changingDates}
+                startDate={startDate}
+                endDate={endDate}
+                error={errors.dates}
+                outside={outside.length}
+                onChange={() => setChangingDates(true)}
+                onStart={(date) => {
+                  setStartDate(date);
+                  setErrors((x) => ({ ...x, dates: undefined }));
+                }}
+                onEnd={(date) => {
+                  setEndDate(date);
+                  setErrors((x) => ({ ...x, dates: undefined }));
+                }}
+              />
             </div>
-          )}
+          </SectionCard>
 
-          <DatesRow
-            preview={preview}
-            changing={changingDates}
-            startDate={startDate}
-            endDate={endDate}
-            error={errors.dates}
-            outside={outside.length}
-            onChange={() => setChangingDates(true)}
-            onStart={(date) => {
-              setStartDate(date);
-              setErrors((x) => ({ ...x, dates: undefined }));
-            }}
-            onEnd={(date) => {
-              setEndDate(date);
-              setErrors((x) => ({ ...x, dates: undefined }));
-            }}
-          />
-        </section>
-
-        <aside className="flex flex-col gap-5">
-          <section className="rounded-xl border border-slate-200 p-4">
-            <h2 className="mb-3 font-semibold text-slate-900">
-              New group trip
-            </h2>
-            <Field
-              label="Trip name"
-              hint={
-                name.trim() !== preview.title
-                  ? `Was “${preview.title}”`
-                  : undefined
-              }
-              error={errors.name}
-            >
-              {(control) => (
-                <input
-                  {...control}
-                  maxLength={120}
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setErrors((x) => ({ ...x, name: undefined }));
-                  }}
-                  className={inputClass}
-                />
-              )}
-            </Field>
-            <p className="mt-3 text-sm text-slate-600">
-              {[
-                preview.destination,
-                datesOk && formatDateRange(startDate, endDate),
-                dayCount && plural(dayCount - 1, "night"),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          </section>
-
-          <section className="rounded-xl border border-slate-200 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="font-semibold text-slate-900">Cost per person</h2>
-              <Badge tone="neutral">Estimate</Badge>
-            </div>
+          <SectionCard title="Roughly, each person">
             {preview.sharedBy ? (
-              <p className="text-sm text-slate-500">
-                Prices don't come over from someone else's itinerary. Set the
-                budget in the next step.
+              <p className="text-(--soft)">
+                Prices don’t come over from someone else’s plans. You’ll set
+                what each person pays next.
               </p>
             ) : (
               <>
-                <dl className="flex flex-col gap-2 text-sm">
-                  {[...costs].map(([category, row]) => (
-                    <div key={category} className="flex justify-between gap-3">
-                      <dt className="text-slate-500">
-                        {category}
-                        {row.count > 1 && ` (${row.count})`}
-                      </dt>
-                      <dd className="tabular-nums text-slate-900">
-                        {money(row.amount)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-                <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-slate-200 pt-3">
-                  <p className="text-sm text-slate-600">About</p>
-                  <p className="text-xl font-semibold tabular-nums text-slate-900">
-                    {money(total)}
-                  </p>
+                <p className="font-display text-[44px] leading-none font-extrabold tracking-[-0.05em] tabular-nums">
+                  {money(total)}
+                </p>
+                <div className="mt-4">
+                  <Lines
+                    rows={[...costs].map(([category, row]) => ({
+                      label:
+                        row.count > 1 ? `${category} (${row.count})` : category,
+                      value: money(row.amount),
+                    }))}
+                  />
                 </div>
-                {suggested > 0 && (
-                  <p className="mt-2 text-xs text-slate-500">
-                    We'll suggest {money(suggested)} as the budget in the next
-                    step.
-                  </p>
-                )}
+                <p className="o-hint mt-4">
+                  {suggested > 0 &&
+                    `We’ll suggest ${money(suggested)} each on the next step. `}
+                  Nothing is charged yet, and your bookings stay yours until you
+                  pay for the group.
+                </p>
               </>
             )}
-          </section>
-
-          <section className="flex gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
-            <Lock
-              aria-hidden
-              className="mt-0.5 size-4 shrink-0 text-blue-600"
-            />
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Nothing is charged yet
-              </h2>
-              <p className="text-sm text-slate-600">
-                Bookings stay yours until you lock them for the group.
-              </p>
-            </div>
-          </section>
+          </SectionCard>
         </aside>
-      </div>
 
-      <div className="flex flex-wrap justify-between gap-3">
-        <Button variant="outline" onClick={() => navigate("/trips")}>
-          Back
-        </Button>
-        <Button
-          disabled={pending}
-          isLoading={saving === "next"}
-          onClick={() => void submit("next")}
-        >
-          Continue to budget & guardrails
-        </Button>
+        <div className="k-acts lg:col-start-1">
+          <Button
+            disabled={pending}
+            isLoading={saving === "next"}
+            onClick={() => void submit("next")}
+          >
+            Carry on
+          </Button>
+          <Button variant="ghost" onClick={() => navigate("/trips")}>
+            Cancel
+          </Button>
+        </div>
       </div>
     </div>
   );
 };
-
-const cell = "px-4 py-3.5";
-const headCell =
-  "whitespace-nowrap px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500";
 
 const PlanRows = ({
   plans,
@@ -447,116 +388,74 @@ const PlanRows = ({
   onSelect: (id: string) => void;
   onPoll: (id: string) => void;
 }) => (
-  <div className="overflow-x-auto">
-    <table className="w-full min-w-170 border-t border-slate-200">
-      <thead className="bg-slate-50">
-        <tr className="border-b border-slate-200">
-          <th scope="col" className={headCell}>
-            <span className="sr-only">Bring over</span>
-          </th>
-          <th scope="col" className={headCell}>
-            Time
-          </th>
-          <th scope="col" className={headCell}>
-            Plan
-          </th>
-          <th scope="col" className={headCell}>
-            Per person
-          </th>
-          <th scope="col" className={headCell}>
-            Your booking
-          </th>
-          <th scope="col" className={headCell}>
-            <span className="sr-only">Turn into a poll</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-slate-200">
-        {plans.map((plan) => {
-          const on = selected.includes(plan.id);
-          const poll = on && polls.includes(plan.id);
-          const id = `import-${plan.id}`;
-          return (
-            <tr key={plan.id} className={cn(!on && "text-slate-400")}>
-              <td className={cn(cell, "w-10")}>
-                <input
-                  id={id}
-                  type="checkbox"
-                  checked={on}
-                  onChange={() => onSelect(plan.id)}
-                  className="size-4.5 cursor-pointer accent-blue-500"
-                />
-              </td>
-              <td
+  <ul className="o-list border-t border-(--line)">
+    {plans.map((plan) => {
+      const on = selected.includes(plan.id);
+      const poll = on && polls.includes(plan.id);
+      const late = on && !fits(plan);
+      return (
+        <li
+          key={plan.id}
+          className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4"
+        >
+          <label className="flex min-w-0 flex-1 basis-64 cursor-pointer items-center gap-4">
+            <input
+              type="checkbox"
+              checked={on}
+              onChange={() => onSelect(plan.id)}
+              className="o-tick"
+            />
+            <span className="min-w-0">
+              <b
                 className={cn(
-                  cell,
-                  "whitespace-nowrap text-[15px]",
-                  on && "text-slate-900",
+                  "block font-semibold",
+                  !on && "font-normal text-(--soft)",
                 )}
               >
+                {plan.title}
+              </b>
+              <span className="block text-[15px] text-(--soft)">
                 {plan.time ? timeLabel(plan.time) : "All day"}
-              </td>
-              <td className={cell}>
-                <label
-                  htmlFor={id}
-                  className={cn(
-                    "block cursor-pointer text-[15px]",
-                    on && "text-slate-900",
-                  )}
-                >
-                  {plan.title}
-                </label>
-                <p className="text-xs text-slate-500">
-                  {plan.category}
-                  {!on && " · left out"}
-                  {on && !fits(plan) && " · after the trip ends, so left out"}
-                </p>
-              </td>
-              <td
-                className={cn(
-                  cell,
-                  "whitespace-nowrap text-[15px] tabular-nums",
-                  on && "text-slate-900",
-                )}
+                {plan.pricePerPerson > 0 &&
+                  `, ${money(plan.pricePerPerson)} each`}
+              </span>
+              {late && (
+                <span className="block text-[15px] text-(--warn)">
+                  It’s after the last day, so it won’t come
+                </span>
+              )}
+              {on && (poll || plan.bookingNote) && (
+                <span className="block text-[15px] text-(--soft)">
+                  {poll
+                    ? "People will vote, with this as the first option"
+                    : plain(plan.bookingNote ?? "")}
+                </span>
+              )}
+            </span>
+          </label>
+          {on && (
+            <span className="flex flex-wrap items-center gap-3 max-sm:pl-10">
+              {plan.booked && (
+                <Badge tone="success">{plain(plan.bookingLabel)}</Badge>
+              )}
+              <button
+                type="button"
+                aria-pressed={poll}
+                onClick={() => onPoll(plan.id)}
+                className="k-pill whitespace-nowrap"
               >
-                {plan.pricePerPerson ? money(plan.pricePerPerson) : "—"}
-              </td>
-              <td className={cell}>
-                <Badge tone={plan.booked && on ? "warning" : "neutral"}>
-                  {plan.bookingLabel}
-                </Badge>
-                {on && (poll || plan.bookingNote) && (
-                  <p
-                    className={cn(
-                      "mt-1 text-xs",
-                      poll ? "text-blue-600" : "text-slate-500",
-                    )}
-                  >
-                    {poll
-                      ? "Becomes a poll, with this as the first option"
-                      : plan.bookingNote}
-                  </p>
-                )}
-              </td>
-              <td className={cn(cell, "w-16")}>
-                {on && (
-                  <Switch
-                    checked={poll}
-                    onCheckedChange={() => onPoll(plan.id)}
-                    aria-label={`Turn ${plan.title} into a poll`}
-                    title="Turn into a poll"
-                  />
-                )}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  </div>
+                Let people vote
+                <span className="sr-only"> on {plan.title}</span>
+              </button>
+            </span>
+          )}
+        </li>
+      );
+    })}
+  </ul>
 );
 
-const DatesRow = ({
+const Dates = ({
   preview,
   changing,
   startDate,
@@ -577,16 +476,11 @@ const DatesRow = ({
   onStart: (date: string) => void;
   onEnd: (date: string) => void;
 }) => (
-  <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-3.5">
+  <div className="grid grid-cols-1 gap-3">
     {changing ? (
       <>
-        <p className="text-sm text-slate-600">
-          {preview.startDate
-            ? "When the group trip is. Plans keep their day number."
-            : "Your itinerary has no dates yet. Choose when the group trip is."}
-        </p>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Starts" error={error}>
+        <div className="grid gap-x-3 gap-y-6 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+          <Field label="First day" error={error}>
             {(control) => (
               <input
                 {...control}
@@ -597,7 +491,7 @@ const DatesRow = ({
               />
             )}
           </Field>
-          <Field label="Ends">
+          <Field label="Last day">
             {(control) => (
               <input
                 {...control}
@@ -610,28 +504,31 @@ const DatesRow = ({
             )}
           </Field>
         </div>
+        <p className="o-hint">
+          {preview.startDate
+            ? "Each plan stays on the same day of the trip."
+            : "Your plans don’t have dates yet, so choose some for the group."}
+        </p>
       </>
     ) : (
-      <div className="flex items-center gap-3">
-        <CalendarDays aria-hidden className="size-4 shrink-0 text-slate-400" />
-        <p className="min-w-0 flex-1 text-sm text-slate-600">
-          Dates come from your itinerary: {formatWeekdayDate(startDate)} –{" "}
-          {formatWeekdayDate(endDate)}, {endDate.slice(0, 4)}
+      <div className="flex items-start justify-between gap-3">
+        <p>
+          <span className="o-label block">When</span>
+          <span className="mt-1 block text-(--soft)">
+            {formatDateRange(startDate, endDate)}
+            {preview.destination && `, ${preview.destination}`}
+          </span>
         </p>
-        <button
-          type="button"
-          onClick={onChange}
-          className="shrink-0 cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          Change
+        <button type="button" onClick={onChange} className={textLinkClass}>
+          Change<span className="sr-only"> the dates</span>
         </button>
       </div>
     )}
     {outside > 0 && (
-      <p className="text-xs text-amber-700">
+      <p className="text-[15px] text-(--warn)">
         {outside === 1
-          ? "1 plan is after the trip ends, so it won't come over."
-          : `${outside} plans are after the trip ends, so they won't come over.`}
+          ? "1 plan is after the last day, so it won’t come."
+          : `${outside} plans are after the last day, so they won’t come.`}
       </p>
     )}
   </div>

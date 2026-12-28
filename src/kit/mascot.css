@@ -1,0 +1,107 @@
+/* Pim, the BRDRS travel mascot. A map pin that hops. Self-contained: copy this file with Mascot.tsx.
+   Poses are set on .armL/.armR and movement on the .mv inside, so with reduced motion the pose still reads.
+   They stay on separate groups because Chrome ignores `rotate` while `transform` is animating on the same SVG group. */
+.pim{--a:#0285fe;--b:#0239fe;--deep:#0229b8;--hot:#ff8a4c;--sun:#ffc53d;--sea:#3fe0c5;--pop:#de58ff;display:block;overflow:visible;user-select:none;-webkit-tap-highlight-color:transparent}
+.pim[data-world=mash]{--a:#ff5a94;--b:#e0115f;--deep:#a80a45;--hot:#ffc53d}
+.pim *{transform-box:view-box}
+.pim .all{transform-origin:100px 226px}
+.pim .body{transform-origin:100px 226px}
+.pim .armL,.pim .armL .mv{transform-origin:40px 122px}
+.pim .armR,.pim .armR .mv{transform-origin:160px 122px}
+.pim .eyes{transform-origin:100px 86px}
+.pim .look{translate:calc(var(--lx,0)*5px) calc(var(--ly,0)*4px);transition:translate 160ms cubic-bezier(.23,1,.32,1)}
+.pim .shadow{transform-origin:100px 236px}
+.pim .plume{transform-origin:100px 60px}
+.pim .bit{opacity:0;transform-origin:center;transform-box:fill-box}
+.pim .zed{opacity:.9}
+
+/* blink, on every mood with open eyes */
+.pim .blink{transform-origin:100px 88px;animation:pim-blink 4.6s infinite}
+@keyframes pim-blink{0%,94%,100%{transform:none}97%{transform:scaleY(.08)}}
+.pim .plume{animation:pim-sway 3.2s ease-in-out infinite alternate}
+@keyframes pim-sway{from{transform:rotate(-2.5deg)}to{transform:rotate(2.5deg)}}
+
+/* hello: bob and wave */
+.pim[data-mood=hello] .body{animation:pim-bob 2.6s ease-in-out infinite}
+.pim[data-mood=hello] .armR{rotate:-118deg}.pim[data-mood=hello] .armR .mv{animation:pim-wave 2.6s ease-in-out infinite}
+@keyframes pim-bob{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(3deg) translateY(-3px)}}
+@keyframes pim-wave{0%,42%,100%{transform:none}10%,26%{transform:rotate(24deg)}18%,34%{transform:rotate(-14deg)}}
+
+/* loading: hop along a dotted route */
+.pim[data-mood=loading] .armL{rotate:26deg}.pim[data-mood=loading] .armR{rotate:-26deg}
+.pim[data-mood=loading] .all{animation:pim-hop 820ms cubic-bezier(.36,0,.64,1) infinite}
+.pim[data-mood=loading] .body{animation:pim-squash 820ms linear infinite}
+.pim[data-mood=loading] .shadow{animation:pim-shade 820ms cubic-bezier(.36,0,.64,1) infinite}
+.pim[data-mood=loading] .armL .mv{animation:pim-flapL 820ms ease-in-out infinite}
+.pim[data-mood=loading] .armR .mv{animation:pim-flapR 820ms ease-in-out infinite}
+.pim .route{opacity:0}
+.pim[data-mood=loading] .route{opacity:1;animation:pim-route 820ms linear infinite}
+@keyframes pim-hop{0%,100%{transform:none;animation-timing-function:cubic-bezier(.2,.7,.4,1)}50%{transform:translateY(-46px) rotate(5deg);animation-timing-function:cubic-bezier(.6,0,.8,.3)}}
+@keyframes pim-squash{0%,100%{transform:scale(1.09,.89)}14%{transform:scale(.94,1.07)}50%{transform:none}88%{transform:scale(.96,1.05)}}
+@keyframes pim-shade{0%,100%{transform:none}50%{transform:scale(.55);opacity:.4}}
+@keyframes pim-flapL{0%,100%{transform:none}45%{transform:rotate(44deg)}}
+@keyframes pim-flapR{0%,100%{transform:none}45%{transform:rotate(-44deg)}}
+@keyframes pim-route{to{transform:translateX(-36px)}}
+
+/* happy: drops in like a pin on a map, then celebrates */
+.pim[data-mood=happy] .armL{rotate:98deg}.pim[data-mood=happy] .armL .mv{animation:pim-cheerL 620ms ease-in-out 900ms infinite alternate}
+.pim[data-mood=happy] .armR{rotate:-98deg}.pim[data-mood=happy] .armR .mv{animation:pim-cheerR 620ms ease-in-out 900ms infinite alternate}
+.pim[data-mood=happy] .all{animation:pim-land 900ms both,pim-joy 1.24s cubic-bezier(.36,0,.64,1) 900ms infinite}
+.pim[data-mood=happy] .shadow{animation:pim-shade 1.24s ease-in-out 900ms infinite}
+.pim[data-mood=happy] .bit{animation:pim-burst 1500ms cubic-bezier(.12,.7,.3,1) calc(380ms + var(--d,0ms)) both}
+@keyframes pim-land{0%{transform:translateY(-210px) rotate(-14deg);opacity:0;animation-timing-function:cubic-bezier(.55,0,.9,.5)}12%{opacity:1}42%{transform:scale(1.18,.76);animation-timing-function:cubic-bezier(.2,.7,.4,1)}64%{transform:translateY(-34px) scale(.95,1.06);animation-timing-function:cubic-bezier(.6,0,.8,.4)}82%{transform:scale(1.07,.92)}100%{transform:none}}
+@keyframes pim-joy{0%,100%{transform:scale(1.05,.94)}16%{transform:scale(.96,1.05)}50%{transform:translateY(-30px) rotate(-4deg)}84%{transform:scale(.97,1.04)}}
+@keyframes pim-cheerL{to{transform:rotate(18deg)}}
+@keyframes pim-cheerR{to{transform:rotate(-18deg)}}
+@keyframes pim-burst{0%{opacity:0;transform:translate(0,0) scale(.3)}12%{opacity:1}70%{opacity:1}100%{opacity:0;transform:translate(var(--x),var(--y)) rotate(var(--r)) scale(1)}}
+
+/* waiting: checks the time, taps the ground */
+.pim[data-mood=waiting] .armR{rotate:-96deg}
+.pim[data-mood=waiting] .armL{rotate:-34deg}
+.pim[data-mood=waiting] .look{translate:7px 3px}
+.pim[data-mood=waiting] .all{animation:pim-tap 2.4s ease-in-out infinite}
+.pim[data-mood=waiting] .tick{transform-origin:200px 86px;animation:pim-tick 4s steps(12) infinite}
+@keyframes pim-tap{0%,60%,100%{transform:rotate(2deg)}66%,78%,90%{transform:rotate(2deg) translateY(-6px)}72%,84%{transform:rotate(2deg)}}
+@keyframes pim-tick{to{transform:rotate(1turn)}}
+
+/* oops: a shrug */
+.pim[data-mood=oops] .armL{rotate:62deg}.pim[data-mood=oops] .armL .mv{animation:pim-shrugL 2.8s cubic-bezier(.23,1,.32,1) infinite}
+.pim[data-mood=oops] .armR{rotate:-62deg}.pim[data-mood=oops] .armR .mv{animation:pim-shrugR 2.8s cubic-bezier(.23,1,.32,1) infinite}
+.pim[data-mood=oops] .body{animation:pim-tilt 2.8s cubic-bezier(.23,1,.32,1) infinite}
+.pim[data-mood=oops] .drop{animation:pim-drop 2.8s ease-in infinite}
+@keyframes pim-shrugL{0%,70%,100%{transform:none}14%,46%{transform:rotate(20deg)}}
+@keyframes pim-shrugR{0%,70%,100%{transform:none}14%,46%{transform:rotate(-20deg)}}
+@keyframes pim-tilt{0%,70%,100%{transform:rotate(-3deg)}14%,46%{transform:rotate(-7deg) translateY(-5px)}}
+@keyframes pim-drop{0%,20%{opacity:0;transform:translateY(-6px)}35%{opacity:1}80%,100%{opacity:0;transform:translateY(34px)}}
+
+/* lost: a map, the wrong way up */
+.pim[data-mood=lost] .armL{rotate:-58deg}.pim[data-mood=lost] .armR{rotate:58deg}
+.pim[data-mood=lost] .look{translate:none;animation:pim-scan 3.4s ease-in-out infinite}
+.pim[data-mood=lost] .paper{transform-origin:100px 158px;animation:pim-turn 6.8s cubic-bezier(.77,0,.175,1) infinite}
+.pim[data-mood=lost] .body{animation:pim-bob 3.4s ease-in-out infinite}
+@keyframes pim-scan{0%,18%{transform:translateX(-7px)}32%,60%{transform:translateX(7px)}76%,100%{transform:translateX(-7px)}}
+@keyframes pim-turn{0%,42%{transform:none}50%,92%{transform:rotate(180deg)}100%{transform:rotate(360deg)}}
+
+/* looking: binoculars */
+.pim[data-mood=looking] .armL{rotate:-150deg}.pim[data-mood=looking] .armR{rotate:150deg}
+.pim[data-mood=looking] .body{animation:pim-sweep 4.4s cubic-bezier(.45,0,.55,1) infinite}
+.pim[data-mood=looking] .glint{animation:pim-glint 4.4s linear infinite}
+@keyframes pim-sweep{0%,14%,100%{transform:rotate(-8deg)}46%,64%{transform:rotate(9deg)}}
+@keyframes pim-glint{0%,46%{transform:translateX(-7px)}60%,100%{transform:translateX(7px)}}
+
+/* asleep */
+.pim[data-mood=asleep] .armL{rotate:-10deg}.pim[data-mood=asleep] .armR{rotate:10deg}
+.pim[data-mood=asleep] .body{animation:pim-breathe 3.6s ease-in-out infinite}
+.pim[data-mood=asleep] .zed{animation:pim-zed 3.6s ease-out calc(var(--d)*1s) infinite both}
+@keyframes pim-breathe{0%,100%{transform:rotate(6deg)}50%{transform:rotate(6deg) scale(1.025,1.035)}}
+@keyframes pim-zed{0%{opacity:0;transform:translate(-10px,16px) scale(.6)}25%{opacity:1}100%{opacity:0;transform:translate(16px,-26px) scale(1.1)}}
+
+/* travel: off with a suitcase */
+.pim[data-mood=travel] .armR{rotate:-6deg}
+.pim[data-mood=travel] .armL{rotate:34deg}
+.pim[data-mood=travel] .all{animation:pim-stroll 1.3s ease-in-out infinite}
+.pim[data-mood=travel] .case{transform-origin:196px 150px;animation:pim-roll 1.3s ease-in-out infinite}
+@keyframes pim-stroll{0%,50%,100%{transform:rotate(0)}25%{transform:rotate(-6deg) translateY(-12px)}75%{transform:rotate(5deg) translateY(-12px)}}
+@keyframes pim-roll{0%,50%,100%{transform:rotate(0)}25%{transform:rotate(5deg)}75%{transform:rotate(-5deg)}}
+
+@media(prefers-reduced-motion:reduce){.pim *{animation:none!important}.pim[data-mood=happy] .bit{opacity:1;transform:translate(calc(var(--x)*.72),calc(var(--y)*.72)) rotate(var(--r))}}

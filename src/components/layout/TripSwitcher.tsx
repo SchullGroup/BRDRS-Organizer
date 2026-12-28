@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import { tripPath } from "@/config/navigation";
-import { formatDateRange } from "@/lib/format";
+import { formatDateRange } from "@/components/format";
 import { useTrips } from "@/stores/trips-context";
 import type { TripBasics } from "@/types/trip";
 
@@ -18,14 +18,16 @@ const Thumbnail = ({ trip }: { trip: TripBasics }) =>
     <img
       src={trip.coverImageUrl}
       alt=""
-      className="size-9 shrink-0 rounded-lg object-cover"
+      className="o-photo size-10 rounded-xl"
     />
   ) : (
-    <span aria-hidden className="size-9 shrink-0 rounded-lg bg-blue-50" />
+    <span aria-hidden className="o-photo size-10 rounded-xl" />
   );
 
 const tripSummary = (trip: TripBasics) =>
-  `${trip.destination ?? "Destination not set"} · ${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`;
+  trip.startDate && trip.endDate
+    ? `${trip.destination ? `${trip.destination}, ` : ""}${formatDateRange(trip.startDate, trip.endDate, { withYear: false })}`
+    : (trip.destination ?? "No dates yet");
 
 export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
   const { trips, selectTrip } = useTrips();
@@ -35,16 +37,16 @@ export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
     return (
       <Link
         to="/trips/new"
-        className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5 hover:bg-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="flex items-center gap-3 rounded-(--r) bg-(--surface) p-2.5 transition-colors hover:bg-(--raise) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)"
       >
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-(--tint) text-(--ink)">
           <Plus className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block text-sm font-semibold text-slate-900">
+          <span className="block text-[15px] font-semibold text-(--text)">
             No trip yet
           </span>
-          <span className="block text-xs text-slate-500">
+          <span className="block text-[14px] text-(--soft)">
             Create one to start
           </span>
         </span>
@@ -54,17 +56,17 @@ export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-2 text-left shadow-xs hover:border-slate-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
+      <DropdownMenuTrigger className="flex w-full cursor-pointer items-center gap-2.5 rounded-(--r) bg-(--surface) p-2.5 text-left transition-colors hover:bg-(--raise) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)">
         <Thumbnail trip={trip} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-slate-900">
+          <span className="block truncate text-[15px] font-semibold text-(--text)">
             {trip.name}
           </span>
-          <span className="block truncate text-xs text-slate-500">
+          <span className="block truncate text-[14px] text-(--soft)">
             {tripSummary(trip)}
           </span>
         </span>
-        <ChevronsUpDown className="size-4 shrink-0 text-slate-400" />
+        <ChevronsUpDown className="size-4 shrink-0 text-(--faint)" />
         <span className="sr-only">Switch trip</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -83,18 +85,18 @@ export const TripSwitcher = ({ trip }: { trip: TripBasics | undefined }) => {
             <Thumbnail trip={item} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{item.name}</span>
-              <span className="block truncate text-xs text-slate-500">
+              <span className="block truncate text-[14px] text-(--soft)">
                 {tripSummary(item)}
               </span>
             </span>
             {item.id === trip.id && (
-              <Check className="size-4 shrink-0 text-blue-600" />
+              <Check aria-label="Open now" className="shrink-0 text-(--ink)" />
             )}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => navigate("/trips/new")}>
-          <Plus className="size-4" /> Create trip
+          <Plus aria-hidden /> Create trip
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

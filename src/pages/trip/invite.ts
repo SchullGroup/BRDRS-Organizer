@@ -1,4 +1,4 @@
-import { daysUntil } from "@/lib/format";
+import { daysUntil } from "@/components/format";
 import type { Trip } from "@/types/trip";
 
 export const INVITE_HOST = "brdrs.app/join";

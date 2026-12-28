@@ -45,11 +45,7 @@ export function UnderlineTabs<T extends string>({
   };
 
   return (
-    <div
-      role="tablist"
-      aria-label={label}
-      className={cn("flex gap-6 border-b border-slate-200", className)}
-    >
+    <div role="tablist" aria-label={label} className={cn("k-tabs", className)}>
       {options.map((option, index) => {
         const selected = option.value === value;
         return (
@@ -66,12 +62,7 @@ export function UnderlineTabs<T extends string>({
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(option.value)}
             onKeyDown={(e) => onKeyDown(e, index)}
-            className={cn(
-              "-mb-px cursor-pointer border-b-2 px-0.5 pb-2.5 text-[15px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
-              selected
-                ? "border-blue-500 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-800",
-            )}
+            className="k-tab"
           >
             {option.label}
           </button>

@@ -2,24 +2,24 @@ import { useRef, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import "../portal.css";
 
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: ReactNode;
-  /** Shown in a tinted circle before the title. */
-  icon?: ReactNode;
   children: ReactNode;
+  /** `wide` for tables and long forms, `slim` for a single question. */
   className?: string;
 }
 
+/** Looks like the kit's sheet, and comes up from the bottom on a phone. */
 export const Dialog = ({
   open,
   onOpenChange,
   title,
   description,
-  icon,
   children,
   className,
 }: DialogProps) => {
@@ -28,7 +28,7 @@ export const Dialog = ({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-900/40 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out" />
+        <DialogPrimitive.Overlay className="o-veil" />
         <DialogPrimitive.Content
           // Without a description, tell Radix there's nothing to point to.
           {...(description ? {} : { "aria-describedby": undefined })}
@@ -38,31 +38,16 @@ export const Dialog = ({
           onCloseAutoFocus={() => {
             if (opener.current instanceof HTMLElement) opener.current.focus();
           }}
-          className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-2xl bg-white p-5 shadow-xl focus:outline-none sm:p-6",
-            className,
-          )}
+          className={cn("o-dialog", className)}
         >
-          <div className="flex items-start gap-3 pr-8">
-            {icon && (
-              <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-                {icon}
-              </span>
-            )}
-            <div className="min-w-0">
-              <DialogPrimitive.Title className="text-lg font-semibold text-slate-900">
-                {title}
-              </DialogPrimitive.Title>
-              {description && (
-                <DialogPrimitive.Description className="mt-0.5 text-sm text-slate-500">
-                  {description}
-                </DialogPrimitive.Description>
-              )}
-            </div>
-          </div>
-          <DialogPrimitive.Close className="absolute right-4 top-4 cursor-pointer rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 sm:right-5 sm:top-5">
-            <X className="size-4" />
-            <span className="sr-only">Close</span>
+          <DialogPrimitive.Title>{title}</DialogPrimitive.Title>
+          {description && (
+            <DialogPrimitive.Description asChild>
+              <div className="about">{description}</div>
+            </DialogPrimitive.Description>
+          )}
+          <DialogPrimitive.Close className="k-x" aria-label="Close">
+            <X aria-hidden />
           </DialogPrimitive.Close>
           {children}
         </DialogPrimitive.Content>

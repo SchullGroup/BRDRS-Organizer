@@ -1,4 +1,4 @@
-import { Plus, UserPlus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { Field, inputClass } from "@/components/form/Field";
 import { Select } from "@/components/form/Select";
 import { Button } from "@/components/ui/Button";
@@ -12,7 +12,7 @@ import {
   plural,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   inviteSchema,
   lastRsvpDay,
@@ -44,16 +44,15 @@ export const InviteDialog = ({
   <Dialog
     open={open}
     onOpenChange={(next) => !next && onClose()}
-    icon={<UserPlus className="size-5" />}
     title="Invite people"
-    description="Share your link, or send invites straight to people"
+    description="Share your link, or send invites straight to people."
   >
-    <InviteLink trip={trip} label="Invite link" className="mt-5" />
+    <InviteLink trip={trip} label="Your invite link" className="mt-6" />
     {/* Mounted only while open, so unsaved changes don't come back. */}
-    {open && <InviteLinkSettings trip={trip} className="mt-4" />}
-    <p className="mt-5 flex items-center gap-3 text-xs uppercase text-slate-400 before:h-px before:flex-1 before:bg-slate-200 after:h-px after:flex-1 after:bg-slate-200">
-      Or invite directly
-    </p>
+    {open && <InviteLinkSettings trip={trip} className="mt-5" />}
+    <h3 className="mt-7 border-t border-(--line) pt-7 text-xl font-bold tracking-[-0.02em]">
+      Or invite people by name
+    </h3>
     {/* Mounted only while open, so the form starts fresh each time. */}
     {open && (
       <InviteForm
@@ -114,14 +113,14 @@ export const InviteForm = ({
       );
       const parts = [
         input.role === "co-organizer"
-          ? `Invited ${plural(invited, "co-organizer")}`
+          ? `Invited ${plural(invited, "co-organiser")}`
           : `Invited ${plural(invited, "person", "people")}`,
       ];
       if (skippedDuplicates) {
         parts.push(`${skippedDuplicates} already on the trip`);
       }
-      onInvited(parts.join(" · "));
-    }, "We couldn't send the invites. Try again.");
+      onInvited(parts.join(", "));
+    }, "We couldn’t send the invites. Try again.");
     if (done) onDone();
   };
 
@@ -132,13 +131,16 @@ export const InviteForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-4"
+      className="mt-5 flex flex-col gap-5"
     >
       <FormAlert message={error} />
 
       <ul className="flex flex-col gap-3">
         {rows.map((row, index) => (
-          <li key={row.id} className="flex items-center gap-2">
+          <li
+            key={row.id}
+            className="flex items-center gap-2 max-sm:not-first:border-t max-sm:not-first:border-(--line) max-sm:not-first:pt-3"
+          >
             <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
               <input
                 data-field={index === 0 ? "invitees" : undefined}
@@ -172,9 +174,9 @@ export const InviteForm = ({
                     rows.filter((r) => r.id !== row.id),
                   )
                 }
-                className="shrink-0 cursor-pointer rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="o-icon"
               >
-                <X className="size-4" />
+                <X aria-hidden />
                 <span className="sr-only">Remove person {index + 1}</span>
               </button>
             )}
@@ -196,7 +198,7 @@ export const InviteForm = ({
         disabled={rows.length >= MAX_INVITEES}
         onClick={() => setValue("invitees", [...rows, blankRow()])}
       >
-        <Plus className="size-3.5" /> Add another person
+        <Plus aria-hidden /> Add another person
       </Button>
 
       <div className={cn("grid gap-4", isOrganizer && "sm:grid-cols-2")}>
@@ -217,8 +219,8 @@ export const InviteForm = ({
                   setValue("role", e.target.value as InviteFormValues["role"])
                 }
               >
-                <option value="invitee">Invitees</option>
-                <option value="co-organizer">Co-organizers</option>
+                <option value="invitee">People coming</option>
+                <option value="co-organizer">Co-organisers</option>
               </Select>
             )}
           </Field>
@@ -230,7 +232,7 @@ export const InviteForm = ({
             values.rsvpBy
               ? undefined
               : deadline
-                ? `Leave empty for the trip's deadline, ${formatWeekdayDate(deadline)}`
+                ? `Leave empty for the trip’s deadline, ${formatWeekdayDate(deadline)}`
                 : "Leave empty for no deadline"
           }
         >
@@ -263,24 +265,26 @@ export const InviteForm = ({
             placeholder={`Come with us to ${trip.destination || trip.name}!`}
             value={values.message}
             onChange={(e) => setValue("message", e.target.value)}
-            className={cn(inputClass, "h-auto resize-none py-2.5")}
+            className={inputClass}
           />
         )}
       </Field>
 
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        <p className="mr-auto min-w-0 text-xs text-slate-500">
-          They get an email or a text with a link to RSVP, or a notification if
-          they use BRDRS.
+      <div className="flex flex-col gap-4">
+        <p className="o-hint">
+          They get an email or a text with a link to answer, or a notification
+          if they already use BRDRS.
         </p>
-        {onCancel && (
-          <Button type="button" variant="outline" onClick={onCancel}>
-            Cancel
+        <div className="o-foot">
+          <Button type="submit" isLoading={pending}>
+            Send invites
           </Button>
-        )}
-        <Button type="submit" isLoading={pending}>
-          Send invites
-        </Button>
+          {onCancel && (
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+        </div>
       </div>
     </form>
   );

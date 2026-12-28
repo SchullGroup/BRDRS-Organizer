@@ -22,12 +22,12 @@ export const ToggleRow = ({
 }: ToggleRowProps) => {
   const id = useId();
   return (
-    <div className={cn("flex items-center justify-between gap-4", className)}>
+    <div className={cn("flex items-center justify-between gap-5", className)}>
       <div className="min-w-0">
-        <p id={`${id}-label`} className="text-[15px] text-slate-900">
+        <p id={`${id}-label`} className="font-semibold leading-snug">
           {label}
         </p>
-        <p id={`${id}-desc`} className="text-xs text-slate-500">
+        <p id={`${id}-desc`} className="o-hint mt-0.5">
           {description}
         </p>
       </div>

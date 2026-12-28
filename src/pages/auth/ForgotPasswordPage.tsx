@@ -50,7 +50,6 @@ export const ForgotPasswordPage = () => {
     <PartnerAuthLayout>
       <BackLink to="/login">Back to sign in</BackLink>
       <AuthHeading
-        className="mt-8"
         title="Forgot your password?"
         subtitle="Enter your email and we'll send you a code to reset it."
       />

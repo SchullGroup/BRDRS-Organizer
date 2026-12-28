@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Eye, EyeClosed } from "lucide-react";
 import { Input, type InputProps } from "@/components/ui/Input";
+import { SignInFrame } from "@/kit/SignIn";
 
-/** The centered card the login and password pages share. */
+/** A titled page in the sign-in frame, for invitations. */
 export const AuthCard = ({
   title,
   subtitle,
@@ -14,24 +15,14 @@ export const AuthCard = ({
   children: ReactNode;
   footer?: ReactNode;
 }) => (
-  <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 py-10">
-    <div className="w-full max-w-md space-y-8 rounded-2xl border border-slate-100 bg-white p-6 shadow-lg sm:p-10">
-      <div className="text-center">
-        <div
-          aria-hidden
-          className="mx-auto flex size-20 items-center justify-center rounded-full bg-blue-600 text-xl font-bold italic text-white"
-        >
-          BRDRS
-        </div>
-        <h1 className="mt-6 text-3xl font-extrabold tracking-tight text-slate-900">
-          {title}
-        </h1>
-        <p className="mt-2 text-sm text-slate-500">{subtitle}</p>
-      </div>
-      {children}
-      {footer && <p className="text-center text-xs text-slate-500">{footer}</p>}
-    </div>
-  </main>
+  <SignInFrame door="trips">
+    <h1>{title}</h1>
+    <p className="mt-3 text-[17px] text-(--soft)">{subtitle}</p>
+    <div className="mt-8 space-y-6">{children}</div>
+    {footer && (
+      <p className="mt-6 text-center text-[15px] text-slate-500">{footer}</p>
+    )}
+  </SignInFrame>
 );
 
 /** A password input with a button to show or hide what's typed. */

@@ -41,7 +41,11 @@ export const GuestRoute = () => {
   const location = useLocation();
   if (isAuthenticated) {
     const from = (location.state as AuthLocationState | null)?.from;
-    return <Navigate to={from ?? "/trips"} replace />;
+    const home =
+      new URLSearchParams(location.search).get("as") === "events"
+        ? "/events"
+        : "/trips";
+    return <Navigate to={from ?? home} replace />;
   }
   return <Outlet />;
 };

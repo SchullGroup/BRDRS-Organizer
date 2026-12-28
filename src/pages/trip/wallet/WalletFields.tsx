@@ -15,7 +15,7 @@ import {
   sameAmount,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   customShare,
   installmentProblems,
@@ -65,24 +65,23 @@ export const AmountFields = ({
 
   return (
     <>
-      <Field group label="How much each person pays">
+      <Field group label="How much does each person pay?">
         {() => (
           <SegmentedTabs
-            label="How much each person pays"
+            label="How much does each person pay?"
             options={MODES}
             value={values.mode}
             onChange={(mode) => setValue("mode", mode)}
-            className="w-full [&>button]:flex-1"
           />
         )}
       </Field>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field
-          label={custom ? "Standard share" : "Per person"}
+          label={custom ? "The usual share" : "Each person pays"}
           hint={
             custom
-              ? "The schedule is written for this amount and scales to each share"
+              ? "The payment dates are worked out for this, and scale to each person’s share."
               : undefined
           }
           error={errors.perPerson}
@@ -93,17 +92,17 @@ export const AmountFields = ({
               data-field="perPerson"
               prefix={symbol}
               inputMode="decimal"
-              placeholder="200,000"
+              placeholder="0"
               value={groupAmount(values.perPerson)}
               onChange={(v) => setValue("perPerson", cleanAmount(v))}
             />
           )}
         </Field>
         <Field
-          label="Wallet target"
+          label="That adds up to"
           hint={
             undecided.length
-              ? `Includes ${plural(undecided.length, "person", "people")} who ${undecided.length === 1 ? "hasn't" : "haven't"} said they're going`
+              ? `Counting ${plural(undecided.length, "person", "people")} who ${undecided.length === 1 ? "hasn’t" : "haven’t"} answered yet`
               : undefined
           }
         >
@@ -111,35 +110,36 @@ export const AmountFields = ({
             <input
               {...control}
               readOnly
-              value={`${money(target)} · ${plural(requiredPeople.length + undecided.length, "person", "people")}`}
-              className={cn(inputClass, "bg-slate-50 text-slate-700")}
+              value={`${money(target)} from ${plural(requiredPeople.length + undecided.length, "person", "people")}`}
+              className={cn(
+                inputClass,
+                "border-transparent! bg-transparent! px-0 font-semibold",
+              )}
             />
           )}
         </Field>
       </div>
 
       {custom && (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1.5 text-sm text-slate-700">
-            Each person's share
-          </legend>
+        <fieldset className="min-w-0 flex flex-col gap-2">
+          <legend className="o-label mb-3">Each person’s share</legend>
           {requiredPeople.length ? (
             requiredPeople.map((member, index) => (
               <div key={member.id} className="flex items-center gap-3">
-                <Avatar name={member.name} single />
+                <Avatar name={member.name} />
                 <label
                   htmlFor={`share-${member.id}`}
-                  className="min-w-0 flex-1 truncate text-[15px] text-slate-900"
+                  className="min-w-0 flex-1 truncate font-semibold"
                 >
                   {member.isYou ? `${member.name} (you)` : member.name}
                 </label>
-                <div className="w-40 shrink-0">
+                <div className="w-34 shrink-0 sm:w-40">
                   <AffixInput
                     id={`share-${member.id}`}
                     data-field={index === 0 ? "shares" : undefined}
                     prefix={symbol}
                     inputMode="decimal"
-                    placeholder="200,000"
+                    placeholder="0"
                     value={groupAmount(values.shares[member.id] ?? "")}
                     onChange={(v) =>
                       setValue("shares", {
@@ -152,12 +152,12 @@ export const AmountFields = ({
               </div>
             ))
           ) : (
-            <p className="text-sm text-slate-500">
-              Turn on people who must pay in to give them a share.
+            <p className="o-hint">
+              Turn on the people who are paying to give them a share.
             </p>
           )}
           {errors.shares && (
-            <p role="alert" className="text-xs text-red-600">
+            <p role="alert" className="o-err">
               {errors.shares}
             </p>
           )}
@@ -198,28 +198,28 @@ export const ScheduleFields = ({
         className="flex min-w-0 flex-col gap-2"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <p id="schedule-label" className="text-sm text-slate-700">
-            Payment schedule
+          <p id="schedule-label" className="o-label">
+            When do they pay?
           </p>
           <p
             className={cn(
-              "text-sm tabular-nums",
-              adds ? "text-green-700" : "text-amber-700",
+              "text-[15px] font-semibold tabular-nums",
+              adds ? "text-(--good)" : "text-(--warn)",
             )}
           >
             {adds || !perPerson
               ? `Adds up to ${money(scheduleTotal)}`
-              : `Adds up to ${money(scheduleTotal)} of ${money(perPerson)}`}
+              : `${money(scheduleTotal)} of ${money(perPerson)} so far`}
           </p>
         </div>
 
         <div
           aria-hidden
-          className="hidden grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2 text-xs text-slate-500 sm:grid"
+          className="hidden grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_2.625rem] gap-2 text-[14px] text-(--soft) sm:grid"
         >
-          <span>Name</span>
-          <span>Amount</span>
-          <span>Due date</span>
+          <span>What to call it</span>
+          <span>How much</span>
+          <span>Pay by</span>
         </div>
 
         <ul className="flex flex-col gap-3 sm:gap-2">
@@ -231,10 +231,10 @@ export const ScheduleFields = ({
             return (
               <li
                 key={row.id}
-                className="grid grid-cols-[minmax(0,1fr)_2rem] gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_2rem]"
+                className="grid grid-cols-[minmax(0,1fr)_2rem] gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_2.625rem]"
               >
                 <input
-                  aria-label={`Installment ${n} name`}
+                  aria-label={`Instalment ${n} name`}
                   data-field={index === 0 ? "schedule" : undefined}
                   aria-invalid={problems?.label || undefined}
                   placeholder="Deposit"
@@ -245,18 +245,18 @@ export const ScheduleFields = ({
                 />
                 <div className="col-start-1 sm:col-start-auto">
                   <AffixInput
-                    aria-label={`Installment ${n} amount`}
+                    aria-label={`Instalment ${n} amount`}
                     aria-invalid={problems?.amount || undefined}
                     prefix={symbol}
                     inputMode="decimal"
-                    placeholder="100,000"
+                    placeholder="0"
                     value={groupAmount(row.amount)}
                     onChange={(v) => setRow(row.id, { amount: cleanAmount(v) })}
                   />
                 </div>
                 <input
                   type="date"
-                  aria-label={`Installment ${n} due date`}
+                  aria-label={`Instalment ${n} due date`}
                   aria-invalid={problems?.dueDate || undefined}
                   value={row.dueDate}
                   min={toISODate(startOfToday())}
@@ -273,17 +273,17 @@ export const ScheduleFields = ({
                       values.schedule.filter((r) => r.id !== row.id),
                     )
                   }
-                  className="col-start-2 row-start-1 flex size-8 cursor-pointer items-center justify-center self-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 sm:col-start-4"
+                  className="o-icon col-start-2 row-start-1 self-center sm:col-start-4"
                 >
-                  <X className="size-4" />
-                  <span className="sr-only">Remove installment {n}</span>
+                  <X aria-hidden />
+                  <span className="sr-only">Remove instalment {n}</span>
                 </button>
               </li>
             );
           })}
         </ul>
         {errors.schedule && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="o-err">
             {errors.schedule}
           </p>
         )}
@@ -294,28 +294,28 @@ export const ScheduleFields = ({
             onClick={() =>
               setValue("schedule", [...values.schedule, blankRow()])
             }
-            className="inline-flex cursor-pointer items-center gap-1 text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="k-btn ghost sm mt-1"
           >
-            <Plus className="size-4" />
-            Add installment
+            <Plus aria-hidden />
+            Add a payment
           </button>
         </div>
       </fieldset>
 
-      <div className="flex flex-col gap-4 border-t border-slate-200 pt-5">
+      <div className="flex flex-col gap-6 border-t border-(--line) pt-6">
         <ToggleRow
-          label="Auto-charge on due dates"
+          label="Charge people when it’s due"
           description={
             trip.wallet?.autoChargePaused
-              ? "Paused. Resume it at the top of the page."
-              : "Charges the BRDRS Wallet of members who turn it on in the BRDRS app"
+              ? "Paused. Turn it back on at the top of the page."
+              : "Only people who’ve turned this on in their BRDRS app"
           }
           checked={values.autoCharge}
           onChange={(on) => setValue("autoCharge", on)}
         />
         <ToggleRow
-          label="Automatic reminders"
-          description="3 days before each due date, on the day, then every 3 days until paid"
+          label="Remind people for me"
+          description="3 days before, on the day, then every 3 days until they’ve paid"
           checked={values.autoReminders}
           onChange={(on) => setValue("autoReminders", on)}
         />
@@ -340,7 +340,7 @@ export const WhoPaysList = ({
 }) => (
   <>
     {trip.members.length ? (
-      <ul className="flex flex-col gap-3">
+      <ul className="o-list -my-3">
         {trip.members.map((member, index) => {
           const going = member.rsvp === "going";
           const on = going && required.includes(member.id);
@@ -350,18 +350,14 @@ export const WhoPaysList = ({
             ? undefined
             : "Only people going can be asked to pay";
           return (
-            <li key={member.id} className="flex items-center gap-3">
-              <Avatar
-                name={member.name}
-                single
-                className={member.isYou ? "bg-blue-500" : undefined}
-              />
+            <li key={member.id} className="flex items-center gap-3.5 py-3">
+              <Avatar name={member.name} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] text-slate-900">{name}</p>
-                <p className="truncate text-xs text-slate-500">
+                <p className="truncate font-semibold">{name}</p>
+                <p className="text-[14px] text-(--soft)">
                   {subtitle.text}
                   {subtitle.overdue && (
-                    <span className="text-red-600"> · overdue</span>
+                    <span className="font-semibold text-(--bad)">, late</span>
                   )}
                 </p>
               </div>
@@ -384,12 +380,10 @@ export const WhoPaysList = ({
         })}
       </ul>
     ) : (
-      <p className="py-3 text-center text-sm text-slate-500">
-        Invite people to choose who pays in.
-      </p>
+      <p className="o-hint">Invite people first, then choose who pays in.</p>
     )}
     {error && (
-      <p role="alert" className="mt-3 text-xs text-red-600">
+      <p role="alert" className="o-err mt-3">
         {error}
       </p>
     )}

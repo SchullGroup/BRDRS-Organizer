@@ -1,11 +1,18 @@
 @import "tailwindcss";
+@import "./kit/kit.css" layer(components);
+@import "./kit/theme.css";
 
 @theme {
-  --color-primary: #0070f3;
-  --color-sidebar-bg: #f8f9fa;
-  --color-border: #e5e7eb;
-  --font-sans: "Aspekta";
-  --font-inter: "Inter";
+  --color-primary: var(--blue);
+  --color-sidebar-bg: var(--canvas);
+  --color-border: var(--line);
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-inter: var(--font-sans);
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-2xl: 26px;
   --animate-progress-fill: progress-fill 1.8s ease-in-out infinite;
   --animate-drawer-in: drawer-in 300ms cubic-bezier(0.32, 0.72, 0, 1);
   --animate-drawer-out: drawer-out 200ms cubic-bezier(0.32, 0.72, 0, 1);

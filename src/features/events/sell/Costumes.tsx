@@ -1,0 +1,653 @@
+import { useState } from "react";
+import {
+  Btn,
+  Card,
+  Empty,
+  Field,
+  Lines,
+  Notice,
+  Page,
+  SearchBox,
+  Select,
+  Sheet,
+  Status,
+  Table,
+  Tabs,
+  TextArea,
+  Timeline,
+  Toggle,
+} from "@/kit/kit";
+import { toast } from "@/kit/toast";
+import {
+  addDays,
+  daysTo,
+  many,
+  money,
+  newId,
+  num,
+  pct,
+  shortDay,
+  sign,
+  useShow,
+  useTitle,
+} from "../lib";
+import { PHOTOS } from "../media";
+import { Meter, PhotoPick } from "../parts/bits";
+import { useEv } from "../parts/useEv";
+import { useTab } from "../parts/useTab";
+import { costume, owes, taken } from "../stats";
+import { edit } from "../store";
+import type { CostumeTier, MasSection, Masquerader, Size } from "../types";
+
+const TABS = ["sections", "owing", "payments"] as const;
+const SIZES: Size[] = ["XS", "S", "M", "L", "XL", "2XL"];
+const digits = (s: string) => s.replace(/\D/g, "");
+const made = (t: CostumeTier) =>
+  SIZES.reduce((n, z) => n + (t.stock[z] ?? 0), 0);
+
+function SectionRow({ s, onOpen }: { s: MasSection; onOpen: () => void }) {
+  const e = useEv();
+  const total = s.tiers.reduce((n, t) => n + made(t), 0);
+  const gone = s.tiers.reduce((n, t) => n + taken(e, s.id, t.id), 0);
+  return (
+    <article className="ev-mas">
+      <img src={s.img} alt="" />
+      <div>
+        <header>
+          <div>
+            <h2>{s.name}</h2>
+            <p>{s.about}</p>
+          </div>
+          <Status tone={!s.open ? "plain" : gone >= total ? "info" : "good"}>
+            {!s.open
+              ? "Closed"
+              : gone >= total
+                ? "Sold out"
+                : `${many(total - gone, "costume")} left`}
+          </Status>
+        </header>
+        {s.tiers.map((t) => (
+          <div key={t.id} className="tier">
+            <p>
+              <b>{t.name}</b>
+              <span>
+                {money(t.price, e.currency)}, {money(t.deposit, e.currency)} to
+                hold it
+              </span>
+            </p>
+            <ul aria-label={`${t.name} sizes`}>
+              {SIZES.filter((z) => t.stock[z]).map((z) => {
+                const have = t.stock[z] ?? 0;
+                const left = Math.max(0, have - taken(e, s.id, t.id, z));
+                return (
+                  <li
+                    key={z}
+                    data-low={
+                      left === 0 ? "none" : left <= 2 ? "low" : undefined
+                    }
+                  >
+                    <small>{z}</small>
+                    <b>{left ? left : "Gone"}</b>
+                    <Meter
+                      value={have - left}
+                      max={have}
+                      label={`${pct(have - left, have)}% of size ${z} taken`}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+        <Btn small kind="soft" className="justify-self-start" onClick={onOpen}>
+          Edit section
+        </Btn>
+      </div>
+    </article>
+  );
+}
+
+const newTier = (): CostumeTier => ({
+  id: newId(),
+  name: "",
+  includes: "",
+  price: 0,
+  deposit: 0,
+  stock: { S: 10, M: 10, L: 10 },
+});
+function SectionSheet({
+  section,
+  onClose,
+}: {
+  section: MasSection | null;
+  onClose: () => void;
+}) {
+  const e = useEv();
+  const [s, setS] = useState<MasSection>(
+    section ?? {
+      id: newId(),
+      name: "",
+      about: "",
+      img: PHOTOS.road,
+      open: true,
+      tiers: [newTier()],
+    },
+  );
+  const [tried, setTried] = useState(false);
+  const tier = (id: string, change: Partial<CostumeTier>) =>
+    setS((x) => ({
+      ...x,
+      tiers: x.tiers.map((t) => (t.id === id ? { ...t, ...change } : t)),
+    }));
+  const wrong = (t: CostumeTier) => ({
+    name: !t.name.trim() ? "Name it, for example Frontline" : undefined,
+    price: !t.price ? "Enter the full price" : undefined,
+    deposit: t.deposit > t.price ? "More than the price" : undefined,
+    stock:
+      SIZES.map((z) =>
+        taken(e, s.id, t.id, z) > (t.stock[z] ?? 0)
+          ? `${taken(e, s.id, t.id, z)} people already have size ${z}`
+          : null,
+      ).find(Boolean) ?? undefined,
+  });
+  const save = () => {
+    setTried(true);
+    if (
+      !s.name.trim() ||
+      s.tiers.some((t) => Object.values(wrong(t)).some(Boolean))
+    )
+      return;
+    edit(e.id, (x) => ({
+      sections: section
+        ? x.sections.map((o) => (o.id === s.id ? s : o))
+        : [...x.sections, s],
+    }));
+    toast(section ? "Section saved" : `${s.name} added`);
+    onClose();
+  };
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      side
+      title={section ? section.name : "New section"}
+      actions={
+        <Btn onClick={save}>{section ? "Save section" : "Add section"}</Btn>
+      }
+    >
+      <div className="k-form gap-5!">
+        <Field
+          label="Section name"
+          value={s.name}
+          onChange={(x) => setS({ ...s, name: x.target.value })}
+          error={
+            tried && !s.name.trim() ? "Give the section a name" : undefined
+          }
+        />
+        <TextArea
+          label="One line about it"
+          value={s.about}
+          onChange={(x) => setS({ ...s, about: x.target.value })}
+        />
+        <div className="grid gap-3">
+          <span className="k-legend">Photo</span>
+          <PhotoPick value={s.img} onPick={(img) => setS({ ...s, img })} />
+        </div>
+        {s.tiers.map((t, i) => {
+          const bad = tried
+            ? wrong(t)
+            : {
+                name: undefined,
+                price: undefined,
+                deposit: undefined,
+                stock: undefined,
+              };
+          return (
+            <fieldset key={t.id} className="ev-set">
+              <legend>{t.name || `Costume ${i + 1}`}</legend>
+              <div className="k-two items-start">
+                <Field
+                  label="Name"
+                  value={t.name}
+                  onChange={(x) => tier(t.id, { name: x.target.value })}
+                  error={bad.name}
+                />
+                <Field
+                  label="Includes"
+                  value={t.includes}
+                  onChange={(x) => tier(t.id, { includes: x.target.value })}
+                />
+                <Field
+                  label={`Full price (${sign(e.currency)})`}
+                  inputMode="numeric"
+                  value={t.price || ""}
+                  onChange={(x) =>
+                    tier(t.id, { price: Number(digits(x.target.value)) })
+                  }
+                  error={bad.price}
+                />
+                <Field
+                  label={`Deposit (${sign(e.currency)})`}
+                  inputMode="numeric"
+                  value={t.deposit || ""}
+                  onChange={(x) =>
+                    tier(t.id, { deposit: Number(digits(x.target.value)) })
+                  }
+                  error={bad.deposit}
+                />
+              </div>
+              <div className="ev-sizes">
+                {SIZES.map((z) => (
+                  <Field
+                    key={z}
+                    label={z}
+                    aria-label={`Size ${z}, how many you can make`}
+                    inputMode="numeric"
+                    value={t.stock[z] ?? ""}
+                    placeholder="0"
+                    onChange={(x) =>
+                      tier(t.id, {
+                        stock: {
+                          ...t.stock,
+                          [z]: Number(digits(x.target.value)) || undefined,
+                        },
+                      })
+                    }
+                  />
+                ))}
+              </div>
+              {bad.stock ? (
+                <p className="text-[14px] font-semibold text-(--bad)">
+                  {bad.stock}
+                </p>
+              ) : (
+                <p className="k-soft text-[14px]">
+                  {num(made(t))} in all. Leave a size empty if you don't make
+                  it.
+                </p>
+              )}
+              {s.tiers.length > 1 && !taken(e, s.id, t.id) && (
+                <Btn
+                  small
+                  kind="ghost"
+                  className="justify-self-start"
+                  onClick={() =>
+                    setS({ ...s, tiers: s.tiers.filter((o) => o.id !== t.id) })
+                  }
+                >
+                  Remove
+                </Btn>
+              )}
+            </fieldset>
+          );
+        })}
+        <Btn
+          kind="soft"
+          onClick={() => setS({ ...s, tiers: [...s.tiers, newTier()] })}
+        >
+          Add another costume
+        </Btn>
+        <Toggle
+          title="People can join this section"
+          on={s.open}
+          onChange={(open) => setS({ ...s, open })}
+        />
+      </div>
+    </Sheet>
+  );
+}
+
+function Owing() {
+  const e = useEv();
+  const [q, setQ] = useState("");
+  const [section, setSection] = useState("all");
+  const [open, setOpen] = useState<Masquerader | null>(null);
+  const [all, setAll] = useState(false);
+  const owing = e.masquerade.filter((m) => owes(e, m) > 0);
+  const unasked = owing.filter((m) => !m.reminded);
+  const total = owing.reduce((n, m) => n + owes(e, m), 0);
+  const rows = owing
+    .filter(
+      (m) =>
+        (section === "all" || m.section === section) &&
+        `${m.name} ${m.email}`.toLowerCase().includes(q.toLowerCase()),
+    )
+    .sort((a, b) => owes(e, b) - owes(e, a));
+  const nameOf = (m: Masquerader) =>
+    `${e.sections.find((s) => s.id === m.section)?.name}, ${costume(e, m)?.name}`;
+  const remind = (list: Masquerader[]) => {
+    const ids = new Set(list.map((m) => m.id));
+    edit(e.id, (x) => ({
+      masquerade: x.masquerade.map((m) =>
+        ids.has(m.id) ? { ...m, reminded: "Just now" } : m,
+      ),
+    }));
+    toast(`${many(list.length, "reminder")} sent`);
+  };
+  const live = open && e.masquerade.find((m) => m.id === open.id);
+  if (!owing.length)
+    return (
+      <Empty title="Everyone has paid" mood="happy">
+        No balances are outstanding. New deposits show up here.
+      </Empty>
+    );
+  return (
+    <>
+      <div className="ev-owed">
+        <p>
+          <b>{money(total, e.currency)}</b>
+          <span>still to come from {many(owing.length, "masquerader")}</span>
+        </p>
+        {unasked.length ? (
+          <Btn onClick={() => remind(unasked)}>
+            Remind {unasked.length === owing.length ? "all " : "the other "}
+            {num(unasked.length)}
+          </Btn>
+        ) : (
+          <Status tone="good">Everyone reminded</Status>
+        )}
+      </div>
+      <div className="k-bar">
+        <SearchBox label="Search by name or email" value={q} onChange={setQ} />
+        <div className="ev-inline">
+          <Select
+            label="Section"
+            value={section}
+            onChange={(x) => setSection(x.target.value)}
+          >
+            <option value="all">Every section</option>
+            {e.sections.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      </div>
+      <div className="k-card flush">
+        <Table
+          label="Masqueraders who owe a balance"
+          rows={all ? rows : rows.slice(0, 12)}
+          keyOf={(m) => m.id}
+          onOpen={setOpen}
+          columns={[
+            {
+              head: "Name",
+              cell: (m) => (
+                <>
+                  <b>{m.name}</b>
+                  <small>{m.email}</small>
+                </>
+              ),
+            },
+            { head: "Costume", cell: (m) => `${nameOf(m)}, ${m.size}` },
+            { head: "Paid", cell: (m) => money(m.paid, e.currency), end: true },
+            {
+              head: "Owes",
+              cell: (m) => <b>{money(owes(e, m), e.currency)}</b>,
+              end: true,
+            },
+            {
+              head: "",
+              cell: (m) =>
+                m.reminded ? (
+                  <span className="k-soft">Reminded</span>
+                ) : (
+                  <Btn small kind="soft" onClick={() => remind([m])}>
+                    Remind
+                  </Btn>
+                ),
+              end: true,
+            },
+          ]}
+        />
+        {!all && rows.length > 12 && (
+          <div className="k-more">
+            <span>12 of {num(rows.length)}</span>
+            <Btn small kind="soft" onClick={() => setAll(true)}>
+              Show all
+            </Btn>
+          </div>
+        )}
+      </div>
+      <Sheet
+        open={!!live}
+        onClose={() => setOpen(null)}
+        side
+        title={live?.name ?? ""}
+        actions={
+          live && (
+            <>
+              <Btn onClick={() => remind([live])}>
+                {live.reminded ? "Remind again" : "Send a reminder"}
+              </Btn>
+              <Btn
+                kind="ghost"
+                onClick={() => {
+                  edit(e.id, (x) => ({
+                    masquerade: x.masquerade.map((m) =>
+                      m.id === live.id ? { ...m, released: true } : m,
+                    ),
+                  }));
+                  toast(`Costume released. Size ${live.size} is back on sale`);
+                  setOpen(null);
+                }}
+              >
+                Release costume
+              </Btn>
+            </>
+          )
+        }
+      >
+        {live && (
+          <div className="ev-gap">
+            <Lines
+              rows={[
+                { label: "Costume", value: nameOf(live) },
+                { label: "Size", value: live.size },
+                { label: "Email", value: live.email },
+                {
+                  label: "Full price",
+                  value: money(costume(e, live)?.price ?? 0, e.currency),
+                },
+                { label: "Paid so far", value: money(live.paid, e.currency) },
+              ]}
+              total={{
+                label: "Still owes",
+                value: money(owes(e, live), e.currency),
+              }}
+            />
+            <Timeline
+              items={[
+                { title: "Deposit paid", state: "done" },
+                ...(live.reminded
+                  ? [
+                      {
+                        title: "Reminder sent",
+                        note: live.reminded,
+                        state: "done" as const,
+                      },
+                    ]
+                  : []),
+                {
+                  title: "Balance due",
+                  note: e.balanceDue ? shortDay(e.balanceDue) : "No date set",
+                  state: "now",
+                },
+                { title: "Costume collected" },
+              ]}
+            />
+            <Notice tone="warn" title="Releasing gives up the costume">
+              It goes back on sale straight away. Whether you return the deposit
+              is up to your own terms, so tell them first.
+            </Notice>
+          </div>
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+function Payments() {
+  const e = useEv();
+  const [due, setDue] = useState(e.balanceDue ?? "");
+  const last = e.start?.slice(0, 10);
+  const bad = !due
+    ? "Choose a day"
+    : daysTo(due) < 1
+      ? "Choose a day after today"
+      : last && due > last
+        ? "This is after the event starts"
+        : undefined;
+  return (
+    <div className="ev-two">
+      <Card title="When people pay">
+        <div className="k-form gap-6!">
+          <Timeline
+            items={[
+              {
+                title: "Today: deposit",
+                note: "Paid when someone picks a costume. It holds their size.",
+                state: "done",
+              },
+              {
+                title:
+                  due && !bad
+                    ? `${shortDay(addDays(due, -7))}: first reminder`
+                    : "First reminder",
+                note: "Email and push, 7 days before",
+              },
+              {
+                title:
+                  due && !bad
+                    ? `${shortDay(addDays(due, -1))}: last reminder`
+                    : "Last reminder",
+                note: "Email and push, the day before",
+              },
+              {
+                title:
+                  due && !bad ? `${shortDay(due)}: balance due` : "Balance due",
+                note: "Anyone who hasn't paid moves to the top of Who owes",
+                state: "now",
+              },
+            ]}
+          />
+          <Field
+            label="Balance due by"
+            type="date"
+            max={last}
+            value={due}
+            onChange={(x) => setDue(x.target.value)}
+            error={bad}
+            hint="Leave yourself time to make and hand out costumes"
+          />
+          <Btn
+            className="justify-self-start"
+            disabled={!!bad || due === e.balanceDue}
+            onClick={() => {
+              edit(e.id, { balanceDue: due });
+              toast("Due date saved. Everyone who owes has been told");
+            }}
+          >
+            Save due date
+          </Btn>
+        </div>
+      </Card>
+      <Card title="Money in">
+        <Lines
+          rows={[
+            {
+              label: "People in costume",
+              value: num(e.masquerade.filter((m) => !m.released).length),
+            },
+            {
+              label: "Paid in full",
+              value: num(
+                e.masquerade.filter((m) => !m.released && owes(e, m) === 0)
+                  .length,
+              ),
+            },
+            {
+              label: "Collected",
+              value: money(
+                e.masquerade.reduce((n, m) => n + m.paid, 0),
+                e.currency,
+              ),
+            },
+          ]}
+          total={{
+            label: "Still to come",
+            value: money(
+              e.masquerade.reduce((n, m) => n + owes(e, m), 0),
+              e.currency,
+            ),
+          }}
+        />
+      </Card>
+    </div>
+  );
+}
+
+export function Costumes() {
+  const e = useEv();
+  useTitle(`Costumes, ${e.name}`);
+  const empty = useShow() === "empty";
+  const { tab, pick, adding, add, close } = useTab(TABS);
+  const [open, setOpen] = useState<string | null>(null);
+  const sections = empty ? [] : e.sections;
+  const section = sections.find((s) => s.id === open) ?? null;
+  const sheet = (section || adding) && (
+    <SectionSheet
+      key={section?.id ?? "new"}
+      section={section}
+      onClose={() => {
+        setOpen(null);
+        if (adding) close();
+      }}
+    />
+  );
+  if (!sections.length)
+    return (
+      <Page title="Costumes">
+        <Empty
+          title="No sections yet"
+          actions={<Btn onClick={add}>Add a section</Btn>}
+        >
+          Each section has its own costumes, sizes and prices. People pay a
+          deposit now and the rest by a date you choose.
+        </Empty>
+        {sheet}
+      </Page>
+    );
+  return (
+    <Page
+      title="Costumes"
+      actions={tab === "sections" && <Btn onClick={add}>New section</Btn>}
+    >
+      <Tabs
+        label="Costumes"
+        value={tab}
+        onPick={pick}
+        items={[
+          { id: "sections", name: "Sections", count: sections.length },
+          {
+            id: "owing",
+            name: "Who owes",
+            count: e.masquerade.filter((m) => owes(e, m) > 0).length,
+          },
+          { id: "payments", name: "Payment dates" },
+        ]}
+      />
+      {tab === "sections" && (
+        <div className="ev-gap">
+          {sections.map((s) => (
+            <SectionRow key={s.id} s={s} onOpen={() => setOpen(s.id)} />
+          ))}
+        </div>
+      )}
+      {tab === "owing" && <Owing />}
+      {tab === "payments" && <Payments />}
+      {sheet}
+    </Page>
+  );
+}

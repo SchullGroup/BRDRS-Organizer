@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { Loader2, type LucideIcon } from "lucide-react";
+import { Loading, Outcome } from "@/kit/kit";
+import type { Mood } from "@/kit/Mascot";
 
 interface PageMessageProps {
-  icon: LucideIcon;
+  mood: Mood;
   title: string;
   text: string;
   action?: ReactNode;
@@ -10,27 +11,16 @@ interface PageMessageProps {
 
 /** Takes the place of a page that can't be shown. */
 export const PageMessage = ({
-  icon: Icon,
+  mood,
   title,
   text,
   action,
 }: PageMessageProps) => (
-  <div className="flex flex-col items-center gap-3 py-24 text-center">
-    <span className="flex size-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
-      <Icon className="size-5" />
-    </span>
-    <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
-    <p className="max-w-sm text-sm text-pretty text-slate-500">{text}</p>
-    {action}
-  </div>
+  <Outcome mood={mood} title={title} actions={action}>
+    {text}
+  </Outcome>
 );
 
 export const PageLoading = ({ label }: { label: string }) => (
-  <div
-    role="status"
-    className="flex items-center justify-center gap-2.5 py-24 text-sm text-slate-500"
-  >
-    <Loader2 aria-hidden className="size-5 animate-spin" />
-    {label}
-  </div>
+  <Loading>{label}</Loading>
 );

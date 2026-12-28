@@ -1,6 +1,6 @@
 import { Stepper } from "@/components/ui/Stepper";
 
-const STEPS = ["Trip details", "Budget & guardrails", "Invite people"];
+const STEPS = ["The basics", "Money and rules", "Invite people"];
 
 /** 1-based: 1 and 2 are the trip form, 3 is the invite page. */
 export type TripStep = 1 | 2 | 3;

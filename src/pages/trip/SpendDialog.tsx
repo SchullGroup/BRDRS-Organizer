@@ -1,4 +1,3 @@
-import { Receipt } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
@@ -12,8 +11,9 @@ import {
   CURRENCY_SYMBOLS,
   formatMoney,
   groupAmount,
-} from "@/lib/format";
+} from "@/components/format";
 import { spendSchema, type SpendFormValues } from "@/lib/schemas/money";
+import { toast } from "@/kit/toast";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
 import { ReceiptPicker } from "./ReceiptPicker";
@@ -22,23 +22,15 @@ interface SpendDialogProps {
   trip: Trip;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Called with what was recorded, once it's saved. */
-  onRecorded: (text: string) => void;
 }
 
 /** Records a booking or cost paid for out of the group wallet. */
-export const SpendDialog = ({
-  trip,
-  open,
-  onOpenChange,
-  onRecorded,
-}: SpendDialogProps) => (
+export const SpendDialog = ({ trip, open, onOpenChange }: SpendDialogProps) => (
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<Receipt className="size-5" />}
     title="Record a spend"
-    description={`Something you paid for out of the group wallet. ${formatMoney(trip.walletBalance, trip.currency)} is available.`}
+    description={`Something you’ve paid for from the group wallet. It has ${formatMoney(trip.walletBalance, trip.currency)} in it.`}
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <SpendForm
@@ -46,7 +38,7 @@ export const SpendDialog = ({
       onCancel={() => onOpenChange(false)}
       onDone={(text) => {
         onOpenChange(false);
-        onRecorded(text);
+        toast(text);
       }}
     />
   </Dialog>
@@ -82,12 +74,10 @@ const SpendForm = ({
             ? await uploadReceipt(data.receipt)
             : undefined,
         }),
-      "We couldn't record the spend. Try again.",
+      "We couldn’t record the spend. Try again.",
     );
     if (done) {
-      onDone(
-        `Recorded ${formatMoney(data.amount, trip.currency)} for ${data.description}`,
-      );
+      onDone(`${formatMoney(data.amount, trip.currency)} recorded`);
     }
   };
 
@@ -98,16 +88,16 @@ const SpendForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
 
-      <Field label="What was it for" error={errors.description}>
+      <Field label="What was it for?" error={errors.description}>
         {(control) => (
           <input
             {...control}
             data-field="description"
-            placeholder="Eko Hotels deposit"
+            placeholder="Deposit for the boat"
             value={values.description}
             maxLength={120}
             onChange={(e) => setValue("description", e.target.value)}
@@ -118,7 +108,7 @@ const SpendForm = ({
 
       <Field
         label="Amount"
-        hint="Taken from the wallet as soon as you save it"
+        hint="It comes out of the wallet as soon as you save it."
         error={errors.amount}
       >
         {(control) => (
@@ -127,7 +117,7 @@ const SpendForm = ({
             data-field="amount"
             prefix={CURRENCY_SYMBOLS[trip.currency]}
             inputMode="decimal"
-            placeholder="450,000"
+            placeholder="0"
             value={groupAmount(values.amount)}
             onChange={(v) => setValue("amount", cleanAmount(v))}
           />
@@ -142,7 +132,10 @@ const SpendForm = ({
         progress={progress}
       />
 
-      <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="o-foot">
+        <Button type="submit" isLoading={pending}>
+          Record it
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -150,9 +143,6 @@ const SpendForm = ({
           onClick={onCancel}
         >
           Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          Record spend
         </Button>
       </div>
     </form>

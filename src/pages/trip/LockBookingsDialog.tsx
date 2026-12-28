@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Lock, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { RadioOption } from "@/components/form/RadioOption";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -9,16 +8,17 @@ import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   formatMoney,
-  formatMoneyShort,
   formatWeekdayDate,
+  plain,
   plural,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   lockBookingsSchema,
   walletNeeded,
   type LockBookingsValues,
 } from "@/lib/schemas/bookings";
-import { cn } from "@/lib/utils";
+import { Loading, Notice } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { errorMessage } from "@/services/api/client";
 import type { LockCheck, LockPreview } from "@/services/itinerary";
 import { useTrips } from "@/stores/trips-context";
@@ -41,10 +41,9 @@ export const LockBookingsDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<Lock className="size-5" />}
-    title="Lock & finalize bookings"
-    description="Confirms with suppliers and charges the group wallet. Members can't change locked plans."
-    className="max-w-150"
+    title="Lock bookings"
+    description="This books them for good and pays from the group wallet. A locked plan can’t be changed."
+    className="wide"
   >
     {/* Mounted only while open, so it checks the bookings afresh each time. */}
     <LockPreviewLoader
@@ -57,19 +56,19 @@ export const LockBookingsDialog = ({
 
 const CHECK_ICON: Record<LockCheck["state"], ReactNode> = {
   done: (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-green-50 text-green-600">
-      <Check className="size-3.5" strokeWidth={2.5} />
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-(--good-bg) text-(--good)">
+      <Check className="size-4" strokeWidth={2.5} />
       <span className="sr-only">OK</span>
     </span>
   ),
   attention: (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-amber-50 text-xs font-bold text-amber-600">
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-(--warn-bg) text-[15px] font-bold text-(--warn)">
       !<span className="sr-only">Heads up</span>
     </span>
   ),
   blocked: (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-500">
-      <X className="size-3.5" strokeWidth={2.5} />
+    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-(--bad-bg) text-(--bad)">
+      <X className="size-4" strokeWidth={2.5} />
       <span className="sr-only">Problem</span>
     </span>
   ),
@@ -100,7 +99,7 @@ const LockPreviewLoader = ({
       (failure: unknown) =>
         current &&
         setError(
-          errorMessage(failure, "We couldn't check these bookings. Try again."),
+          errorMessage(failure, "We couldn’t check these bookings. Try again."),
         ),
     );
     return () => {
@@ -110,24 +109,19 @@ const LockPreviewLoader = ({
 
   if (!plans.length) {
     return (
-      <div className="mt-5 flex flex-col gap-5">
-        <p className="text-sm text-slate-600">
-          Nothing is waiting to be locked.
-        </p>
-        <Button className="self-end" onClick={onDone}>
-          Done
-        </Button>
+      <div className="mt-6 flex flex-col gap-6">
+        <p>Nothing is waiting to be locked.</p>
+        <div className="o-foot">
+          <Button onClick={onDone}>Done</Button>
+        </div>
       </div>
     );
   }
   if (error) {
     return (
-      <div className="mt-5 flex flex-col gap-5">
+      <div className="mt-6 flex flex-col gap-6">
         <FormAlert message={error} />
-        <div className="flex justify-end gap-3">
-          <Button variant="outline" onClick={onDone}>
-            Cancel
-          </Button>
+        <div className="o-foot">
           <Button
             onClick={() => {
               setError("");
@@ -136,19 +130,15 @@ const LockPreviewLoader = ({
           >
             Try again
           </Button>
+          <Button variant="outline" onClick={onDone}>
+            Cancel
+          </Button>
         </div>
       </div>
     );
   }
   if (!preview) {
-    return (
-      <p
-        role="status"
-        className="mt-5 py-10 text-center text-sm text-slate-500"
-      >
-        Checking the wallet and suppliers…
-      </p>
-    );
+    return <Loading>Checking the wallet and the places…</Loading>;
   }
   return (
     <LockForm trip={trip} plans={plans} preview={preview} onDone={onDone} />
@@ -194,9 +184,9 @@ const LockForm = ({
     state: needed <= preview.available ? "done" : "blocked",
     label:
       needed <= preview.available
-        ? "Wallet covers these bookings"
-        : "Wallet is short",
-    detail: `${money(preview.available)} available · ${money(needed)} needed`,
+        ? "There’s enough in the wallet"
+        : "There isn’t enough in the wallet",
+    detail: `It has ${money(preview.available)} and these need ${money(needed)}`,
   };
   const checks = [walletCheck, ...preview.checks];
 
@@ -208,11 +198,16 @@ const LockForm = ({
     const done = await run(async () => {
       const result = await lockBookings(trip.id, data.planIds, data.mode);
       failed = result.failed.map((f) => `${f.title}: ${f.reason}`);
-    }, "We couldn't lock the bookings. Try again.");
+    }, "We couldn’t lock the bookings. Try again.");
     if (!done) return;
     // The rest are locked; keep the dialog open to say which weren't.
     if (failed.length) setFailures(failed);
-    else onDone();
+    else {
+      onDone();
+      toast(
+        data.mode === "now" ? "Bookings locked" : "They’ll lock by themselves",
+      );
+    }
   };
 
   return (
@@ -222,39 +217,34 @@ const LockForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
       {failures.length > 0 && (
-        <div
-          role="alert"
-          className="rounded-lg bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        >
-          <p>The rest were locked, but these couldn't be:</p>
-          <ul className="mt-1 list-disc pl-5">
+        <Notice alert tone="bad" title="Some couldn’t be locked">
+          <ul className="grid grid-cols-1 gap-1">
             {failures.map((failure) => (
               <li key={failure}>{failure}</li>
             ))}
           </ul>
-        </div>
+          The rest are locked.
+        </Notice>
       )}
 
-      <ul className="flex flex-col gap-3 rounded-xl bg-slate-50 p-4">
+      <ul className="flex flex-col gap-4 rounded-(--r) bg-(--raise) p-5">
         {checks.map((check) => (
           <li key={check.id} className="flex items-start gap-3">
             {CHECK_ICON[check.state]}
             <div className="min-w-0">
-              <p className="text-[15px] text-slate-900">{check.label}</p>
-              <p className="text-xs text-slate-500">{check.detail}</p>
+              <p className="font-semibold">{check.label}</p>
+              <p className="text-[15px] text-(--soft)">{plain(check.detail)}</p>
             </div>
           </li>
         ))}
       </ul>
 
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-2 text-sm text-slate-700">
-          Bookings to lock
-        </legend>
+      <fieldset className="min-w-0 flex flex-col gap-2">
+        <legend className="o-label mb-3">What to lock</legend>
         {plans.map((plan) => {
           const quote = quoteOf(plan);
           const blocked =
@@ -268,19 +258,13 @@ const LockForm = ({
             formatWeekdayDate(plan.date),
             plural(quote?.going ?? plan.going, "person", "people"),
             plan.bookingRef ?? each,
-            quote && !quote.fromWallet ? "split between them" : null,
+            quote && !quote.fromWallet ? "everyone pays their own" : null,
           ].filter(Boolean);
           return (
-            <label
-              key={plan.id}
-              className={cn(
-                "flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3",
-                blocked ? "cursor-not-allowed bg-slate-50" : "cursor-pointer",
-                !checked && !blocked && "bg-slate-50",
-              )}
-            >
+            <label key={plan.id} className="o-choice items-center">
               <input
                 type="checkbox"
+                className="o-tick"
                 data-field={plan.id === lockable[0]?.id ? "planIds" : undefined}
                 checked={checked}
                 disabled={!!blocked}
@@ -292,44 +276,40 @@ const LockForm = ({
                       : [...values.planIds, plan.id],
                   )
                 }
-                className="size-4.5 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed"
               />
               <span className="min-w-0 flex-1">
-                <span className="block text-[15px] text-slate-900">
-                  {plan.title}
+                <b className="block font-semibold">{plan.title}</b>
+                <span className="block text-[14.5px] text-(--soft)">
+                  {blocked ?? detail.join(", ")}
                 </span>
-                <span className="block text-xs text-slate-500">
-                  {blocked ?? detail.join(" · ")}
-                </span>
+                {quote?.youApprove && (
+                  <span className="block text-[14.5px] font-semibold text-(--warn)">
+                    Over the {money(trip.approvalThreshold ?? 0)} limit. Locking
+                    it counts as your yes.
+                  </span>
+                )}
               </span>
-              {quote?.youApprove && (
-                <Badge tone="danger" className="hidden sm:inline-flex">
-                  Over{" "}
-                  {formatMoneyShort(trip.approvalThreshold ?? 0, trip.currency)}{" "}
-                  limit · you approve
-                </Badge>
-              )}
-              <span className="shrink-0 text-[15px] font-semibold tabular-nums text-slate-900">
+              <b className="shrink-0 font-semibold tabular-nums">
                 {money(quote?.amount ?? plan.total)}
-              </span>
+              </b>
             </label>
           );
         })}
         {errors.planIds && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="o-err">
             {errors.planIds}
           </p>
         )}
       </fieldset>
 
-      <fieldset className="flex flex-col gap-3">
+      <fieldset className="min-w-0 flex flex-col gap-3">
         <legend className="sr-only">When to lock</legend>
         <RadioOption
           name="mode"
           value="now"
           checked={values.mode === "now"}
           onChange={() => setValue("mode", "now")}
-          label="Lock now"
+          label="Lock them now"
           description={preview.modes.now}
         />
         <RadioOption
@@ -337,30 +317,32 @@ const LockForm = ({
           value="auto"
           checked={values.mode === "auto"}
           onChange={() => setValue("mode", "auto")}
-          label="Wait for everyone, then lock automatically"
+          label="Wait for everyone, then lock"
           description={preview.modes.auto}
         />
       </fieldset>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p className="mr-auto text-[15px] text-slate-600">
-          {values.mode === "now" ? "Charged from wallet" : "Will charge"}{" "}
-          <span className="font-semibold tabular-nums text-slate-900">
-            {money(needed)}
-          </span>
+      <div className="o-total">
+        <span>
+          {values.mode === "now"
+            ? "Comes out of the group wallet"
+            : "Will come out of the group wallet"}
           {shared > 0 && (
-            <span className="block text-xs text-slate-500">
-              and {money(shared)} split on the ledger
+            <span className="block text-[14.5px]">
+              Another {money(shared)} is split between the people going
             </span>
           )}
-        </p>
-        <Button type="button" variant="outline" onClick={onDone}>
-          {failures.length ? "Close" : "Cancel"}
-        </Button>
+        </span>
+        <b>{money(needed)}</b>
+      </div>
+      <div className="o-foot">
         <Button type="submit" isLoading={pending}>
           {values.mode === "now"
             ? `Lock ${plural(selected.length, "booking")}`
-            : `Schedule ${plural(selected.length, "booking")}`}
+            : `Lock ${plural(selected.length, "booking")} later`}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          {failures.length ? "Close" : "Cancel"}
         </Button>
       </div>
     </form>

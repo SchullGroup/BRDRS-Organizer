@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, Paperclip, ReceiptText } from "lucide-react";
+import { Check, Paperclip } from "lucide-react";
 import { Field, inputClass } from "@/components/form/Field";
 import { PinInput } from "@/components/form/PinInput";
 import { Avatar } from "@/components/ui/Avatar";
@@ -11,13 +11,21 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import { webLink } from "@/lib/documents";
-import { firstName, formatMoney, startOfToday, toISODate } from "@/lib/format";
+import {
+  firstName,
+  formatMoney,
+  payerLabel,
+  splitMethodLabel,
+  startOfToday,
+  toISODate,
+} from "@/components/format";
+import { textLinkClass } from "@/components/ui/link-styles";
+import { Notice } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import {
   canMarkPaidBack,
-  payerLabel,
   splitDay,
   splitDeleteBlock,
-  splitMethodLabel,
   splitProgress,
 } from "@/lib/ledger";
 import {
@@ -44,13 +52,14 @@ export const SplitDialog = ({ trip, split, onClose }: SplitDialogProps) => (
   <Dialog
     open={!!split}
     onOpenChange={(open) => !open && onClose()}
-    icon={<ReceiptText className="size-5" />}
     title={split?.title ?? ""}
     description={split && payerLabel(trip, split)}
   >
     {split && <SplitDetails key={split.id} trip={trip} split={split} />}
   </Dialog>
 );
+
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A private receipt's link lasts a few minutes after the splits load. */
 const ReceiptLink = ({
@@ -60,19 +69,19 @@ const ReceiptLink = ({
 }) => {
   const href = webLink(receipt.url);
   return (
-    <p className="flex items-center gap-2 text-sm text-slate-600">
-      <Paperclip aria-hidden className="size-4 shrink-0 text-slate-400" />
+    <p className="flex items-center gap-2.5 text-[15px] text-(--soft)">
+      <Paperclip aria-hidden className="size-4.5 shrink-0" />
       {href ? (
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-medium text-blue-600 hover:underline"
+          className={textLinkClass}
         >
-          View receipt
+          See the receipt
         </a>
       ) : (
-        "Receipt attached, but it can't be opened right now"
+        "There’s a receipt, but it won’t open right now"
       )}
     </p>
   );
@@ -83,7 +92,6 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
   const { pending, error, run } = useAction();
   /** Whose part is being confirmed. */
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState(false);
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const progress = splitProgress(split);
@@ -96,7 +104,7 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
         split={split}
         onDone={(saved) => {
           setEditing(false);
-          if (saved) setNotice("Split saved");
+          if (saved) toast("Split saved");
         }}
       />
     );
@@ -111,44 +119,44 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
   const confirm = async (share: SplitShare, part: string) => {
     const done = await run(
       () => markPaidBack(trip.id, split, share),
-      `We couldn't mark ${part} as paid. Try again.`,
+      `We couldn’t mark ${part} as paid. Try again.`,
     );
     if (!done) return false;
     setConfirming(null);
-    setNotice(`Marked ${part} as paid back`);
+    toast(`${capital(part)} is marked as paid back`);
     return true;
   };
 
   const undo = async (share: SplitShare, part: string) => {
     const done = await run(
       () => unmarkPaidBack(trip.id, split, share),
-      `We couldn't undo ${part}. Try again.`,
+      `We couldn’t undo ${part}. Try again.`,
     );
-    if (done) setNotice(`${part} is back to unpaid`);
+    if (done) toast(`${capital(part)} is back to unpaid`);
   };
 
   const pay = async (share: SplitShare, pin: string) => {
     const done = await run(
       () => payBack(trip.id, split, share, pin),
-      "We couldn't pay your part back. Try again.",
+      "We couldn’t pay your part back. Try again.",
     );
     if (!done) return false;
     setConfirming(null);
-    setNotice("Paid your part back");
+    toast("You’ve paid your part back");
     return true;
   };
 
   return (
-    <div className="mt-5 flex flex-col gap-4">
-      <div className="flex flex-col gap-2.5">
+    <div className="mt-6 flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <p className="text-2xl font-semibold tabular-nums text-slate-900">
+          <p className="font-display text-[44px] leading-none font-extrabold tracking-[-0.05em] tabular-nums">
             {money(split.amount)}
           </p>
-          <p className="text-sm tabular-nums text-slate-500">
+          <p className="text-[15px] tabular-nums text-(--soft)">
             {progress.done
               ? splitMethodLabel(split)
-              : `${money(progress.left)} left to pay back`}
+              : `${money(progress.left)} still to come back`}
           </p>
         </div>
         {!split.fromWallet && progress.total > 0 && (
@@ -163,20 +171,17 @@ const SplitDetails = ({ trip, split }: { trip: Trip; split: Split }) => {
       {split.receipt ? (
         <ReceiptLink receipt={split.receipt} />
       ) : (
-        <p className="flex items-center gap-2 text-sm text-slate-500">
-          <Paperclip aria-hidden className="size-4 shrink-0 text-slate-400" />
-          No receipt{over ? "" : ". Add one with Edit."}
+        <p className="flex items-center gap-2.5 text-[15px] text-(--soft)">
+          <Paperclip aria-hidden className="size-4.5 shrink-0" />
+          No receipt
         </p>
       )}
 
       <FormAlert message={error} />
-      <p role="status" className="sr-only">
-        {notice}
-      </p>
 
       <ul
-        aria-label="Everyone's part"
-        className="divide-y divide-slate-200 rounded-xl border border-slate-200"
+        aria-label="Everyone’s part"
+        className="o-list rounded-(--r) bg-(--raise)"
       >
         {shares.map((share) => (
           <ShareRow
@@ -226,64 +231,66 @@ const SplitActions = ({
   const marked = split.shares.some((s) => s.settled && s.confirmedManually);
 
   return (
-    <div className="flex flex-col gap-3 border-t border-slate-200 pt-4">
+    <div className="flex flex-col gap-3">
       <FormAlert message={error} />
       {asking ? (
-        <div className="flex flex-col gap-3 rounded-lg bg-red-50 px-3.5 py-3">
-          <p className="text-sm text-pretty text-red-800">
-            Delete {split.title}? It comes off everyone's balance
-            {marked ? ", along with the parts marked as paid back" : ""}. You
-            can't undo it.
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setAsking(false)}
-            >
-              Keep it
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              isLoading={pending}
-              onClick={() =>
-                void run(
+        <Notice
+          tone="bad"
+          title={`Delete ${split.title}?`}
+          actions={
+            <>
+              <Button
+                size="sm"
+                variant="destructive"
+                isLoading={pending}
+                onClick={async () => {
                   // The dialog closes once it's gone from the list.
-                  () => deleteSplit(trip.id, split),
-                  "We couldn't delete the split. Try again.",
-                )
-              }
-            >
-              Delete split
-            </Button>
-          </div>
-        </div>
+                  const done = await run(
+                    () => deleteSplit(trip.id, split),
+                    "We couldn’t delete the split. Try again.",
+                  );
+                  if (done) toast("Split deleted");
+                }}
+              >
+                Delete it
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setAsking(false)}
+              >
+                Keep it
+              </Button>
+            </>
+          }
+        >
+          It comes off everyone’s balance
+          {marked ? ", along with the parts marked as paid back" : ""}. You
+          can’t undo it.
+        </Notice>
       ) : (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {blocked && (
-            <p className="mr-auto text-xs text-slate-500">
-              Can't be deleted: {blocked.toLowerCase()}.
-            </p>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled || !!blocked}
-            title={blocked ?? undefined}
-            onClick={() => setAsking(true)}
-          >
-            Delete
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
             disabled={disabled}
             onClick={onEdit}
           >
-            Edit
+            {split.receipt ? "Edit" : "Edit or add a receipt"}
           </Button>
+          {blocked ? (
+            <p className="o-hint">Can’t be deleted: {blocked.toLowerCase()}.</p>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => setAsking(true)}
+            >
+              Delete
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -323,7 +330,7 @@ const EditSplit = ({
     }
     const done = await run(
       () => updateSplit(trip.id, split, patch),
-      "We couldn't save the split. Try again.",
+      "We couldn’t save the split. Try again.",
     );
     if (done) onDone(true);
   };
@@ -335,10 +342,10 @@ const EditSplit = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-4"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
-      <Field label="What it was for" error={errors.title}>
+      <Field label="What was it for?" error={errors.title}>
         {(control) => (
           <input
             {...control}
@@ -350,7 +357,7 @@ const EditSplit = ({
           />
         )}
       </Field>
-      <Field label="Date" error={errors.spentOn}>
+      <Field label="When?" error={errors.spentOn}>
         {(control) => (
           <input
             {...control}
@@ -364,12 +371,12 @@ const EditSplit = ({
         )}
       </Field>
       {split.receipt && !values.receipt && (
-        <label className="flex items-center gap-2 text-sm text-slate-700">
+        <label className="flex cursor-pointer items-center gap-3 font-semibold">
           <input
             type="checkbox"
             checked={values.removeReceipt}
             onChange={(e) => setValue("removeReceipt", e.target.checked)}
-            className="size-4 accent-blue-500"
+            className="o-tick"
           />
           Take the receipt off
         </label>
@@ -379,19 +386,20 @@ const EditSplit = ({
           file={values.receipt}
           error={errors.receipt}
           disabled={pending}
+          label={split.receipt ? "Swap the receipt" : undefined}
           onChange={(file) => setValue("receipt", file)}
         />
       )}
       {split.receipt && values.receipt && (
-        <p className="text-xs text-slate-500">
-          It replaces the receipt there is now.
-        </p>
+        <p className="o-hint">It replaces the receipt that’s there now.</p>
       )}
-      <p className="text-xs text-slate-500">
-        Amounts and who's in it can't change. Delete the split and add it again
-        instead.
+      <p className="o-hint">
+        To change the amount or who’s in it, delete the split and add it again.
       </p>
-      <div className="flex justify-end gap-3">
+      <div className="o-foot">
+        <Button type="submit" isLoading={pending}>
+          Save
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -399,9 +407,6 @@ const EditSplit = ({
           onClick={() => onDone(false)}
         >
           Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          Save
         </Button>
       </div>
     </form>
@@ -413,7 +418,7 @@ const PaidBadge = ({ paid }: { paid: boolean }) => (
   <span
     aria-hidden
     className={cn(
-      "absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-green-600 text-white ring-2 ring-white transition-[opacity,filter,scale] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none",
+      "absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-(--good) text-(--canvas) ring-2 ring-(--raise) transition-[opacity,filter,scale] duration-240 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none",
       paid ? "scale-100 opacity-100 blur-none" : "scale-25 opacity-0 blur-xs",
     )}
   >
@@ -492,19 +497,19 @@ const ShareRow = ({
     share.confirmedManually &&
     !isPayer &&
     canMarkPaidBack(split, member);
-  const part = member?.isYou ? "your part" : `${name}'s part`;
+  const part = member?.isYou ? "your part" : `${name}’s part`;
   const open = confirming && (canMark || canPay);
   const amount = formatMoney(share.amount, trip.currency);
 
   const status = isPayer
     ? "Paid for it"
     : split.fromWallet
-      ? "From wallet"
+      ? "From the wallet"
       : share.settled
         ? "Paid back"
         : canMark || canPay
           ? null
-          : `${firstName(payer?.name ?? "Whoever paid")} confirms this`;
+          : `${firstName(payer?.name ?? "Whoever paid")} confirms it`;
 
   // The PIN isn't kept once the panel closes.
   const [wasOpen, setWasOpen] = useState(open);
@@ -519,9 +524,7 @@ const ShareRow = ({
   const submitPin = async () => {
     if (!/^\d{4,6}$/.test(pin)) {
       setPinError(
-        pin
-          ? "Your transaction PIN is 4 to 6 digits"
-          : "Enter your transaction PIN",
+        pin ? "Your PIN has 4 to 6 digits" : "Type your transaction PIN",
       );
       return;
     }
@@ -532,21 +535,17 @@ const ShareRow = ({
   };
 
   return (
-    <li ref={row} tabIndex={-1} className="px-3 focus:outline-none">
+    <li ref={row} tabIndex={-1} className="px-4 focus:outline-none">
       <div className="flex min-h-15 items-center gap-3 py-2.5">
         <span className="relative flex shrink-0">
-          <Avatar
-            name={fullName}
-            single
-            className={member?.isYou ? "bg-blue-500" : undefined}
-          />
+          <Avatar name={fullName} />
           <PaidBadge paid={share.settled} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] text-slate-900">
+          <p className="truncate font-semibold">
             {member?.isYou ? `${fullName} (you)` : fullName}
           </p>
-          <p className="text-xs tabular-nums text-slate-500">
+          <p className="text-[14.5px] tabular-nums text-(--soft)">
             {formatMoney(share.amount, trip.currency)}
           </p>
         </div>
@@ -557,7 +556,7 @@ const ShareRow = ({
                 type="button"
                 disabled={pending}
                 onClick={() => onUndo(part)}
-                className="cursor-pointer rounded text-xs font-medium text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="k-link cursor-pointer text-[14px] disabled:opacity-50"
               >
                 Undo<span className="sr-only">: {part} paid back</span>
               </button>
@@ -572,7 +571,7 @@ const ShareRow = ({
               }
             >
               {share.settled && share.confirmedManually && !isPayer
-                ? "Marked paid"
+                ? "Paid back"
                 : status}
             </Badge>
           </span>
@@ -586,7 +585,7 @@ const ShareRow = ({
             aria-label={canPay ? undefined : `Mark as paid: ${fullName}`}
             disabled={pending}
             onClick={() => onAsk(!open)}
-            className={cn(press, "h-9 shrink-0", open && "bg-slate-100")}
+            className={cn(press, "shrink-0", open && "opacity-60")}
           >
             {canPay ? "Pay back" : "Mark as paid"}
           </Button>
@@ -612,16 +611,16 @@ const ShareRow = ({
                 e.preventDefault();
                 void submitPin();
               }}
-              className="flex flex-col gap-3 pb-3 sm:pl-11"
+              className="flex flex-col gap-3 pb-3 sm:pl-13"
             >
-              <p className="text-sm text-pretty text-slate-600">
+              <p className="text-[15px] text-pretty text-(--soft)">
                 {noPin
                   ? NO_PIN_MESSAGE
-                  : `Sends ${amount} from your ${trip.currency} BRDRS Wallet to ${payerName}. You can't undo it.`}
+                  : `Sends ${amount} from your ${trip.currency} BRDRS Wallet to ${payerName}. You can’t undo it.`}
               </p>
               {!noPin && (
                 <div className="flex flex-col gap-1.5">
-                  <label htmlFor={pinId} className="text-sm text-slate-700">
+                  <label htmlFor={pinId} className="o-label">
                     Transaction PIN
                   </label>
                   <PinInput
@@ -634,10 +633,10 @@ const ShareRow = ({
                       setPin(next);
                       setPinError("");
                     }}
-                    className="h-10 sm:w-44"
+                    className="bg-(--surface) sm:w-44"
                   />
                   {pinError && (
-                    <p id={`${pinId}-error`} className="text-xs text-red-600">
+                    <p id={`${pinId}-error`} className="o-err">
                       {pinError}
                     </p>
                   )}
@@ -655,7 +654,7 @@ const ShareRow = ({
                     onAsk(false);
                     trigger.current?.focus();
                   }}
-                  className={cn(press, "h-9")}
+                  className={press}
                 >
                   Cancel
                 </Button>
@@ -664,7 +663,7 @@ const ShareRow = ({
                     type="submit"
                     size="sm"
                     isLoading={confirming && pending}
-                    className={cn(press, "h-9")}
+                    className={press}
                   >
                     Pay {amount}
                   </Button>
@@ -672,13 +671,12 @@ const ShareRow = ({
               </div>
             </form>
           ) : (
-            <div className="flex flex-col gap-3 pb-3 sm:pl-11">
-              <p className="text-sm text-pretty text-slate-600">
+            <div className="flex flex-col gap-3 pb-3 sm:pl-13">
+              <p className="text-[15px] text-pretty text-(--soft)">
                 {payerName
                   ? `Only do this once ${name} has paid ${payerName} back outside BRDRS.`
                   : "Whoever paid has left the trip, so this just closes it."}{" "}
-                It doesn't move any money, and you can undo it if it was a
-                mistake.
+                It doesn’t move any money, and you can undo it.
               </p>
               {/* Room for the focus ring, which the panel would cut off. */}
               <div className="-m-1 flex flex-wrap justify-end gap-2 p-1">
@@ -691,7 +689,7 @@ const ShareRow = ({
                     onAsk(false);
                     trigger.current?.focus();
                   }}
-                  className={cn(press, "h-9")}
+                  className={press}
                 >
                   Cancel
                 </Button>
@@ -703,9 +701,9 @@ const ShareRow = ({
                     // The buttons are gone by then.
                     if (done) row.current?.focus({ preventScroll: true });
                   }}
-                  className={cn(press, "h-9")}
+                  className={press}
                 >
-                  Yes, it's paid back
+                  Yes, it’s paid back
                 </Button>
               </div>
             </div>

@@ -5,11 +5,13 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { Menu, Search } from "lucide-react";
-import { initials } from "@/lib/format";
+import { ChevronLeft, Menu, Search } from "lucide-react";
+import { initials } from "@/components/format";
 import type { RouteHandle } from "@/routes/route-handle";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-context";
 import type { TripBasics } from "@/types/trip";
+import { ThemeButton } from "@/kit/ThemeButton";
 import { NotificationsMenu } from "./NotificationsMenu";
 
 interface TopbarProps {
@@ -23,32 +25,51 @@ export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
   const crumbs = handle?.crumbs(trip, section) ?? [];
   const name = useAuth().user?.name ?? "";
   return (
-    <header className="flex items-center gap-3 border-b border-slate-200 py-4 sm:py-5">
+    <header className="flex items-center gap-3 py-4 sm:py-5">
       <button
         type="button"
         onClick={onOpenMenu}
-        className="-ml-2 shrink-0 cursor-pointer rounded-lg p-2 text-slate-600 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 lg:hidden"
+        className="o-icon -ml-2 lg:hidden"
       >
-        <Menu className="size-5" />
+        <Menu aria-hidden />
         <span className="sr-only">Open menu</span>
       </button>
 
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
-        <ol className="flex min-w-0 items-center gap-1.5 text-lg text-slate-900">
+        <ol className="flex min-w-0 items-center gap-2 text-[15px] font-semibold text-(--soft)">
           {crumbs.map((crumb, index) => (
             <Fragment key={`${crumb.label}-${index}`}>
               {index > 0 && (
-                <li aria-hidden className="text-slate-400">
+                <li aria-hidden className="text-(--faint) max-sm:hidden">
                   /
                 </li>
               )}
-              <li className="truncate">
+              {/* On a phone there's only room for the way back. */}
+              <li
+                className={cn(
+                  "truncate",
+                  crumbs.length > 1 &&
+                    index !== crumbs.length - 2 &&
+                    "max-sm:hidden",
+                )}
+              >
                 {crumb.to ? (
-                  <Link to={crumb.to} className="hover:text-blue-600">
+                  <Link
+                    to={crumb.to}
+                    className="rounded-md hover:text-(--text) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)"
+                  >
+                    {index === crumbs.length - 2 && (
+                      <ChevronLeft
+                        aria-hidden
+                        className="-ml-1 inline size-5 align-[-5px] sm:hidden"
+                      />
+                    )}
                     {crumb.label}
                   </Link>
                 ) : (
-                  <span aria-current="page">{crumb.label}</span>
+                  <span aria-current="page" className="text-(--text)">
+                    {crumb.label}
+                  </span>
                 )}
               </li>
             </Fragment>
@@ -64,12 +85,12 @@ export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
         />
       )}
 
+      <ThemeButton />
       <NotificationsMenu />
-      <span aria-hidden className="hidden h-6 w-px bg-slate-200 sm:block" />
       <span
         aria-label={name}
         role="img"
-        className="flex size-10 shrink-0 items-center justify-center rounded-full bg-violet-50 text-sm font-semibold text-violet-600"
+        className="k-avatar size-10 text-[14px]"
       >
         {initials(name)}
       </span>
@@ -111,7 +132,7 @@ const SearchBox = ({
   return (
     <form
       role="search"
-      className="relative hidden w-full max-w-75 md:block"
+      className="hidden w-full max-w-80 md:block"
       onSubmit={(e) => {
         e.preventDefault();
         if (!live && draft.trim()) {
@@ -120,18 +141,16 @@ const SearchBox = ({
         }
       }}
     >
-      <Search
-        aria-hidden
-        className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400"
-      />
-      <input
-        type="search"
-        aria-label={handle.search.placeholder.replace("…", "")}
-        placeholder={handle.search.placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm placeholder:text-slate-400 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-      />
+      <div className="k-find max-w-none">
+        <Search aria-hidden />
+        <input
+          type="search"
+          aria-label={handle.search.placeholder.replace("…", "")}
+          placeholder={handle.search.placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </div>
     </form>
   );
 };

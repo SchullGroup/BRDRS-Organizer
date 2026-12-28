@@ -92,7 +92,6 @@ export const VerifyEmailPage = () => {
     <PartnerAuthLayout>
       <BackLink to="/login">Back to sign in</BackLink>
       <AuthHeading
-        className="mt-8"
         title="Verify your email"
         subtitle="Enter the code we emailed you to finish setting up your account."
       />

@@ -1,21 +1,32 @@
-import { Button } from "@/components/ui/Button";
-import { ArrowLeft, HelpCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { PageMessage } from "@/components/PageMessage";
+import { Button } from "@/components/ui/Button";
+import { Btn } from "@/kit/kit";
+import { ThemeButton } from "@/kit/ThemeButton";
 
 export const NotFound = () => {
   const navigate = useNavigate();
   return (
-    <div className="flex h-screen items-center justify-center">
-      <div className="flex flex-col items-center gap-4">
-        <HelpCircle className="h-8 w-8 stroke-3 text-blue-400" />
-        <h1 className="text-6xl font-bold text-gray-900">404 - Not Found</h1>
-        <p className="text-lg text-gray-500">
-          We couldn't find the page you're looking for.
-        </p>
-        <Button onClick={() => navigate(-1)}>
-          Go back <ArrowLeft />
-        </Button>
-      </div>
+    <div className="k-canvas flex min-h-dvh flex-col">
+      <header className="flex items-center justify-between px-6 py-5">
+        <img src="/brand/brdrs.png" alt="BRDRS" className="brand-img" />
+        <ThemeButton />
+      </header>
+      <main className="grid flex-1 place-items-center px-4 pb-16">
+        <PageMessage
+          mood="lost"
+          title="We can’t find that page"
+          text="The address may be mistyped, or the page may have moved."
+          action={
+            <>
+              <Btn to="/trips">Go to my trips</Btn>
+              <Button variant="outline" onClick={() => navigate(-1)}>
+                Go back
+              </Button>
+            </>
+          }
+        />
+      </main>
     </div>
   );
 };

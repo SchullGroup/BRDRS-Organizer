@@ -8,7 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/DropdownMenu";
 import { tripPath } from "@/config/navigation";
-import { formatTimeAgo } from "@/lib/format";
+import { formatTimeAgo } from "@/components/format";
 import { cn } from "@/lib/utils";
 import {
   NOTIFICATION_LIMIT,
@@ -109,12 +109,12 @@ export const NotificationsMenu = () => {
 
   return (
     <DropdownMenu onOpenChange={(isOpen) => isOpen && load()}>
-      <DropdownMenuTrigger className="relative shrink-0 cursor-pointer rounded-lg p-2 text-slate-700 hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
-        <Bell className="size-5" strokeWidth={1.75} />
+      <DropdownMenuTrigger className="o-icon relative bg-(--raise) text-(--text) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)">
+        <Bell aria-hidden />
         {unread > 0 && (
           <span
             aria-hidden
-            className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white"
+            className="absolute -top-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-(--bad) px-1 text-[11px] font-bold leading-none text-(--canvas)"
           >
             {unread > 9 ? "9+" : unread}
           </span>
@@ -123,78 +123,80 @@ export const NotificationsMenu = () => {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(24rem,calc(100vw-2rem))] flex-col p-0"
+        className="flex max-h-[min(32rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-1.5rem))] flex-col p-0"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <p className="font-semibold text-slate-900">Notifications</p>
+        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-2">
+          <p className="font-display text-xl font-extrabold tracking-tight">
+            Notifications
+          </p>
           {items.some((n) => !n.read) && (
             <DropdownMenuItem
               onSelect={(e) => {
                 e.preventDefault();
                 markAll();
               }}
-              className="px-2 py-1 text-sm font-medium text-blue-600"
+              className="w-auto py-1.5 font-semibold text-(--ink)"
             >
               Mark all as read
             </DropdownMenuItem>
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-1">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {list.status === "loading" && (
-            <p className="px-3 py-8 text-center text-sm text-slate-500">
+            <p className="px-3 py-8 text-center text-[15px] text-(--soft)">
               Loading…
             </p>
           )}
           {list.status === "failed" && (
             <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-              <p className="text-sm text-slate-700">
-                We couldn't load your notifications.
+              <p className="text-[15px] text-(--text)">
+                We couldn’t load these just now.
               </p>
               <DropdownMenuItem
                 onSelect={(e) => {
                   e.preventDefault();
                   load();
                 }}
-                className="text-sm font-medium text-blue-600"
+                className="w-auto font-semibold text-(--ink)"
               >
                 Try again
               </DropdownMenuItem>
             </div>
           )}
           {list.status === "ready" && !items.length && (
-            <p className="px-3 py-8 text-center text-sm text-slate-500">
-              No notifications yet
+            <p className="px-3 py-8 text-center text-[15px] text-(--soft)">
+              Nothing new. We’ll tell you here when something happens on a trip.
             </p>
           )}
           {items.map((n) => (
             <DropdownMenuItem
               key={n.id}
               onSelect={() => open(n)}
-              className="items-start gap-3 py-2.5"
+              className="items-start gap-3 py-3"
             >
               <span
                 aria-hidden
                 className={cn(
                   "mt-1.5 size-2 shrink-0 rounded-full",
-                  n.read ? "bg-transparent" : "bg-blue-500",
+                  n.read ? "bg-transparent" : "bg-(--blue)",
                 )}
               />
               <span className="min-w-0 flex-1">
                 <span
                   className={cn(
-                    "block text-sm text-slate-900",
+                    "block text-[15px] text-(--text)",
                     !n.read && "font-semibold",
                   )}
                 >
                   {n.title}
                   {!n.read && <span className="sr-only"> (unread)</span>}
                 </span>
-                <span className="line-clamp-2 block text-xs text-slate-500">
+                <span className="line-clamp-2 block text-[14px] text-(--soft)">
                   {n.body}
                 </span>
               </span>
-              <span className="shrink-0 text-xs text-slate-400">
+              <span className="shrink-0 text-[14px] text-(--faint)">
                 {formatTimeAgo(n.at)}
               </span>
             </DropdownMenuItem>
@@ -202,7 +204,7 @@ export const NotificationsMenu = () => {
         </div>
 
         {items.length >= NOTIFICATION_LIMIT && (
-          <p className="border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500">
+          <p className="border-t border-(--line) px-5 py-3.5 text-[14px] text-(--soft)">
             Showing the latest {NOTIFICATION_LIMIT}. Older ones are in the BRDRS
             app.
           </p>

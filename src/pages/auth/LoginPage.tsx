@@ -1,8 +1,13 @@
 import { useState, type FormEvent } from "react";
-import { Lock, Mail, Users } from "lucide-react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Lock, Mail } from "lucide-react";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/Input";
@@ -12,13 +17,15 @@ import { errorMessage } from "@/services/api/client";
 import { isUnverifiedEmailError } from "@/services/auth";
 import { useAuth } from "@/stores/auth-context";
 import { PasswordInput } from "./AuthCard";
-import { AuthHeading, BackLink, PartnerAuthLayout } from "./PartnerAuthLayout";
+import { AuthHeading, PartnerAuthLayout } from "./PartnerAuthLayout";
 import type { VerifyLocationState } from "./VerifyEmailPage";
 
 export const LoginPage = () => {
   const { login } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const isEvents = params.get("as") === "events";
   const state = location.state as AuthLocationState | null;
   const notice = state?.notice;
   const { values, errors, setValue, validate } = useZodForm({
@@ -56,18 +63,16 @@ export const LoginPage = () => {
   };
 
   return (
-    <PartnerAuthLayout>
-      <BackLink to="/choose-account" state={state}>
-        Change account type
-      </BackLink>
-      <Badge tone="violet" className="mt-8 w-fit gap-1.5 px-3 py-1 text-sm">
-        <Users aria-hidden className="size-4" />
-        Signing in as Group Trip Admin
-      </Badge>
+    <PartnerAuthLayout
+      mood={failure ? "oops" : isLoading ? "loading" : undefined}
+    >
       <AuthHeading
-        className="mt-3"
-        title="Sign in to your account"
-        subtitle="Manage your group trips, members, rooms and wallets."
+        title="Good to see you"
+        subtitle={
+          isEvents
+            ? "Sign in to run your events."
+            : "Sign in to run your group trips."
+        }
       />
 
       <form className="mt-8 space-y-5" noValidate onSubmit={handleSubmit}>
@@ -125,6 +130,17 @@ export const LoginPage = () => {
           Sign in
         </Button>
       </form>
+      <p className="mt-6 text-center text-[15px] text-(--soft)">
+        Not {isEvents ? "events" : "group trips"}?{" "}
+        <Link
+          to="/choose-account"
+          state={state}
+          viewTransition
+          className="rounded font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          Sign in to something else
+        </Link>
+      </p>
     </PartnerAuthLayout>
   );
 };

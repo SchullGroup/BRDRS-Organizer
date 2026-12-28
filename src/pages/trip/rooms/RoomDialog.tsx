@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
-import { BedDouble } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
+import { PeoplePicker } from "@/components/form/PeoplePicker";
 import { Select } from "@/components/form/Select";
 import { ToggleRow } from "@/components/form/ToggleRow";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
-  cleanAmount,
   CURRENCY_SYMBOLS,
+  answerLabel,
+  cleanAmount,
   firstName,
   formatDateRange,
   formatMoney,
@@ -20,9 +20,8 @@ import {
   onlyDigits,
   parseAmount,
   plural,
-} from "@/lib/format";
+} from "@/components/format";
 import {
-  memberStatus,
   nightsBetween,
   ownStay,
   tripNights,
@@ -33,7 +32,8 @@ import {
   roomSchema,
   type RoomFormValues,
 } from "@/lib/schemas/logistics";
-import { cn } from "@/lib/utils";
+import { Notice } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import type { RoomOption, SavedRoom } from "@/services/logistics";
 import { useTrips } from "@/stores/trips-context";
 import type { Room, Trip } from "@/types/trip";
@@ -68,12 +68,11 @@ export const RoomDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<BedDouble className="size-5" />}
-    title={room ? `Edit ${room.name}` : "Add room"}
+    title={room ? `Edit ${room.name}` : "Add a room"}
     description={
       room
-        ? "Change the room's details. Its people stay where they are."
-        : "Add a room you've booked and who sleeps in it"
+        ? "Change its name, price or dates."
+        : "One you’ve booked, and who’s sleeping in it."
     }
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
@@ -111,18 +110,18 @@ function initialValues(trip: Trip, room?: Room): RoomFormValues {
 }
 
 /**
- * "Deluxe Twin · ₦30,000/night · sleeps 2". How many are left isn't shown:
+ * "Deluxe Twin, ₦30,000 a night, sleeps 2". How many are left isn't shown:
  * it's the hotel's stated count less this trip's, not live availability.
  */
 function optionLabel(trip: Trip, option: RoomOption) {
   return [
     option.name,
-    `${formatMoney(option.pricePerNight, trip.currency)}/night`,
+    `${formatMoney(option.pricePerNight, trip.currency)} a night`,
     option.sleeps ? `sleeps ${option.sleeps}` : null,
     option.roomsLeft === 0 ? "none left" : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 /** The hotel room types a new room can come from; empty when there are none. */
@@ -202,7 +201,7 @@ const RoomForm = ({
     !split || !total || !inRoom.length
       ? null
       : inRoom.length === 1
-        ? `${money(total)} for ${nameOf(inRoom[0])}`
+        ? `${money(total)}`
         : `${money(Math.round((total / inRoom.length) * 100) / 100)} each`;
 
   const submit = async () => {
@@ -224,10 +223,11 @@ const RoomForm = ({
         },
         room?.id,
       );
-    }, "We couldn't save the room. Try again.");
+    }, "We couldn’t save the room. Try again.");
     if (!done || !saved) return;
     onDone();
-    if (!room) {
+    if (room) toast(`${data.name} saved`);
+    else {
       const { roomId, unplaced } = saved;
       onAdded?.({
         roomId,
@@ -241,34 +241,36 @@ const RoomForm = ({
   const remove = async (target: Room) => {
     const done = await run(
       () => deleteRoom(trip.id, target),
-      `We couldn't delete ${target.name}. Try again.`,
+      `We couldn’t delete ${target.name}. Try again.`,
     );
-    if (done) onDone();
+    if (!done) return;
+    onDone();
+    toast(`${target.name} deleted`);
   };
 
   if (room && confirmDelete) {
     return (
-      <div className="mt-5 flex flex-col gap-5">
+      <div className="mt-6 flex flex-col gap-6">
         <FormAlert message={error} />
-        <p className="text-[15px] text-slate-700">
+        <Notice tone="bad" title={`Delete ${room.name}?`}>
           {people
-            ? `${plural(people, "person", "people")} in ${room.name} will go back to “Not in a room”.`
-            : `${room.name} is empty, so no one needs to move.`}
-        </p>
-        <div className="flex flex-wrap justify-end gap-3">
-          <Button
-            variant="outline"
-            disabled={pending}
-            onClick={() => setConfirmDelete(false)}
-          >
-            Keep room
-          </Button>
+            ? `The ${plural(people, "person", "people")} in it will need another bed.`
+            : "It’s empty, so nobody needs to move."}
+        </Notice>
+        <div className="o-foot">
           <Button
             variant="destructive"
             isLoading={pending}
             onClick={() => void remove(room)}
           >
-            Delete {room.name}
+            Delete it
+          </Button>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => setConfirmDelete(false)}
+          >
+            Keep it
           </Button>
         </div>
       </div>
@@ -282,7 +284,7 @@ const RoomForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
       {options.length > 0 && (
@@ -290,8 +292,8 @@ const RoomForm = ({
           label="From your booking"
           hint={
             option
-              ? `Its type and price come from ${option.hotel}`
-              : "Pick a room type from a hotel on the itinerary, or type one in"
+              ? `The type and price come from ${option.hotel}`
+              : "From a hotel on your itinerary"
           }
         >
           {(control) => (
@@ -300,7 +302,7 @@ const RoomForm = ({
               value={optionId}
               onChange={(e) => chooseOption(e.target.value)}
             >
-              <option value="">Type in a room</option>
+              <option value="">I’ll type it in</option>
               {hotels.map((hotel) => (
                 <optgroup key={hotel} label={hotel}>
                   {options
@@ -320,7 +322,7 @@ const RoomForm = ({
           )}
         </Field>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
         <Field label="Name" error={errors.name}>
           {(control) => (
             <input
@@ -340,7 +342,7 @@ const RoomForm = ({
               {...control}
               data-field="type"
               maxLength={60}
-              placeholder="Deluxe Twin"
+              placeholder="Deluxe twin"
               disabled={!!option}
               value={values.type}
               onChange={(e) => setValue("type", e.target.value)}
@@ -349,7 +351,7 @@ const RoomForm = ({
           )}
         </Field>
         <Field
-          label="Price per night"
+          label="Price a night"
           hint="For the whole room"
           error={errors.pricePerNight}
         >
@@ -359,7 +361,7 @@ const RoomForm = ({
               data-field="pricePerNight"
               prefix={CURRENCY_SYMBOLS[trip.currency]}
               inputMode="decimal"
-              placeholder="30,000"
+              placeholder="0"
               disabled={!!option}
               value={groupAmount(values.pricePerNight)}
               onChange={(v) => setValue("pricePerNight", cleanAmount(v))}
@@ -381,7 +383,7 @@ const RoomForm = ({
           )}
         </Field>
         <Field
-          label="Check-in (optional)"
+          label="From (optional)"
           error={errors.checkIn}
           hint={
             values.checkIn || values.checkOut
@@ -402,7 +404,7 @@ const RoomForm = ({
             />
           )}
         </Field>
-        <Field label="Check-out (optional)" error={errors.checkOut}>
+        <Field label="Until (optional)" error={errors.checkOut}>
           {(control) => (
             <input
               {...control}
@@ -419,134 +421,84 @@ const RoomForm = ({
       </div>
 
       {!room && (
-        <fieldset aria-labelledby="room-people" className="flex flex-col gap-2">
+        <fieldset
+          aria-labelledby="room-people"
+          className="flex min-w-0 flex-col gap-2"
+        >
           <div className="flex items-baseline justify-between gap-3">
-            <p id="room-people" className="text-sm text-slate-700">
-              Who sleeps here
+            <p id="room-people" className="o-label">
+              Who’s sleeping here?
             </p>
-            {beds > 0 && (
-              <p className="text-xs text-slate-500">
-                Up to {plural(beds, "person", "people")}
+            {beds > 0 && pool.length > 0 && (
+              <p className="o-hint">
+                {inRoom.length} of {plural(beds, "bed")} filled
               </p>
             )}
           </div>
-          <ul className="flex max-h-60 flex-col divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200">
-            {pool.map((member) => {
-              const id = `room-${member.id}`;
-              const checked = inRoom.includes(member.id);
-              const full = !checked && inRoom.length >= beds;
-              return (
-                <li
-                  key={member.id}
-                  className={cn(
-                    "flex items-center gap-3 px-3 py-2.5",
-                    full && "opacity-60",
-                  )}
-                >
-                  <input
-                    id={id}
-                    type="checkbox"
-                    checked={checked}
-                    disabled={full}
-                    onChange={() =>
-                      setOccupantIds(
-                        checked
-                          ? inRoom.filter((m) => m !== member.id)
-                          : [...inRoom, member.id],
-                      )
-                    }
-                    className="size-4.5 shrink-0 cursor-pointer accent-blue-500 disabled:cursor-not-allowed"
-                  />
-                  <Avatar name={member.name} single className="size-7" />
-                  <label
-                    htmlFor={id}
-                    className={cn(
-                      "min-w-0 flex-1",
-                      full ? "cursor-default" : "cursor-pointer",
-                    )}
-                  >
-                    <span className="block truncate text-[15px] text-slate-900">
-                      {member.isYou ? `${member.name} (you)` : member.name}
-                    </span>
-                    <span className="block text-xs text-slate-500">
-                      Not in a room · {memberStatus(member).toLowerCase()}
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-            {Array.from({ length: Math.max(0, beds - inRoom.length) }).map(
-              (_, i) => (
-                <li
-                  key={`open-${i}`}
-                  className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-slate-500"
-                >
-                  <span>Open spot</span>
-                  <span className="text-xs">Fill it later</span>
-                </li>
-              ),
-            )}
-          </ul>
-          {!pool.length && (
-            <p className="text-xs text-slate-500">
-              Everyone already has a room.
-            </p>
+          {pool.length ? (
+            <PeoplePicker
+              label="Who’s sleeping here?"
+              people={pool}
+              picked={inRoom}
+              onChange={setOccupantIds}
+              locked={(member) =>
+                !inRoom.includes(member.id) && inRoom.length >= beds
+              }
+              note={answerLabel}
+              className="max-h-60"
+            />
+          ) : (
+            <p className="o-hint">Everyone already has a room.</p>
           )}
         </fieldset>
       )}
 
       {!room && (
         <ToggleRow
-          label="Add room cost to each person's share"
+          label="People pay for their own room"
           description={
             split && inRoom.length
-              ? "For every room on the trip. What the people you put here owe goes up by their part."
-              : "For every room on the trip: each person owes their part of their room."
+              ? "This goes for every room on the trip. The people you’ve picked will owe their part of this one."
+              : "This goes for every room on the trip. Each person owes their part of their room."
           }
           checked={split}
           onChange={setSplit}
         />
       )}
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        {!room && (
-          <p
-            aria-live="polite"
-            className="mr-auto min-w-0 text-xs text-slate-500"
-          >
-            <span className="block">
-              {total ? money(total) : "—"} total · {plural(nights, "night")}
+      <div className="flex flex-col gap-5">
+        {!room && total > 0 && (
+          <p aria-live="polite" className="o-total">
+            <span>
+              {money(total)} for {plural(nights, "night")}
             </span>
-            {each && (
-              <span className="block text-[15px] font-semibold text-slate-900">
-                {each}
-              </span>
-            )}
+            {each && <b>{each}</b>}
           </p>
         )}
-        {room && (
+        <div className="o-foot">
+          <Button type="submit" isLoading={pending}>
+            {room ? "Save" : "Add the room"}
+          </Button>
           <Button
             type="button"
-            variant="ghost"
-            className="mr-auto text-red-600 hover:bg-red-50"
+            variant="outline"
             disabled={pending}
-            onClick={() => setConfirmDelete(true)}
+            onClick={onDone}
           >
-            Delete room
+            Cancel
           </Button>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          className={room ? undefined : "ml-auto"}
-          disabled={pending}
-          onClick={onDone}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          {room ? "Save changes" : "Add room"}
-        </Button>
+          {room && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="apart text-(--bad)"
+              disabled={pending}
+              onClick={() => setConfirmDelete(true)}
+            >
+              Delete
+            </Button>
+          )}
+        </div>
       </div>
     </form>
   );

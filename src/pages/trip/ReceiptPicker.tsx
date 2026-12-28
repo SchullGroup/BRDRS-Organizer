@@ -1,7 +1,7 @@
 import { useId, useRef } from "react";
 import { FileText, Upload, X } from "lucide-react";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { formatFileSize } from "@/lib/format";
+import { formatFileSize } from "@/components/format";
 import { RECEIPT_ACCEPT } from "@/lib/schemas/money";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,7 @@ interface ReceiptPickerProps {
   disabled?: boolean;
   /** 0–100 while it uploads. */
   progress?: number;
+  label?: string;
 }
 
 /** An optional receipt: a dashed box to pick one, then the file chosen. */
@@ -22,6 +23,7 @@ export const ReceiptPicker = ({
   error,
   disabled,
   progress,
+  label = "Add the receipt (optional)",
 }: ReceiptPickerProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -44,20 +46,15 @@ export const ReceiptPicker = ({
   if (file) {
     return (
       <div className="flex flex-col gap-1.5">
-        <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
+        <div className="flex flex-col gap-3 rounded-(--r) bg-(--raise) p-4">
           <div className="flex items-center gap-3">
-            <FileText
-              aria-hidden
-              className="size-5 shrink-0 text-slate-400"
-              strokeWidth={1.75}
-            />
+            <FileText aria-hidden className="size-6 shrink-0 text-(--soft)" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-slate-900">
-                {file.name}
-              </span>
-              <span className="block text-xs text-slate-500">
-                {formatFileSize(file.size)}
-                {uploading && ` · Uploading ${Math.round(progress)}%`}
+              <span className="block truncate font-semibold">{file.name}</span>
+              <span className="block text-[14px] text-(--soft)">
+                {uploading
+                  ? `Uploading, ${Math.round(progress)}%`
+                  : formatFileSize(file.size)}
               </span>
             </span>
             {!disabled && (
@@ -69,9 +66,9 @@ export const ReceiptPicker = ({
                   onChange(null);
                   if (inputRef.current) inputRef.current.value = "";
                 }}
-                className="cursor-pointer rounded p-1 text-slate-400 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="o-icon -my-1 -mr-1.5"
               >
-                <X className="size-4" />
+                <X aria-hidden />
               </button>
             )}
           </div>
@@ -80,7 +77,7 @@ export const ReceiptPicker = ({
           )}
         </div>
         {error && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="o-err">
             {error}
           </p>
         )}
@@ -99,22 +96,20 @@ export const ReceiptPicker = ({
         aria-invalid={error ? true : undefined}
         onClick={() => inputRef.current?.click()}
         className={cn(
-          "flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3 py-2.5 text-left transition-colors hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50",
-          error ? "border-red-500" : "border-slate-300",
+          "flex cursor-pointer items-center gap-4 rounded-(--r) border-[1.5px] border-dashed px-5 py-4 text-left transition-colors hover:bg-(--raise) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink) disabled:cursor-not-allowed disabled:opacity-50",
+          error ? "border-(--bad)" : "border-(--line-2)",
         )}
       >
-        <Upload aria-hidden className="size-4 shrink-0 text-blue-600" />
+        <Upload aria-hidden className="size-5.5 shrink-0 text-(--ink)" />
         <span className="min-w-0">
-          <span className="block text-sm font-medium text-blue-600">
-            Add receipt
-          </span>
-          <span id={hintId} className="block text-xs text-slate-500">
-            Photo or PDF, up to 10 MB. Only people on the trip can open it.
+          <span className="block font-semibold">{label}</span>
+          <span id={hintId} className="o-hint block">
+            A photo or PDF, up to 10 MB. Only people on the trip can open it.
           </span>
         </span>
       </button>
       {error && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="o-err">
           {error}
         </p>
       )}

@@ -1,0 +1,439 @@
+/* Badges. Everything inside one is sized in cqw, hundredths of its width, so it prints as it previews. */
+.bg {
+  container-type: inline-size;
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  background: #fff;
+  color: #000;
+  line-height: 1.2;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.bg .band {
+  position: relative;
+  display: grid;
+  gap: 1cqw;
+  padding: 15cqw 8cqw 6cqw;
+  background: var(--fill);
+  color: var(--on);
+}
+.bg .band b {
+  font-weight: 800;
+  font-size: 9.6cqw;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+.bg .band span {
+  font-weight: 600;
+  font-size: 4cqw;
+}
+.bg .hole {
+  position: absolute;
+  left: 50%;
+  top: 4.4cqw;
+  width: 15cqw;
+  height: 4cqw;
+  margin-left: -7.5cqw;
+  border-radius: 9cqw;
+  background: #fff;
+  box-shadow: inset 0 0 0 0.3cqw rgb(0 0 0/0.25);
+}
+.bg[data-plain] .band {
+  box-shadow: inset 0 -0.6cqw 0 #000;
+}
+.bg .in {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 3cqw;
+  min-height: 0;
+  padding: 7cqw 8cqw;
+}
+.bg .in > img {
+  position: absolute;
+  right: 8cqw;
+  top: 35cqw;
+  width: 24cqw;
+  height: 24cqw;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: 50% 25%;
+  box-shadow: 0 0 0 1.4cqw #fff;
+}
+.bg .who {
+  align-self: center;
+  min-width: 0;
+}
+.bg strong {
+  display: block;
+  font-weight: 800;
+  font-size: 17.5cqw;
+  line-height: 0.94;
+  letter-spacing: -0.055em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.bg strong[data-long] {
+  font-size: 12.4cqw;
+}
+.bg .line {
+  height: 18cqw;
+  border-bottom: 0.5cqw solid #000;
+}
+.bg .who p {
+  margin-top: 3.4cqw;
+  font-weight: 600;
+  font-size: 5.2cqw;
+  line-height: 1.3;
+}
+.bg .foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4cqw;
+}
+.bg .foot b {
+  display: block;
+  font-weight: 800;
+  font-size: 7cqw;
+  letter-spacing: -0.035em;
+}
+.bg .foot span {
+  font-weight: 600;
+  font-size: 4.2cqw;
+}
+.bg .ev-qr {
+  flex: none;
+  width: 26cqw;
+  margin: -2cqw;
+}
+
+.bg[data-size="credit"] .band {
+  padding: 4cqw 5cqw 3cqw;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+}
+.bg[data-size="credit"] .band b {
+  font-size: 5.6cqw;
+}
+.bg[data-size="credit"] .band span {
+  font-size: 2.9cqw;
+}
+.bg[data-size="credit"] .in {
+  padding: 3cqw 5cqw 4cqw;
+  gap: 1cqw;
+}
+.bg[data-size="credit"] strong {
+  font-size: 10.6cqw;
+}
+.bg[data-size="credit"] strong[data-long] {
+  font-size: 7.4cqw;
+  max-width: 86cqw;
+}
+.bg[data-size="credit"] .line {
+  height: 10cqw;
+}
+.bg[data-size="credit"] .who p {
+  margin-top: 1cqw;
+  font-size: 3.4cqw;
+}
+.bg[data-size="credit"] .foot b {
+  font-size: 4.2cqw;
+}
+.bg[data-size="credit"] .foot span {
+  font-size: 2.8cqw;
+}
+.bg[data-size="credit"] .ev-qr {
+  width: 19cqw;
+  margin: -8cqw -1cqw -1cqw;
+}
+.bg[data-size="credit"] .in > img {
+  top: 15cqw;
+  right: 5cqw;
+  width: 14cqw;
+  height: 14cqw;
+}
+
+.bg[data-size="wrist"] {
+  grid-template: minmax(0, 1fr) / 27% minmax(0, 1fr);
+}
+.bg[data-size="wrist"] .band {
+  align-content: center;
+  gap: 0.2cqw;
+  padding: 0 1.6cqw 0 6cqw;
+}
+.bg[data-size="wrist"] .band b {
+  font-size: 2cqw;
+}
+.bg[data-size="wrist"] .band span {
+  font-size: 1.05cqw;
+}
+.bg[data-size="wrist"][data-plain] .band {
+  box-shadow: inset -0.3cqw 0 0 #000;
+}
+.bg[data-size="wrist"] .in {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 0 6cqw 0 2.4cqw;
+}
+.bg[data-size="wrist"] strong,
+.bg[data-size="wrist"] strong[data-long] {
+  font-size: 3cqw;
+  white-space: nowrap;
+}
+.bg[data-size="wrist"] .line {
+  height: 4cqw;
+}
+.bg[data-size="wrist"] .who p {
+  display: none;
+}
+.bg[data-size="wrist"] .foot {
+  align-items: center;
+  gap: 2cqw;
+  text-align: right;
+}
+.bg[data-size="wrist"] .foot b {
+  font-size: 1.7cqw;
+}
+.bg[data-size="wrist"] .foot span {
+  font-size: 1.1cqw;
+}
+.bg[data-size="wrist"] .ev-qr {
+  width: 8.6cqw;
+  margin: 0;
+}
+
+.bg[data-side="back"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.bg[data-side="back"] .in {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4cqw;
+  padding: 12cqw 8cqw 7cqw;
+}
+.bg .ttl {
+  font-weight: 800;
+  font-size: 8.4cqw;
+  letter-spacing: -0.045em;
+}
+.bg .days {
+  display: grid;
+  align-content: start;
+  gap: 3.4cqw;
+  overflow: hidden;
+}
+.bg .days > div > b {
+  font-size: 3.7cqw;
+}
+.bg .days li {
+  display: grid;
+  grid-template-columns: 14cqw 1fr;
+  font-size: 3.2cqw;
+  line-height: 1.5;
+}
+.bg .days span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bg .plan {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.bg .plan path {
+  fill: none;
+  stroke: #000;
+  stroke-width: 0.5;
+}
+.bg .plan rect {
+  fill: rgb(0 0 0/0.08);
+  stroke: #000;
+  stroke-width: 0.3;
+}
+.bg .plan text {
+  font-size: 3.2px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.bg .mid {
+  grid-row: 1/-1;
+  align-self: center;
+  text-align: center;
+  font-weight: 800;
+  font-size: 15cqw;
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+}
+
+/* The desk */
+.bg-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+.bg-show {
+  position: sticky;
+  top: 24px;
+  display: grid;
+  gap: 24px;
+  justify-items: center;
+  padding: 44px 28px 26px;
+  border-radius: 34px;
+  background: var(--surface);
+}
+html[data-theme="light"] .bg-show {
+  box-shadow: 0 0 0 1px var(--line);
+}
+.bg-show .turn {
+  width: min(100%, 390px);
+  filter: drop-shadow(0 26px 40px rgb(0 0 0/0.35));
+  transition:
+    transform 280ms var(--out),
+    opacity 180ms;
+}
+.bg-show[data-size="credit"] .turn {
+  width: min(100%, 480px);
+}
+.bg-show[data-size="wrist"] .turn {
+  width: 100%;
+}
+.bg-show[data-size="wrist"] .turn {
+  padding-block: 80px;
+}
+@starting-style {
+  .bg-show .turn {
+    opacity: 0;
+    transform: rotate(-1.5deg) scale(0.97);
+  }
+}
+.bg-show .k-pill:not([aria-pressed="true"]) {
+  background: var(--raise);
+}
+.bg-show .bg {
+  border-radius: 18px;
+}
+.bg-show[data-size="wrist"] .bg {
+  border-radius: 8px;
+}
+@media (max-width: 900px) {
+  .bg-desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bg-show {
+    position: static;
+    padding: 26px 18px 22px;
+  }
+}
+
+/* The sheets: on screen, then on paper */
+.bg-sheets {
+  --w: 210mm;
+  --h: 296.8mm;
+  min-height: 100dvh;
+  padding: 0 20px 60px;
+}
+.bg-sheets[data-size="wrist"] {
+  --w: 297mm;
+  --h: 209.8mm;
+}
+.bg-sheets > header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 -20px 24px;
+  padding: 16px 24px;
+  background: var(--canvas);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.bg-sheets > header b {
+  display: block;
+  font-weight: 800;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+.bg-sheets > header span {
+  color: var(--soft);
+}
+.bg-sheets .pair {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
+  margin-bottom: 24px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 297mm;
+}
+.bg-sheets section {
+  flex: none;
+  display: grid;
+  align-content: start;
+  justify-content: center;
+  width: var(--w);
+  height: var(--h);
+  overflow: hidden;
+  background: #fff;
+  grid-template-columns: repeat(2, 105mm);
+}
+.bg-sheets[data-size="credit"] section {
+  grid-template-columns: repeat(2, 86mm);
+  gap: 0 6mm;
+  align-content: center;
+}
+.bg-sheets[data-size="wrist"] section {
+  grid-template-columns: 250mm;
+  gap: 4mm 0;
+  align-content: center;
+}
+.bg-sheets [data-back] {
+  direction: rtl;
+}
+.bg-sheets [data-back] > * {
+  direction: ltr;
+}
+.bg-sheets .bg {
+  outline: 0.2mm dashed rgb(0 0 0/0.35);
+  outline-offset: -0.1mm;
+}
+@media screen and (max-width: 900px) {
+  .bg-sheets section {
+    zoom: 0.42;
+  }
+}
+@media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+  .bg-sheets {
+    padding: 0;
+  }
+  .bg-sheets > header {
+    display: none;
+  }
+  .bg-sheets .pair {
+    display: block;
+    margin: 0;
+    content-visibility: visible;
+  }
+  .bg-sheets section {
+    break-after: page;
+  }
+}
+
+/* Display-size words that aren't h1 to h3. Everything else is Inter by default. */
+.bg .band b,
+.bg strong,
+.bg .foot b,
+.bg .ttl,
+.bg .mid,
+.bg-sheets > header b {
+  font-family: var(--display);
+}

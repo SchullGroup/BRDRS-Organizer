@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChartNoAxesColumn, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Select } from "@/components/form/Select";
@@ -13,12 +13,17 @@ import { useZodForm } from "@/hooks/useZodForm";
 import {
   cleanAmount,
   CURRENCY_SYMBOLS,
-  formatShortDate,
+  dayLabel,
+  formatWeekdayDate,
   groupAmount,
+  plural,
   startOfToday,
+  timeLabel,
   toISODate,
-} from "@/lib/format";
-import { dayLabel, timeLabel, tripDays } from "@/lib/itinerary";
+} from "@/components/format";
+import { textLinkClass } from "@/components/ui/link-styles";
+import { toast } from "@/kit/toast";
+import { tripDays } from "@/lib/itinerary";
 import {
   goingMembers,
   MAX_OPTIONS,
@@ -63,9 +68,8 @@ export const PollDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<ChartNoAxesColumn className="size-5" />}
     title="Start a poll"
-    description="Let the group vote. A winning place can go straight on the itinerary."
+    description="Let the group vote. The winner can go straight on the plan."
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <PollForm trip={trip} day={day} onDone={() => onOpenChange(false)} />
@@ -177,9 +181,11 @@ const PollForm = ({
     if (!data) return;
     const done = await run(
       () => startPoll(trip.id, data),
-      "We couldn't start the poll. Try again.",
+      "We couldn’t start the poll. Try again.",
     );
-    if (done) onDone();
+    if (!done) return;
+    onDone();
+    toast("Poll started. We’ve told everyone who can vote");
   };
 
   return (
@@ -189,7 +195,7 @@ const PollForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
 
@@ -199,7 +205,7 @@ const PollForm = ({
             {...control}
             data-field="question"
             maxLength={120}
-            placeholder="Where should we eat on Day 2?"
+            placeholder="Where shall we eat on the second night?"
             autoComplete="off"
             value={values.question}
             onChange={(e) => setValue("question", e.target.value)}
@@ -209,8 +215,8 @@ const PollForm = ({
       </Field>
 
       <div className="flex flex-col gap-2">
-        <p aria-hidden className="text-sm text-slate-700">
-          People vote on
+        <p aria-hidden className="o-label">
+          What are they choosing between?
         </p>
         <SegmentedTabs
           label="People vote on"
@@ -236,23 +242,23 @@ const PollForm = ({
 
       <fieldset
         aria-describedby={errors.options ? "poll-options-error" : undefined}
-        className="flex flex-col gap-2"
+        className="min-w-0 flex flex-col gap-2"
       >
-        <legend className="mb-1.5 flex w-full items-center justify-between gap-3 text-sm text-slate-700">
+        <legend className="o-label mb-3 flex w-full items-center justify-between gap-3">
           Options
           {places && (
             <button
               type="button"
               aria-expanded={searching}
               onClick={() => setSearching((on) => !on)}
-              className="cursor-pointer rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+              className={textLinkClass}
             >
               {searching ? "Done searching" : "Search BRDRS"}
             </button>
           )}
         </legend>
         {places && searching && (
-          <div className="mb-2 rounded-xl bg-slate-50 p-3">
+          <div className="mb-2 rounded-(--r) p-4 shadow-[inset_0_0_0_1.5px_var(--line)]">
             <OfferingSearch
               trip={trip}
               label="Add places from BRDRS"
@@ -322,9 +328,9 @@ const PollForm = ({
                     values.options.filter((o) => o.key !== option.key),
                   )
                 }
-                className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+                className="o-icon"
               >
-                <X className="size-4" />
+                <X aria-hidden />
               </button>
             </li>
           ))}
@@ -335,25 +341,24 @@ const PollForm = ({
             onClick={() =>
               setValue("options", [...values.options, emptyOption()])
             }
-            className="inline-flex cursor-pointer items-center gap-1 self-start rounded text-sm font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="k-btn ghost sm self-start"
           >
-            <Plus aria-hidden className="size-4" /> Add an option
+            <Plus aria-hidden /> Add an option
           </button>
         )}
         <p
           id="poll-options-error"
-          className={
-            errors.options ? "text-xs text-red-600" : "text-xs text-slate-500"
-          }
+          className={errors.options ? "o-err" : "o-hint"}
         >
           {errors.options ??
             (places
-              ? `${MIN_OPTIONS} to ${MAX_OPTIONS} options. Prices are per person and optional; places from BRDRS come with theirs.`
-              : `${MIN_OPTIONS} to ${MAX_OPTIONS} options`)}
+              ? `${MIN_OPTIONS} to ${MAX_OPTIONS} options. A price is per person, and you can leave it out.`
+              : `${MIN_OPTIONS} to ${MAX_OPTIONS} options.`)}
         </p>
       </fieldset>
 
       <ToggleRow
+        className="rounded-(--r) bg-(--raise) p-5"
         label={
           addsPlan
             ? "Add the winner when voting closes"
@@ -362,11 +367,11 @@ const PollForm = ({
         description={
           !addsPlan
             ? values.addWinner
-              ? "The top choice wins when voting closes. If it's a tie, you pick. Nothing is added to the itinerary."
-              : "You close the poll yourself. Nothing is added to the itinerary."
+              ? "The top choice wins. If it’s a tie, you pick. Nothing goes on the plan."
+              : "You close the poll yourself. Nothing goes on the plan."
             : values.addWinner
-              ? `The top choice goes on the itinerary${when ? ` for ${when}` : ""}. If it's a tie, you pick.`
-              : "You close the poll yourself, and the winner goes on the itinerary then."
+              ? `The top choice goes on the plan${when ? ` for ${when}` : ""}. If it’s a tie, you pick.`
+              : "You close the poll yourself, and the winner goes on the plan then."
         }
         checked={values.addWinner}
         onChange={(on) => setValue("addWinner", on)}
@@ -374,7 +379,7 @@ const PollForm = ({
 
       <div className="grid gap-4 sm:grid-cols-2">
         {addsPlan && (
-          <Field label="For" error={errors.date}>
+          <Field label="Which day is it for?" error={errors.date}>
             {(control) => (
               <Select
                 {...control}
@@ -393,7 +398,7 @@ const PollForm = ({
           </Field>
         )}
         {places && (
-          <Field label="At" error={errors.time}>
+          <Field label="What time?" error={errors.time}>
             {(control) => (
               <input
                 {...control}
@@ -407,7 +412,7 @@ const PollForm = ({
           </Field>
         )}
         {places && (
-          <Field label="Kind of plan" error={errors.category}>
+          <Field label="What kind of thing is it?" error={errors.category}>
             {(control) => (
               <Select
                 {...control}
@@ -442,19 +447,21 @@ const PollForm = ({
         </Field>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p className="mr-auto min-w-0 text-xs text-slate-500">
+      <div className="flex flex-col gap-4">
+        <p className="o-hint">
           {voters
-            ? `Everyone going or maybe (${voters}) can vote`
-            : "People can vote once they say they're going"}
-          {values.closesOn && ` until ${formatShortDate(values.closesOn)}`}
+            ? `The ${plural(voters, "person", "people")} going or maybe can vote`
+            : "People can vote once they say they’re going"}
+          {values.closesOn && ` until ${formatWeekdayDate(values.closesOn)}`}.
         </p>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          Start poll
-        </Button>
+        <div className="o-foot">
+          <Button type="submit" isLoading={pending}>
+            Start the poll
+          </Button>
+          <Button type="button" variant="outline" onClick={onDone}>
+            Cancel
+          </Button>
+        </div>
       </div>
     </form>
   );

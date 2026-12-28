@@ -1,10 +1,9 @@
-import { CalendarPlus, PencilLine } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Chip, Field, inputClass } from "@/components/form/Field";
+import { PeoplePicker } from "@/components/form/PeoplePicker";
 import { RadioOption } from "@/components/form/RadioOption";
 import { Select } from "@/components/form/Select";
 import { ToggleRow } from "@/components/form/ToggleRow";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -14,13 +13,14 @@ import { useZodForm } from "@/hooks/useZodForm";
 import {
   cleanAmount,
   CURRENCY_SYMBOLS,
+  dayLabel,
   formatMoney,
-  formatMoneyShort,
   groupAmount,
   parseAmount,
   plural,
-} from "@/lib/format";
-import { dayLabel, daysAhead, tripDays } from "@/lib/itinerary";
+} from "@/components/format";
+import { toast } from "@/kit/toast";
+import { daysAhead, tripDays } from "@/lib/itinerary";
 import {
   goingMembers,
   PLAN_CATEGORIES,
@@ -28,6 +28,7 @@ import {
   type PlanFormValues,
   type PlanGoing,
 } from "@/lib/schemas/itinerary";
+import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { BrdrsOffering, Plan, PlanCategory, Trip } from "@/types/trip";
 import { OfferingSearch } from "./OfferingSearch";
@@ -55,18 +56,11 @@ export const PlanDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={
-      plan ? (
-        <PencilLine className="size-5" />
-      ) : (
-        <CalendarPlus className="size-5" />
-      )
-    }
-    title={plan ? "Edit plan" : "Add a plan"}
+    title={plan ? "Change the plan" : "Add a plan"}
     description={
       plan
-        ? "Changes show on the shared itinerary straight away."
-        : "Book it on BRDRS or type it in. It goes on the shared itinerary."
+        ? "Everyone sees your changes straight away."
+        : "Find something on BRDRS or type in your own. Everyone on the trip sees it."
     }
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
@@ -195,12 +189,13 @@ const PlanForm = ({
     const done = await run(
       () => (plan ? updatePlan(trip.id, plan, data) : addPlan(trip.id, data)),
       plan
-        ? "We couldn't save your changes. Try again."
-        : "We couldn't add the plan. Try again.",
+        ? "We couldn’t save your changes. Try again."
+        : "We couldn’t add the plan. Try again.",
     );
     if (!done) return;
     onDone();
     onSaved(data.date);
+    toast(plan ? "Plan saved" : "Plan added");
   };
 
   return (
@@ -210,14 +205,14 @@ const PlanForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
 
       {!plan && (
         <OfferingSearch
           trip={trip}
-          label="Find something to book on BRDRS"
+          label="Find something on BRDRS"
           date={values.date}
           time={values.time}
           going={people}
@@ -227,9 +222,9 @@ const PlanForm = ({
       )}
 
       <Field
-        label={offering ? "Name it on the itinerary" : "What's the plan"}
+        label={offering ? "What to call it" : "What’s the plan?"}
         hint={
-          plan || offering ? undefined : "Or type in something not on BRDRS"
+          plan || offering ? undefined : "Type in anything that isn’t on BRDRS"
         }
         error={errors.title}
       >
@@ -238,7 +233,7 @@ const PlanForm = ({
             {...control}
             data-field="title"
             maxLength={80}
-            placeholder="Tarkwa Bay beach day"
+            placeholder="Beach day"
             autoComplete="off"
             value={values.title}
             onChange={(e) => setValue("title", e.target.value)}
@@ -249,7 +244,7 @@ const PlanForm = ({
 
       {/* What's picked from BRDRS is its own kind. */}
       {!offering && (
-        <Field group label="Kind of plan" error={errors.category}>
+        <Field group label="What kind of thing is it?" error={errors.category}>
           {() => (
             <div className="flex flex-wrap gap-2">
               {categories.map((category, index) => (
@@ -300,12 +295,12 @@ const PlanForm = ({
           label={offering && !offering.perPerson ? "Price" : "Price per person"}
           hint={
             overLimit
-              ? `Over the ${formatMoneyShort(trip.approvalThreshold ?? 0, trip.currency)} approval limit in all, so the organizer has to approve it`
+              ? `Over the ${formatMoney(trip.approvalThreshold ?? 0, trip.currency)} limit in all, so the organiser has to say yes`
               : offering
                 ? `${offering.unit}, set by ${offering.supplier}`
                 : supplier
                   ? `Set by ${supplier}`
-                  : "0 if it's free"
+                  : "0 if it’s free"
           }
           error={errors.pricePerPerson}
         >
@@ -315,7 +310,7 @@ const PlanForm = ({
               data-field="pricePerPerson"
               prefix={CURRENCY_SYMBOLS[trip.currency]}
               inputMode="decimal"
-              placeholder="25,000"
+              placeholder="0"
               disabled={!!supplier}
               value={groupAmount(values.pricePerPerson)}
               onChange={(v) => setValue("pricePerPerson", cleanAmount(v))}
@@ -345,13 +340,13 @@ const PlanForm = ({
       )}
 
       {offering ? (
-        <div className="rounded-xl border border-slate-200 p-4">
+        <div className="rounded-(--r) bg-(--raise) p-5">
           <ToggleRow
-            label={`Hold ${plural(people, "spot")} now`}
+            label={`Hold ${plural(people, "place")} now`}
             description={
               values.holdSpots
-                ? `${offering.supplier} holds it for 48 hours. Nothing is charged until you lock it. If it isn't locked by then, it comes off the itinerary.`
-                : "It stays on the itinerary without a hold. Nothing is charged until you lock it."
+                ? `${offering.supplier} holds it for 48 hours. Nothing is charged until you lock it. If you don’t by then, it comes off the plan.`
+                : "It goes on the plan without a hold, so places could run out. Nothing is charged until you lock it."
             }
             checked={values.holdSpots}
             onChange={(on) => setValue("holdSpots", on)}
@@ -359,21 +354,20 @@ const PlanForm = ({
         </div>
       ) : (
         !plan && (
-          <div className="flex flex-col gap-4 rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-col gap-5 rounded-(--r) bg-(--raise) p-5">
             <ToggleRow
-              label="Already booked"
+              label="It’s already booked"
               description={
                 values.alreadyBooked
-                  ? "It goes on the itinerary as locked. Nothing is held, approved or charged to the group wallet."
-                  : "It's added as held: nothing is charged until you lock it."
+                  ? "It goes on the plan as locked. The group wallet isn’t charged."
+                  : "Turn this on if you’ve booked and paid somewhere else."
               }
               checked={values.alreadyBooked}
               onChange={(on) => setValue("alreadyBooked", on)}
             />
             {values.alreadyBooked && (
               <Field
-                label="Booking reference"
-                hint="Optional"
+                label="Booking reference (optional)"
                 error={errors.bookingRef}
               >
                 {(control) => (
@@ -384,7 +378,7 @@ const PlanForm = ({
                     autoComplete="off"
                     value={values.bookingRef}
                     onChange={(e) => setValue("bookingRef", e.target.value)}
-                    className={inputClass}
+                    className={cn(inputClass, "bg-(--surface)")}
                   />
                 )}
               </Field>
@@ -393,27 +387,20 @@ const PlanForm = ({
         )
       )}
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p
-          aria-live="polite"
-          className="mr-auto min-w-0 text-xs text-slate-500"
-        >
-          <span className="block">
-            Total for {plural(people, "person", "people")}
-          </span>
-          <span className="block text-[15px] font-semibold text-slate-900">
-            {total === null ? "—" : money(total)}
-          </span>
-        </p>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
+      <div className="o-total" aria-live="polite">
+        <span>For {plural(people, "person", "people")}</span>
+        <b>{total === null ? "No price yet" : total ? money(total) : "Free"}</b>
+      </div>
+      <div className="o-foot">
         <Button type="submit" isLoading={pending}>
           {plan
             ? "Save changes"
             : dayNumber
-              ? `Add to Day ${dayNumber}`
-              : "Add plan"}
+              ? `Add to day ${dayNumber}`
+              : "Add the plan"}
+        </Button>
+        <Button type="button" variant="outline" onClick={onDone}>
+          Cancel
         </Button>
       </div>
     </form>
@@ -438,24 +425,28 @@ const HowItsPaid = ({
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const wallet = trip.wallet
     ? [
-        total !== null &&
-          `${money(total)} for ${plural(people, "person", "people")}`,
-        `the wallet has ${money(trip.walletBalance)}`,
+        "Taken when you lock it.",
+        total
+          ? `That’s ${money(total)} for ${plural(people, "person", "people")}, and`
+          : "",
+        total
+          ? `the wallet has ${money(trip.walletBalance)}.`
+          : `The wallet has ${money(trip.walletBalance)}.`,
       ]
         .filter(Boolean)
-        .join(" · ")
-    : "The group wallet isn't set up yet. Set it up before you lock this.";
+        .join(" ")
+    : "The group wallet isn’t set up yet, so do that before you lock this.";
   const share = total !== null && people ? total / people : null;
   return (
-    <fieldset className="flex flex-col gap-3">
-      <legend className="mb-1.5 text-sm text-slate-700">How it's paid</legend>
+    <fieldset className="min-w-0 flex flex-col gap-3">
+      <legend className="o-label mb-3">How is it paid?</legend>
       <RadioOption
         name="plan-paid"
         value="wallet"
         checked={!eachPays}
         onChange={() => onChange(false)}
         label="From the group wallet"
-        description={`Charged when it's locked: ${wallet}`}
+        description={wallet}
       />
       <RadioOption
         name="plan-paid"
@@ -465,8 +456,8 @@ const HowItsPaid = ({
         label="Each person pays their own"
         description={
           share === null
-            ? "When it's locked, each person going owes their share to whoever locked it, in the ledger"
-            : `When it's locked, adds ${money(share)} to each person's balance in the ledger, owed to whoever locked it`
+            ? "Once it’s locked, everyone going owes their share to whoever locked it."
+            : `Once it’s locked, everyone going owes ${money(share)} to whoever locked it.`
         }
       />
     </fieldset>
@@ -493,7 +484,7 @@ const WhosGoing = ({
 }) => {
   const going = goingMembers(trip);
   const options: { value: PlanGoing; label: string }[] = [
-    { value: "everyone", label: `Everyone going (${going.length})` },
+    { value: "everyone", label: `All ${going.length} of us` },
     { value: "some", label: "Only some people" },
   ];
   // People on it who have since stopped going on the trip.
@@ -503,69 +494,40 @@ const WhosGoing = ({
   return (
     <fieldset
       aria-describedby={error ? "plan-going-error" : undefined}
-      className="flex flex-col gap-2"
+      className="min-w-0 flex flex-col gap-2"
     >
-      <legend className="mb-1.5 text-sm text-slate-700">Who's going</legend>
+      <legend className="o-label mb-3">Who’s going?</legend>
       <SegmentedTabs
-        label="Who's going"
+        label="Who’s going"
         options={options}
         value={choice}
         onChange={onGoing}
         className="self-start"
       />
       {left.length > 0 && (
-        <p className="text-xs text-slate-500">
+        <p className="o-hint">
           {left.map((a) => a.name).join(", ")}{" "}
-          {left.length === 1 ? "is" : "are"} on it but no longer going on the
-          trip.
+          {left.length === 1 ? "was" : "were"} on this plan but
+          {left.length === 1 ? " isn’t" : " aren’t"} coming on the trip any
+          more.
         </p>
       )}
       {choice === "some" &&
         (going.length ? (
-          <ul
-            data-field="memberIds"
-            tabIndex={-1}
-            className="flex max-h-52 flex-col divide-y divide-slate-200 overflow-y-auto rounded-xl border border-slate-200 focus:outline-none"
-          >
-            {going.map((member) => {
-              const id = `plan-${member.id}`;
-              const checked = memberIds.includes(member.id);
-              return (
-                <li
-                  key={member.id}
-                  className="flex items-center gap-3 px-3 py-2.5"
-                >
-                  <input
-                    id={id}
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() =>
-                      onMembers(
-                        checked
-                          ? memberIds.filter((m) => m !== member.id)
-                          : [...memberIds, member.id],
-                      )
-                    }
-                    className="size-4.5 shrink-0 cursor-pointer accent-blue-500"
-                  />
-                  <Avatar name={member.name} single className="size-7" />
-                  <label
-                    htmlFor={id}
-                    className="min-w-0 flex-1 cursor-pointer truncate text-[15px] text-slate-900"
-                  >
-                    {member.isYou ? `${member.name} (you)` : member.name}
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+          <PeoplePicker
+            label="Who’s going"
+            field="memberIds"
+            people={going}
+            picked={memberIds}
+            onChange={onMembers}
+          />
         ) : (
-          <p className="text-sm text-slate-500">
-            Nobody has said they're going yet.
+          <p className="text-[15px] text-(--soft)">
+            Nobody has said they’re going yet.
           </p>
         ))}
       {error && (
-        <p id="plan-going-error" className="text-xs text-red-600">
+        <p id="plan-going-error" className="o-err">
           {error}
         </p>
       )}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { SectionCard } from "@/components/ui/SectionCard";
@@ -10,7 +10,7 @@ import {
   listNames,
   localDay,
   shortName,
-} from "@/lib/format";
+} from "@/components/format";
 import type {
   AutomaticReminder,
   AutomaticReminderSlot,
@@ -23,15 +23,15 @@ import type {
 const FIRST_SHOWN = 5;
 
 const KIND_TITLES: Record<SentReminder["kind"], string> = {
-  payment: "Payment reminder",
-  rsvp: "RSVP reminder",
+  payment: "Reminder to pay",
+  rsvp: "Reminder to answer",
   documents: "Document request",
 };
 
 const CHANNEL_LABELS: Record<ReminderChannel, string> = {
-  push: "push",
+  push: "app",
   email: "email",
-  sms: "SMS",
+  sms: "text",
 };
 
 /** Automatic reminders always go by push and email. */
@@ -81,13 +81,13 @@ function groupAutomatic(reminders: AutomaticReminder[]): Entry[] {
 const formatSent = (iso: string) =>
   `${formatDayLabel(iso)}, ${formatClock(iso)}`;
 
-/** "Push and email", "Push, email and SMS" */
+/** "By app and email", "By app, email and text" */
 const formatChannels = (channels: ReminderChannel[]) => {
   const text = listNames(
     channels.map((c) => CHANNEL_LABELS[c]),
     channels.length,
   );
-  return text ? text[0].toUpperCase() + text.slice(1) : "No channel";
+  return text ? `by ${text}` : "";
 };
 
 /** Reminders and document requests sent, and the wallet's automatic ones. */
@@ -119,26 +119,19 @@ export const SentRemindersCard = ({ trip }: { trip: Trip }) => {
   return (
     <SectionCard
       title="Reminders sent"
-      action={
-        <span className="text-sm text-slate-500">
-          Automatic reminders {autoOn ? "on" : "off"}
-        </span>
+      note={
+        autoOn
+          ? "Automatic ones go out 3 days before a payment is due, on the day, then every 3 days until it’s paid."
+          : "Automatic reminders are off. You can turn them on in the group wallet."
       }
     >
       {entries.length === 0 ? (
-        <p className="text-sm text-pretty text-slate-500">
-          No reminders sent yet.
-          {autoOn &&
-            " Automatic ones go out 3 days before each instalment is due, on the day, then every 3 days until it's paid."}
-        </p>
+        <p className="text-(--soft)">You haven’t sent any yet.</p>
       ) : (
         <>
-          <ul className="divide-y divide-slate-200">
+          <ul className="o-list -my-4">
             {shown.map((entry) => (
-              <li
-                key={entry.key}
-                className="flex flex-col gap-1 py-3.5 first:pt-0 last:pb-0"
-              >
+              <li key={entry.key} className="py-4">
                 {entry.type === "sent" ? (
                   <SentEntry
                     reminder={entry.reminder}
@@ -152,8 +145,9 @@ export const SentRemindersCard = ({ trip }: { trip: Trip }) => {
           </ul>
           {entries.length > FIRST_SHOWN && (
             <Button
-              variant="link"
-              className="mt-4 text-sm"
+              variant="outline"
+              size="sm"
+              className="mt-7"
               aria-expanded={showAll}
               onClick={() => setShowAll((all) => !all)}
             >
@@ -182,13 +176,13 @@ const SentEntry = ({
 
   const schedule: string[] = [];
   if (isDocs && reminder.stopOn) {
-    schedule.push(`Upload by ${formatWeekdayDate(reminder.stopOn)}`);
+    schedule.push(`Wanted by ${formatWeekdayDate(reminder.stopOn)}`);
   }
   if (repeats && !reminder.stopped) {
     const every =
       reminder.repeatEveryDays === 1
-        ? "Repeats daily"
-        : `Repeats every ${reminder.repeatEveryDays} days`;
+        ? "Goes again every day"
+        : `Goes again every ${reminder.repeatEveryDays} days`;
     schedule.push(
       !isDocs && reminder.stopOn
         ? `${every} until ${formatWeekdayDate(reminder.stopOn)}`
@@ -200,42 +194,63 @@ const SentEntry = ({
       ? reminder.lastSentAt
       : null;
 
+  if (repeats && reminder.stopped) schedule.push("No longer repeating");
+
   return (
-    <>
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <p className="min-w-0 flex-1 text-[15px] font-medium text-slate-900">
-          {title}
-        </p>
-        {repeats &&
-          (reminder.stopped ? (
-            <Badge tone="neutral">Stopped</Badge>
-          ) : (
-            <Badge tone="info">Repeating</Badge>
-          ))}
-      </div>
-      <p className="text-sm text-slate-600">
-        To {to} · {formatChannels(reminder.channels)}
-      </p>
+    <Row
+      title={title}
+      badge={
+        repeats && !reminder.stopped && <Badge tone="info">Repeating</Badge>
+      }
+      at={resent ?? reminder.sentAt}
+      again={!!resent}
+      to={`To ${to}, ${formatChannels(reminder.channels)}`}
+      after={schedule.join(". ")}
+    >
       {reminder.message && (
-        <p className="line-clamp-2 text-sm text-pretty text-slate-500">
+        <p className="mt-1 line-clamp-2 text-[15px] text-pretty text-(--soft)">
           “{reminder.message}”
         </p>
       )}
-      <p className="text-xs text-slate-500">
-        Sent{" "}
-        <time dateTime={reminder.sentAt}>{formatSent(reminder.sentAt)}</time>
-        {resent && (
-          <>
-            {" "}
-            · Last sent <time dateTime={resent}>{formatSent(resent)}</time>
-          </>
-        )}
-        {schedule.map((part) => ` · ${part}`)}
-        {repeats && reminder.stopped && " · Stopped repeating"}
-      </p>
-    </>
+    </Row>
   );
 };
+
+/** What it was and when, then who got it. */
+const Row = ({
+  title,
+  badge,
+  at,
+  again,
+  to,
+  after,
+  children,
+}: {
+  title: string;
+  badge?: ReactNode;
+  at: string;
+  /** Sent more than once; `at` is the last time. */
+  again?: boolean;
+  to: string;
+  after?: string;
+  children?: ReactNode;
+}) => (
+  <>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="font-semibold">{title}</p>
+      {badge}
+      <p className="text-[15px] text-(--soft) sm:ml-auto">
+        {again && "Last sent "}
+        <time dateTime={at}>{formatSent(at)}</time>
+      </p>
+    </div>
+    <p className="mt-0.5 text-[15px] text-(--soft)">
+      {to}
+      {after && `. ${after}`}
+    </p>
+    {children}
+  </>
+);
 
 /** The first goes out within 3 days of the due date, so "soon". */
 const slotText = (slot: AutomaticReminderSlot) =>
@@ -252,18 +267,10 @@ const AutomaticEntry = ({
   entry: Extract<Entry, { type: "automatic" }>;
   to: string;
 }) => (
-  <>
-    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-      <p className="min-w-0 flex-1 text-[15px] font-medium text-slate-900">
-        {entry.instalment ?? "An instalment"} {slotText(entry.slot)}
-      </p>
-      <Badge tone="violet">Automatic</Badge>
-    </div>
-    <p className="text-sm text-slate-600">
-      To {to} · {formatChannels(AUTOMATIC_CHANNELS)}
-    </p>
-    <p className="text-xs text-slate-500">
-      Sent <time dateTime={entry.at}>{formatSent(entry.at)}</time>
-    </p>
-  </>
+  <Row
+    title={`${entry.instalment ?? "An instalment"} ${slotText(entry.slot)}`}
+    badge={<Badge>Automatic</Badge>}
+    at={entry.at}
+    to={`To ${to}, ${formatChannels(AUTOMATIC_CHANNELS)}`}
+  />
 );

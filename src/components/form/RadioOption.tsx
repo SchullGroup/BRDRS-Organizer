@@ -1,5 +1,3 @@
-import { cn } from "@/lib/utils";
-
 interface RadioOptionProps {
   name: string;
   value: string;
@@ -20,12 +18,7 @@ export const RadioOption = ({
   description,
   disabled,
 }: RadioOptionProps) => (
-  <label
-    className={cn(
-      "flex cursor-pointer items-start gap-3",
-      disabled && "cursor-not-allowed opacity-50",
-    )}
-  >
+  <label className="o-choice">
     <input
       type="radio"
       name={name}
@@ -33,20 +26,12 @@ export const RadioOption = ({
       checked={checked}
       disabled={disabled}
       onChange={onChange}
-      className="peer sr-only"
+      className="sr-only"
     />
-    <span
-      aria-hidden
-      className={cn(
-        "mt-0.5 size-5 shrink-0 rounded-full border bg-white transition-[border] peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2",
-        checked ? "border-[6px] border-blue-500" : "border-slate-300",
-      )}
-    />
+    <span aria-hidden className="dot" />
     <span className="min-w-0">
-      <span className="block text-[15px] text-slate-900">{label}</span>
-      {description && (
-        <span className="block text-xs text-slate-500">{description}</span>
-      )}
+      <span className="block font-semibold">{label}</span>
+      {description && <span className="o-hint block">{description}</span>}
     </span>
   </label>
 );

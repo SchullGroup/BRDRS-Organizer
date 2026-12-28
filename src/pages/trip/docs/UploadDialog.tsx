@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileText, Upload, X } from "lucide-react";
+import { Field } from "@/components/form/Field";
 import { Select } from "@/components/form/Select";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -7,12 +8,19 @@ import { FormAlert } from "@/components/ui/FormAlert";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { docLabel, isProtected, OTHER_DOC } from "@/lib/documents";
-import { firstName, formatFileSize, plural, shortName } from "@/lib/format";
+import {
+  firstName,
+  formatFileSize,
+  plural,
+  shortName,
+} from "@/components/format";
 import {
   fileTypeOf,
   UPLOAD_EXTENSIONS,
   uploadProblem,
 } from "@/lib/schemas/logistics";
+import { textLinkClass } from "@/components/ui/link-styles";
+import { toast } from "@/kit/toast";
 import { cn } from "@/lib/utils";
 import { UploadError, uploadFile } from "@/services/upload";
 import { useTrips } from "@/stores/trips-context";
@@ -28,8 +36,8 @@ const BOOKING = "BOOKING_CONFIRMATION";
 const TICKET = "TICKET";
 
 const VISIBILITY_OPTIONS = [
-  { value: "everyone", label: "All members" },
-  { value: "organizers", label: "Organizers only" },
+  { value: "everyone", label: "Everyone" },
+  { value: "organizers", label: "Organisers only" },
 ] as const satisfies readonly { value: DocVisibility; label: string }[];
 
 interface UploadDialogProps {
@@ -46,9 +54,8 @@ export const UploadDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<Upload className="size-5" />}
-    title="Upload documents"
-    description="Booking confirmations, tickets and travel documents"
+    title="Upload files"
+    description="Tickets, booking confirmations and travel documents."
   >
     {/* Mounted only while open, so closing it stops any uploads. */}
     <UploadForm trip={trip} onDone={() => onOpenChange(false)} />
@@ -105,7 +112,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   // People without an account can't upload yet, so organizers do it for them.
   const owners = trip.members.filter((m) => m.isYou || m.rsvp !== "declined");
   const owner = trip.members.find((m) => m.id === ownerId);
-  const whose = !owner || owner.isYou ? "Your" : `${firstName(owner.name)}'s`;
+  const whose = !owner || owner.isYou ? "Your" : `${firstName(owner.name)}’s`;
   const required = trip.docSettings.required;
   const typeOptions = [
     { value: BOOKING, label: "Booking confirmation" },
@@ -116,7 +123,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         value: t,
         label: `${whose} ${docLabel(t).toLowerCase()}`,
       })),
-    { value: OTHER_DOC, label: "Other" },
+    { value: OTHER_DOC, label: "Something else" },
   ];
   const someProtected = items.some((i) => isProtected(trip, i.docType));
 
@@ -139,7 +146,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
         update(item.id, {
-          problem: e instanceof UploadError ? e.message : "Couldn't upload it",
+          problem: e instanceof UploadError ? e.message : "Couldn’t upload it",
         });
       })
       .finally(() => uploads.current.delete(item.id));
@@ -152,7 +159,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     const room = MAX_FILES - items.length;
     const picked = Array.from(files).slice(0, Math.max(0, room));
     if (files.length > room) {
-      setError(`You can upload up to ${MAX_FILES} files at a time`);
+      setError(`You can upload up to ${MAX_FILES} files at a time.`);
     }
     const added = picked.map((file): Item => ({
       id: crypto.randomUUID(),
@@ -191,11 +198,11 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
   const submit = async () => {
     setError("");
     if (!items.length) {
-      setError("Add the files you want to upload");
+      setError("Add at least one file.");
       return;
     }
     if (items.some((i) => i.problem)) {
-      setError("Remove the files that can't be uploaded, or try them again");
+      setError("Take off the files that didn’t work, or try them again.");
       return;
     }
     setSaving(true);
@@ -225,27 +232,19 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     const left = items.length - saved.length;
     if (!left) {
       onDone();
+      toast(`${plural(saved.length, "file")} uploaded`);
       return;
     }
     saved.forEach((id) => keys.current.delete(id));
     setItems((all) => all.filter((i) => !saved.includes(i.id)));
     setError(
       saved.length
-        ? `Uploaded ${plural(saved.length, "file")}. We couldn't save ${plural(left, "other")}. Try again.`
-        : "We couldn't upload the documents. Try again.",
+        ? `${plural(saved.length, "file")} uploaded, but ${left} didn’t save. Try again.`
+        : "We couldn’t upload the documents. Try again.",
     );
   };
 
   const uploading = items.filter((i) => !i.key && !i.problem).length;
-  const footer = items.length
-    ? [
-        plural(items.length, "file"),
-        uploading && `${uploading} still uploading`,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-
   return (
     <form
       noValidate
@@ -253,7 +252,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
 
@@ -265,25 +264,23 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          "flex flex-col items-center gap-1 rounded-xl border border-dashed px-4 py-6 text-center transition-colors",
-          dragging ? "border-blue-500 bg-blue-50" : "border-slate-300",
+          "flex flex-col items-center gap-1 rounded-(--r) border-[1.5px] border-dashed px-5 py-8 text-center transition-colors",
+          dragging ? "border-(--ink) bg-(--tint)" : "border-(--line-2)",
         )}
       >
-        <Upload aria-hidden className="mb-1 size-5 text-blue-600" />
-        <p className="text-sm text-slate-700">
+        <Upload aria-hidden className="mb-2 size-7 text-(--ink)" />
+        <p className="font-semibold">
           <button
             type="button"
             disabled={saving || items.length >= MAX_FILES}
             onClick={() => inputRef.current?.click()}
-            className="cursor-pointer rounded font-medium text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className={textLinkClass}
           >
-            Click to upload
+            Choose files
           </button>{" "}
-          or drag files here
+          or drop them here
         </p>
-        <p className="text-xs text-slate-500">
-          PDF, image or Word, up to 10 MB each
-        </p>
+        <p className="o-hint">PDFs, photos or Word files, up to 10 MB each</p>
         <input
           ref={inputRef}
           type="file"
@@ -299,7 +296,7 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       </div>
 
       {items.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <ul className="grid grid-cols-1 gap-2.5">
           {items.map((item) => (
             <FileRow
               key={item.id}
@@ -315,63 +312,68 @@ const UploadForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
       )}
 
       {owners.length > 1 && (
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm text-slate-700">Whose documents</span>
-          <Select
-            value={ownerId}
-            disabled={saving}
-            onChange={(e) => setOwnerId(e.target.value)}
-            className="sm:w-64"
-          >
-            {owners.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.isYou ? "Yours" : m.name}
-              </option>
-            ))}
-          </Select>
-          <span className="text-xs text-slate-500">
-            {owner && !owner.isYou
-              ? `They count towards ${firstName(owner.name)}'s documents, and are deleted if ${firstName(owner.name)} leaves the trip.`
-              : "Upload someone else's, like a passport they sent you, by picking them."}
-          </span>
-        </label>
+        <Field
+          label="Whose are they?"
+          hint={
+            owner && !owner.isYou
+              ? `They count towards what ${firstName(owner.name)} has to send, and are deleted if ${firstName(owner.name)} leaves the trip.`
+              : "Pick someone else if you’re adding theirs for them."
+          }
+        >
+          {(control) => (
+            <Select
+              {...control}
+              value={ownerId}
+              disabled={saving}
+              onChange={(e) => setOwnerId(e.target.value)}
+            >
+              {owners.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.isYou ? "Mine" : m.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <p aria-hidden className="text-sm text-slate-700">
-          Who can see them
+      <div className="flex flex-col gap-2">
+        <p aria-hidden className="o-label">
+          Who can see them?
         </p>
         <SegmentedTabs
-          label="Who can see them"
+          label="Who can see them?"
           options={VISIBILITY_OPTIONS}
           value={visibleTo}
           onChange={setVisibleTo}
           className="self-start"
         />
-        <p className="text-xs text-slate-500">
+        <p className="o-hint">
           {visibleTo === "everyone"
             ? "Everyone on the trip can open them."
-            : "Only organizers can see and open them."}
+            : "Only organisers can see and open them."}
           {someProtected &&
-            " Sensitive documents, like passports and visas, are only ever shown to organizers."}
+            " Passports, visas and anything else you’ve marked are only ever shown to organisers."}
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p aria-live="polite" className="mr-auto text-xs text-slate-500">
-          {footer}
+      <div className="flex flex-col gap-3">
+        <p aria-live="polite" className="o-hint empty:hidden">
+          {uploading > 0 && `${uploading} of ${items.length} still uploading`}
         </p>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={saving}
-          onClick={onDone}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" isLoading={saving}>
-          {items.length > 1 ? `Upload ${items.length} files` : "Upload"}
-        </Button>
+        <div className="o-foot">
+          <Button type="submit" isLoading={saving}>
+            {items.length > 1 ? `Upload ${items.length} files` : "Upload"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={saving}
+            onClick={onDone}
+          >
+            Cancel
+          </Button>
+        </div>
       </div>
     </form>
   );
@@ -399,39 +401,29 @@ const FileRow = ({
   return (
     <li
       className={cn(
-        "flex flex-col gap-2 rounded-lg border p-3",
-        problem ? "border-red-200 bg-red-50/40" : "border-slate-200",
+        "flex flex-col gap-3 rounded-(--r) p-4",
+        problem ? "bg-(--bad-bg)" : "bg-(--raise)",
       )}
     >
-      <div className="flex items-center gap-3">
-        <FileText
-          aria-hidden
-          className="size-5 shrink-0 text-slate-400"
-          strokeWidth={1.75}
-        />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 sm:flex-nowrap">
+        <FileText aria-hidden className="size-6 shrink-0 text-(--soft)" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-slate-900">
-            {file.name}
-          </span>
-          <span className="block text-xs">
-            <span className="text-slate-500">{formatFileSize(file.size)}</span>
-            {" · "}
+          <span className="block truncate font-semibold">{file.name}</span>
+          <span className="block text-[14px] text-(--soft)">
             {problem ? (
-              <span className="text-red-600">{problem}</span>
+              <span className="text-(--bad)">{problem}</span>
             ) : key ? (
-              <span className="text-green-600">Uploaded</span>
+              formatFileSize(file.size)
             ) : (
-              <span className="text-slate-500">
-                Uploading {Math.round(progress)}%
-              </span>
+              `Uploading, ${Math.round(progress)}%`
             )}
             {canRetry && !disabled && (
               <>
-                {" · "}
+                {". "}
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="cursor-pointer rounded font-medium text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className={textLinkClass}
                 >
                   Try again
                 </button>
@@ -445,7 +437,7 @@ const FileRow = ({
             value={item.docType}
             disabled={disabled}
             onChange={(e) => onType(e.target.value)}
-            className="h-9 w-44 text-sm"
+            className="small bg-(--surface) max-sm:order-1 sm:w-48"
           >
             {typeOptions.map((option) => (
               <option key={option.value} value={option.value}>
@@ -459,9 +451,9 @@ const FileRow = ({
           aria-label={`Remove ${file.name}`}
           disabled={disabled}
           onClick={onRemove}
-          className="cursor-pointer rounded p-1 text-slate-400 hover:text-slate-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+          className="o-icon shrink-0"
         >
-          <X className="size-4" />
+          <X aria-hidden />
         </button>
       </div>
       {!key && !problem && (

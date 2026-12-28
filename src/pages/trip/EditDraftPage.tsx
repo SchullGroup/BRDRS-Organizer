@@ -27,12 +27,12 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
   return (
     <TripForm
       title="Finish your draft"
-      description="Fill in what's missing, then publish it and invite people."
+      description="Fill in what’s missing, then invite people."
       initial={tripFormValues(trip)}
       initialCoverUrl={trip.coverImageUrl}
       currency={trip.currency}
-      submitLabel="Publish trip"
-      submitError="We couldn't publish the trip. Try again."
+      submitLabel="Publish the trip"
+      submitError="We couldn’t publish the trip. Try again."
       onSave={async (input, kind) => {
         const publish = kind === "trip";
         await saveTrip(trip, input, publish);

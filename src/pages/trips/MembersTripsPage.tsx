@@ -1,15 +1,18 @@
 import { useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronRight, CloudOff, SearchX, Users } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { Empty } from "@/kit/kit";
 import { PageHeader } from "@/components/PageHeader";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { tripPath } from "@/config/navigation";
-import { formatDateRange, plural } from "@/lib/format";
+import { formatDateRange, plural } from "@/components/format";
 import { TRIP_STATUS_BADGE } from "@/lib/trip-status";
 import { useTrips } from "@/stores/trips-context";
 import type { TripSummary } from "@/types/trip";
+import { TripPhoto } from "./TripPhoto";
 
 /** Members & RSVP without a trip yet: pick one to see its people. */
 export const MembersTripsPage = () => {
@@ -26,8 +29,8 @@ export const MembersTripsPage = () => {
   if (!trips) {
     return tripsError ? (
       <PageMessage
-        icon={CloudOff}
-        title="We couldn't load your trips"
+        mood="oops"
+        title="We couldn’t load your trips"
         text={tripsError}
         action={
           <Button variant="outline" onClick={() => void reloadTrips()}>
@@ -48,15 +51,15 @@ export const MembersTripsPage = () => {
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
         title="Members & RSVP"
-        description="Choose a trip to see who's coming, share its invite link and manage roles"
+        description="Pick a trip to see who’s coming, share its invite link or chase an answer."
       />
 
       {trips.length === 0 ? (
         <PageMessage
-          icon={Users}
+          mood="looking"
           title="No trips yet"
           text="Create a trip, then invite people to it."
           action={
@@ -64,15 +67,13 @@ export const MembersTripsPage = () => {
           }
         />
       ) : visible.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-200 py-14 text-center">
-          <SearchX className="size-5 text-slate-400" />
-          <p className="text-sm font-medium text-slate-900">No trips match</p>
-          <p className="text-sm text-slate-500">
-            Nothing found for “{params.get("q")}”.
-          </p>
+        <div className="k-card">
+          <Empty mood="lost" title={`Nothing called “${params.get("q")}”`}>
+            Try another name or place, or clear the search.
+          </Empty>
         </div>
       ) : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200">
+        <ul className="k-card flush o-list">
           {visible.map((trip) => (
             <li key={trip.id}>
               <TripRow trip={trip} />
@@ -89,35 +90,33 @@ const TripRow = ({ trip }: { trip: TripSummary }) => {
   return (
     <Link
       to={tripPath(trip.id, "members")}
-      className="group flex items-center gap-4 bg-white px-4 py-3.5 hover:bg-slate-50 focus-visible:relative focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+      className="flex items-center max-sm:flex-wrap gap-x-5 gap-y-3 px-5 py-4 transition-colors hover:bg-(--raise) focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-(--ink) sm:px-6 sm:py-5"
     >
-      {trip.coverImageUrl ? (
-        <img
-          src={trip.coverImageUrl}
-          alt=""
-          className="size-11 shrink-0 rounded-lg object-cover"
+      <TripPhoto trip={trip} className="size-18 rounded-(--r)" />
+      <span className="min-w-0 flex-1 basis-44">
+        <b className="block text-lg leading-snug font-semibold">{trip.name}</b>
+        <small className="block text-[15px] text-(--soft)">
+          {trip.destination ?? "No destination yet"}
+          {trip.startDate &&
+            `, ${formatDateRange(trip.startDate, trip.endDate)}`}
+        </small>
+      </span>
+      <span className="w-full max-w-36 text-[15px] lg:max-w-56 max-sm:order-1 max-sm:max-w-none">
+        <span className="mb-2 block tabular-nums">
+          {trip.memberCount
+            ? `${trip.going} of ${plural(trip.memberCount, "person", "people")} going`
+            : "Nobody invited yet"}
+        </span>
+        <ProgressBar
+          value={trip.memberCount ? trip.going / trip.memberCount : 0}
+          tone="green"
+          label={`Going on ${trip.name}`}
         />
-      ) : (
-        <span aria-hidden className="size-11 shrink-0 rounded-lg bg-blue-50" />
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium text-slate-900 group-hover:text-blue-600">
-          {trip.name}
-        </p>
-        <p className="truncate text-sm text-slate-500">
-          {trip.destination ?? "Destination not set"} ·{" "}
-          {formatDateRange(trip.startDate, trip.endDate)}
-        </p>
-      </div>
-      <p className="hidden shrink-0 text-sm tabular-nums text-slate-600 sm:block">
-        {trip.memberCount
-          ? `${trip.going} of ${plural(trip.memberCount, "member")} going`
-          : "No one invited yet"}
-      </p>
-      <Badge tone={badge.tone} className="shrink-0">
-        {badge.label}
-      </Badge>
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-slate-400" />
+      </span>
+      <span className="flex w-28 shrink-0 justify-end max-sm:hidden">
+        <Badge tone={badge.tone}>{badge.label}</Badge>
+      </span>
+      <ChevronRight aria-hidden className="size-5 shrink-0 text-(--faint)" />
     </Link>
   );
 };

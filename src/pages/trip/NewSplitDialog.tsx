@@ -1,7 +1,7 @@
-import { ReceiptText } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
-import { Avatar } from "@/components/ui/Avatar";
+import { PeoplePicker } from "@/components/form/PeoplePicker";
+import { Select } from "@/components/form/Select";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
@@ -17,24 +17,26 @@ import {
   groupAmount,
   listNames,
   parseAmount,
+  plural,
   sameAmount,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import { evenShares, payBackLabel } from "@/lib/ledger";
 import {
   splitSchema,
   WALLET_PAYER,
   type SplitFormValues,
 } from "@/lib/schemas/money";
+import { toast } from "@/kit/toast";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
 import { ReceiptPicker } from "./ReceiptPicker";
 
 const METHODS = [
-  { value: "even", label: "Even" },
-  { value: "custom", label: "Custom" },
+  { value: "even", label: "Evenly" },
+  { value: "custom", label: "By amount" },
 ] as const;
 
 interface NewSplitDialogProps {
@@ -51,9 +53,8 @@ export const NewSplitDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<ReceiptText className="size-5" />}
-    title="New split"
-    description="Log a shared cost and who owes what"
+    title="Split a cost"
+    description="Add something one person paid for, and who shares it."
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <SplitForm trip={trip} onDone={() => onOpenChange(false)} />
@@ -99,28 +100,33 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
     if (!amount) return null;
     if (values.method === "even") {
       return included.length
-        ? { text: `${money(even[0])} each`, tone: "text-slate-900" }
+        ? { text: `${money(even[0])} each`, tone: "text-(--text)" }
         : null;
     }
     if (sameAmount(amount, assigned)) {
-      return { text: `Adds up to ${money(amount)}`, tone: "text-green-600" };
+      return { text: `Adds up to ${money(amount)}`, tone: "text-(--good)" };
     }
     return amount > assigned
-      ? { text: `${money(amount - assigned)} left`, tone: "text-amber-600" }
-      : { text: `${money(assigned - amount)} over`, tone: "text-red-600" };
+      ? {
+          text: `${money(amount - assigned)} still to share`,
+          tone: "text-(--warn)",
+        }
+      : { text: `${money(assigned - amount)} too much`, tone: "text-(--bad)" };
   })();
 
   const fromWallet = values.paidBy === WALLET_PAYER;
   const payer = going.find((m) => m.id === values.paidBy);
   const { payBackHours, instantSettle } = trip.ledger;
-  const payBack = `Paid back within ${payBackLabel(payBackHours)}${instantSettle ? " from their BRDRS Wallet" : ""}`;
+  const payBack = `They have ${payBackLabel(payBackHours)} to pay it back${instantSettle ? ", from their BRDRS Wallet" : ""}.`;
   const owing = parts.filter((p) => p.member.id !== payer?.id && p.amount > 0);
   const owed = owing.reduce((sum, p) => sum + p.amount, 0);
   const footer = fromWallet
-    ? ["Paid from the group wallet", `${money(trip.walletBalance)} available`]
+    ? [
+        `This comes out of the group wallet, which has ${money(trip.walletBalance)}.`,
+      ]
     : payer && owing.length && amount
       ? [
-          `${listNames(owing.map((p) => firstName(p.member.name)))} ${owing.length === 1 ? "owes" : "owe"} ${payer.isYou ? "you" : firstName(payer.name)} ${money(owed)}`,
+          `${listNames(owing.map((p) => (p.member.isYou ? "You" : firstName(p.member.name))))} ${owing.length === 1 && !owing[0].member.isYou ? "owes" : "owe"} ${payer.isYou ? "you" : firstName(payer.name)} ${money(owed)} in all.`,
           payBack,
         ]
       : [payBack];
@@ -136,9 +142,11 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             ? await uploadReceipt(values.receipt)
             : undefined,
         }),
-      "We couldn't create the split. Try again.",
+      "We couldn’t create the split. Try again.",
     );
-    if (done) onDone();
+    if (!done) return;
+    onDone();
+    toast("Split added");
   };
 
   return (
@@ -148,16 +156,16 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
-        <Field label="What was it for" error={errors.title}>
+        <Field label="What was it for?" error={errors.title}>
           {(control) => (
             <input
               {...control}
               data-field="title"
-              placeholder="Snacks & drinks run"
+              placeholder="Snacks and drinks"
               value={values.title}
               maxLength={60}
               onChange={(e) => setValue("title", e.target.value)}
@@ -165,7 +173,7 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
             />
           )}
         </Field>
-        <Field label="Date" error={errors.spentOn}>
+        <Field label="When?" error={errors.spentOn}>
           {(control) => (
             <input
               {...control}
@@ -188,28 +196,19 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
               data-field="amount"
               prefix={symbol}
               inputMode="decimal"
-              placeholder="32,000"
+              placeholder="0"
               value={groupAmount(values.amount)}
               onChange={(v) => setValue("amount", cleanAmount(v))}
             />
           )}
         </Field>
-        <Field
-          label="Paid by"
-          hint={
-            trip.wallet
-              ? "Or pick “Group wallet” if it came from the pot"
-              : undefined
-          }
-          error={errors.paidBy}
-        >
+        <Field label="Who paid?" error={errors.paidBy}>
           {(control) => (
-            <select
+            <Select
               {...control}
               data-field="paidBy"
               value={values.paidBy}
               onChange={(e) => setValue("paidBy", e.target.value)}
-              className={cn(inputClass, "cursor-pointer")}
             >
               {payers.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -218,23 +217,22 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
               ))}
               {trip.wallet && (
                 <option value={WALLET_PAYER} disabled={trip.walletFrozen}>
-                  Group wallet ·{" "}
                   {trip.walletFrozen
-                    ? "frozen"
-                    : `${money(trip.walletBalance)} available`}
+                    ? "Group wallet (frozen)"
+                    : `Group wallet (${money(trip.walletBalance)})`}
                 </option>
               )}
-            </select>
+            </Select>
           )}
         </Field>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <p aria-hidden className="text-sm text-slate-700">
-          How to split
+      <div className="flex flex-col gap-2">
+        <p aria-hidden className="o-label">
+          How do you want to split it?
         </p>
         <SegmentedTabs
-          label="How to split"
+          label="How do you want to split it?"
           options={METHODS}
           value={values.method}
           onChange={(method) => setValue("method", method)}
@@ -244,89 +242,66 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
 
       <fieldset
         aria-labelledby="split-members-label"
-        className="flex flex-col gap-2"
+        className="flex min-w-0 flex-col gap-2"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <p id="split-members-label" className="text-sm text-slate-700">
-            Split between ·{" "}
-            <span className="text-slate-500">
-              {values.method === "even"
-                ? `Split evenly between ${included.length} ${included.length === 1 ? "person" : "people"}`
-                : "Type what each person owes"}
-            </span>
+          <p id="split-members-label" className="o-label">
+            {values.method === "even"
+              ? `Between ${plural(included.length, "person", "people")}`
+              : "What does each person owe?"}
           </p>
           {total && (
             <p
               aria-live="polite"
-              className={cn("text-sm font-semibold tabular-nums", total.tone)}
+              className={cn(
+                "text-[15px] font-semibold tabular-nums",
+                total.tone,
+              )}
             >
               {total.text}
             </p>
           )}
         </div>
-        <ul className="flex flex-col divide-y divide-slate-200 rounded-xl border border-slate-200">
-          {going.map((member, index) => {
-            const checked = values.memberIds.includes(member.id);
-            const evenIndex = included.findIndex((m) => m.id === member.id);
-            return (
-              <li
-                key={member.id}
-                className="flex items-center gap-3 px-3 py-2.5"
-              >
-                <input
-                  type="checkbox"
-                  id={`split-${member.id}`}
-                  data-field={index === 0 ? "memberIds" : undefined}
-                  checked={checked}
-                  onChange={() =>
-                    setValue(
-                      "memberIds",
-                      checked
-                        ? values.memberIds.filter((id) => id !== member.id)
-                        : [...values.memberIds, member.id],
-                    )
+        <PeoplePicker
+          label="Who shares it"
+          field="memberIds"
+          people={going}
+          picked={values.memberIds}
+          onChange={(ids) => setValue("memberIds", ids)}
+          note={(member) =>
+            member.id === values.paidBy ? "Paid for it" : undefined
+          }
+          end={(member, on) =>
+            on && values.method === "custom" ? (
+              <div className="w-30 shrink-0 sm:w-34">
+                <AffixInput
+                  aria-label={`${member.name}’s part`}
+                  data-field={member === going[0] ? "custom" : undefined}
+                  prefix={symbol}
+                  inputMode="decimal"
+                  placeholder="0"
+                  className="small bg-(--surface)"
+                  value={groupAmount(values.custom[member.id] ?? "")}
+                  onChange={(v) =>
+                    setValue("custom", {
+                      ...values.custom,
+                      [member.id]: cleanAmount(v),
+                    })
                   }
-                  className="size-4.5 shrink-0 cursor-pointer accent-blue-500"
                 />
-                <Avatar name={member.name} single className="size-7" />
-                <label
-                  htmlFor={`split-${member.id}`}
-                  className="min-w-0 flex-1 cursor-pointer truncate text-[15px] text-slate-900"
-                >
-                  {member.isYou ? `${member.name} (you)` : member.name}
-                  {member.id === values.paidBy && (
-                    <span className="ml-2 text-xs text-slate-500">paid</span>
-                  )}
-                </label>
-                {checked && values.method === "custom" ? (
-                  <div className="w-32 shrink-0">
-                    <AffixInput
-                      aria-label={`${member.name}'s part`}
-                      data-field={index === 0 ? "custom" : undefined}
-                      prefix={symbol}
-                      inputMode="decimal"
-                      placeholder="0"
-                      className="h-9"
-                      value={groupAmount(values.custom[member.id] ?? "")}
-                      onChange={(v) =>
-                        setValue("custom", {
-                          ...values.custom,
-                          [member.id]: cleanAmount(v),
-                        })
-                      }
-                    />
-                  </div>
-                ) : (
-                  <span className="shrink-0 text-sm tabular-nums text-slate-500">
-                    {checked && amount ? money(even[evenIndex]) : "—"}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              </div>
+            ) : (
+              on &&
+              amount > 0 && (
+                <span className="shrink-0 font-semibold tabular-nums">
+                  {money(even[included.findIndex((m) => m.id === member.id)])}
+                </span>
+              )
+            )
+          }
+        />
         {(errors.memberIds || errors.custom) && (
-          <p role="alert" className="text-xs text-red-600">
+          <p role="alert" className="o-err">
             {errors.memberIds ?? errors.custom}
           </p>
         )}
@@ -340,25 +315,21 @@ const SplitForm = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
         progress={progress}
       />
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
-        <p className="mr-auto min-w-0 text-xs text-slate-500">
-          {footer.map((line, i) => (
-            <span key={i} className="block">
-              {line}
-            </span>
-          ))}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={onDone}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          Create split
-        </Button>
+      <div className="flex flex-col gap-4">
+        <p className="o-hint">{footer.join(" ")}</p>
+        <div className="o-foot">
+          <Button type="submit" isLoading={pending}>
+            Split it
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={onDone}
+          >
+            Cancel
+          </Button>
+        </div>
       </div>
     </form>
   );

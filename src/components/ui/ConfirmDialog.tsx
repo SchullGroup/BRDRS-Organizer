@@ -31,7 +31,7 @@ export const ConfirmDialog = ({
     onOpenChange={onOpenChange}
     title={title}
     description={description}
-    className="max-w-md"
+    className="slim"
   >
     {/* Mounted only while open, so an earlier failure isn't shown again. */}
     <ConfirmBody {...body} onDone={() => onOpenChange(false)} />
@@ -40,7 +40,7 @@ export const ConfirmDialog = ({
 
 const ConfirmBody = ({
   confirmLabel,
-  cancelLabel = "Cancel",
+  cancelLabel = "Not now",
   onConfirm,
   errorMessage,
   onDone,
@@ -50,12 +50,9 @@ const ConfirmBody = ({
 > & { onDone: () => void }) => {
   const { pending, error, run } = useAction();
   return (
-    <div className="mt-5 flex flex-col gap-5">
+    <div className="mt-6 flex flex-col gap-5">
       <FormAlert message={error} />
-      <div className="flex justify-end gap-3">
-        <Button variant="outline" onClick={onDone}>
-          {cancelLabel}
-        </Button>
+      <div className="o-foot">
         <Button
           variant="destructive"
           isLoading={pending}
@@ -64,6 +61,9 @@ const ConfirmBody = ({
           }}
         >
           {confirmLabel}
+        </Button>
+        <Button variant="outline" onClick={onDone}>
+          {cancelLabel}
         </Button>
       </div>
     </div>

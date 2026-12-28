@@ -4,8 +4,10 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useRouteInfo } from "@/routes/route-handle";
 import { useTrips } from "@/stores/trips-context";
+import { Toasts } from "@/kit/kit";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+import "../portal.css";
 
 /** Tailwind's `lg`: from here up the sidebar sits beside the page. */
 const DESKTOP_QUERY = "(min-width: 1024px)";
@@ -35,12 +37,12 @@ export const AppLayout = () => {
   }, []);
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#F4F6F8]">
+    <div className="flex h-dvh w-full overflow-hidden bg-(--canvas)">
       <Sidebar trip={trip} className="hidden lg:flex" />
 
       <DialogPrimitive.Root open={menuOpen} onOpenChange={setMenuOpen}>
         <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/40 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out lg:hidden" />
+          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/66 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out lg:hidden" />
           <DialogPrimitive.Content
             aria-describedby={undefined}
             className="fixed inset-y-0 left-0 z-50 flex max-w-[85vw] shadow-xl focus:outline-none data-[state=open]:animate-nav-drawer-in data-[state=closed]:animate-nav-drawer-out motion-reduce:animate-none lg:hidden"
@@ -51,8 +53,8 @@ export const AppLayout = () => {
             <Sidebar
               trip={trip}
               headerAction={
-                <DialogPrimitive.Close className="shrink-0 cursor-pointer rounded-lg p-2 text-slate-500 hover:bg-slate-200/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500">
-                  <X className="size-5" />
+                <DialogPrimitive.Close className="o-icon">
+                  <X aria-hidden />
                   <span className="sr-only">Close menu</span>
                 </DialogPrimitive.Close>
               }
@@ -61,7 +63,7 @@ export const AppLayout = () => {
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
 
-      <div className="m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white sm:m-3 lg:ml-1">
+      <div className="k-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:border-l lg:border-(--line)">
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-360 px-4 sm:px-6 lg:px-9">
             <Topbar
@@ -76,6 +78,7 @@ export const AppLayout = () => {
           </div>
         </div>
       </div>
+      <Toasts />
     </div>
   );
 };

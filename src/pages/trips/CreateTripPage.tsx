@@ -27,12 +27,12 @@ export const CreateTripPage = () => {
 
   return (
     <TripForm
-      title="Create a group trip"
-      description="You'll be the organizer. Everything can be changed later."
+      title="Plan a new trip"
+      description="You can change all of this later."
       initial={INITIAL_VALUES}
       currency="NGN"
-      submitLabel="Create trip"
-      submitError="We couldn't create the trip. Try again."
+      submitLabel="Create the trip"
+      submitError="We couldn’t create the trip. Try again."
       onSave={async (input, kind) => {
         const draft = kind === "draft";
         const id = await createTrip(input, draft);

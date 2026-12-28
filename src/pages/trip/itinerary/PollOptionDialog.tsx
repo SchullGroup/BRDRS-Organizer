@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ListPlus } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
@@ -9,11 +8,12 @@ import { useAction } from "@/hooks/useAction";
 import {
   cleanAmount,
   CURRENCY_SYMBOLS,
-  formatShortDate,
   groupAmount,
   parseAmount,
-} from "@/lib/format";
+} from "@/components/format";
+import { toast } from "@/kit/toast";
 import { tripDays } from "@/lib/itinerary";
+import { formatShortDate as savedDate } from "@/lib/format";
 import { goingMembers } from "@/lib/schemas/itinerary";
 import { useTrips } from "@/stores/trips-context";
 import type { BrdrsOffering, Poll, Trip } from "@/types/trip";
@@ -39,9 +39,8 @@ export const PollOptionDialog = ({
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<ListPlus className="size-5" />}
     title="Add an option"
-    description={`To “${poll.question}”. Votes so far stay.`}
+    description={`For “${poll.question}”. The votes so far stay as they are.`}
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <OptionForm trip={trip} poll={poll} onDone={() => onOpenChange(false)} />
@@ -82,7 +81,7 @@ const OptionForm = ({
 
   const submit = async () => {
     // Date options are saved the way Start a poll writes them.
-    const label = dates ? (value ? formatShortDate(value) : "") : value.trim();
+    const label = dates ? (value ? savedDate(value) : "") : value.trim();
     const amount = price && !offering ? parseAmount(price) : undefined;
     const next: typeof errors = {};
     if (!label) next.label = dates ? "Choose a date" : "Write the option";
@@ -107,9 +106,11 @@ const OptionForm = ({
           pricePerPerson: amount,
           offering: offering ?? undefined,
         }),
-      "We couldn't add the option. Try again.",
+      "We couldn’t add the option. Try again.",
     );
-    if (done) onDone();
+    if (!done) return;
+    onDone();
+    toast("Option added");
   };
 
   return (
@@ -119,7 +120,7 @@ const OptionForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
       {places && (
@@ -134,9 +135,11 @@ const OptionForm = ({
         />
       )}
       <Field
-        label={dates ? "Date" : offering ? "Name it in the poll" : "Option"}
+        label={dates ? "Date" : offering ? "What to call it" : "Option"}
         hint={
-          places && !offering ? "Or type in a place not on BRDRS" : undefined
+          places && !offering
+            ? "Type in anywhere that isn’t on BRDRS"
+            : undefined
         }
         error={errors.label}
       >
@@ -155,7 +158,7 @@ const OptionForm = ({
             <input
               {...control}
               maxLength={MAX_LABEL}
-              placeholder={places ? "Nok by Alara" : "Your option"}
+              placeholder={places ? "The name of a place" : undefined}
               autoComplete="off"
               value={value}
               onChange={(e) => setValue(e.target.value)}
@@ -167,7 +170,7 @@ const OptionForm = ({
       {places && !offering && (
         <Field
           label="Price per person (optional)"
-          hint="If it wins, the plan takes this price"
+          hint="If it wins, the plan uses this price."
           error={errors.price}
         >
           {(control) => (
@@ -175,19 +178,19 @@ const OptionForm = ({
               {...control}
               prefix={CURRENCY_SYMBOLS[trip.currency]}
               inputMode="decimal"
-              placeholder="25,000"
+              placeholder="0"
               value={groupAmount(price)}
               onChange={(v) => setPrice(cleanAmount(v))}
             />
           )}
         </Field>
       )}
-      <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="o-foot">
+        <Button type="submit" isLoading={pending}>
+          Add the option
+        </Button>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          Add option
         </Button>
       </div>
     </form>

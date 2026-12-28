@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { ArrowRight } from "lucide-react";
 import type { z } from "zod";
 import { Chip, Field, inputClass } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
@@ -12,11 +11,13 @@ import { useCoverUpload } from "@/hooks/useCoverUpload";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   CURRENCY_SYMBOLS,
+  formatDateRange,
+  formatMoney,
   groupDigits,
   onlyDigits,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   tripDetailsSchema,
   tripDraftSchema,
@@ -25,10 +26,11 @@ import {
   type TripFormOutput,
   type TripFormValues,
 } from "@/lib/schemas/trip";
-import { cn } from "@/lib/utils";
+import { Lines } from "@/kit/kit";
 import type { TripInput } from "@/services/trips";
 import { CURRENCIES, type Currency } from "@/types/trip";
 import { CoverUpload, DestinationPicker } from "./TripFields";
+import { TripPhoto } from "./TripPhoto";
 import { TripStepper } from "./TripStepper";
 
 /** The fields on the first step; everything else is on the second. */
@@ -122,7 +124,7 @@ export const TripForm = ({
     await run(
       async () =>
         onSave({ ...rest, coverImageUrl: await cover.url(coverImage) }, kind),
-      kind === "draft" ? "We couldn't save the draft. Try again." : submitError,
+      kind === "draft" ? "We couldn’t save the draft. Try again." : submitError,
     );
     setSaving(null);
   };
@@ -138,7 +140,7 @@ export const TripForm = ({
           void save(check(tripFormSchema(currency)), "trip");
         }
       }}
-      className="flex flex-col gap-6"
+      className="k-page"
     >
       <PageHeader
         title={title}
@@ -151,7 +153,7 @@ export const TripForm = ({
             disabled={saving !== null}
             onClick={() => void save(check(tripDraftSchema), "draft")}
           >
-            Save draft
+            Save as a draft
           </Button>
         }
       />
@@ -159,256 +161,330 @@ export const TripForm = ({
       <TripStepper current={step} />
       <FormAlert message={error} />
 
-      {step === 1 ? (
-        <section aria-labelledby="trip-details-title" className={stepClass}>
-          <h2
-            ref={stepHeading}
-            id="trip-details-title"
-            tabIndex={-1}
-            className="font-semibold text-slate-900 focus:outline-none"
-          >
-            Trip details
-          </h2>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)] xl:gap-8">
+        <div className="grid min-w-0 gap-5">
+          {step === 1 ? (
+            <section aria-labelledby="trip-details-title" className={stepClass}>
+              <h2
+                ref={stepHeading}
+                id="trip-details-title"
+                tabIndex={-1}
+                className="text-[24px] font-bold focus:outline-none"
+              >
+                Tell us about the trip
+              </h2>
 
-          <Field label="Trip name" error={errors.name}>
-            {(control) => (
-              <input
-                {...control}
-                data-field="name"
-                value={values.name}
-                onChange={(e) => setValue("name", e.target.value)}
-                placeholder="e.g. Detty December Squad"
-                autoComplete="off"
-                className={inputClass}
+              <Field label="Trip name" error={errors.name}>
+                {(control) => (
+                  <input
+                    {...control}
+                    data-field="name"
+                    value={values.name}
+                    onChange={(e) => setValue("name", e.target.value)}
+                    placeholder="Detty December squad"
+                    autoComplete="off"
+                    className={inputClass}
+                  />
+                )}
+              </Field>
+
+              <DestinationPicker
+                value={values.destination}
+                error={errors.destination}
+                onChange={(city) => setValue("destination", city)}
               />
-            )}
-          </Field>
 
-          <DestinationPicker
-            value={values.destination}
-            error={errors.destination}
-            onChange={(city) => setValue("destination", city)}
-          />
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Start date" error={errors.startDate}>
-              {(control) => (
-                <input
-                  {...control}
-                  data-field="startDate"
-                  type="date"
-                  min={today}
-                  value={values.startDate}
-                  onChange={(e) => setValue("startDate", e.target.value)}
-                  className={inputClass}
-                />
-              )}
-            </Field>
-            <Field label="End date" error={errors.endDate}>
-              {(control) => (
-                <input
-                  {...control}
-                  data-field="endDate"
-                  type="date"
-                  min={values.startDate || today}
-                  value={values.endDate}
-                  onChange={(e) => setValue("endDate", e.target.value)}
-                  className={inputClass}
-                />
-              )}
-            </Field>
-          </div>
-
-          <CoverUpload
-            file={values.coverImage}
-            preview={cover.preview}
-            error={errors.coverImage}
-            onChange={cover.change}
-          />
-
-          <Field label="Note to travelers" error={errors.note}>
-            {(control) => (
-              <textarea
-                {...control}
-                data-field="note"
-                rows={3}
-                value={values.note}
-                onChange={(e) => setValue("note", e.target.value)}
-                placeholder="What's the plan? Where you're staying, highlights, what to bring."
-                className={cn(inputClass, "h-auto resize-y py-2.5")}
-              />
-            )}
-          </Field>
-        </section>
-      ) : (
-        <section aria-labelledby="budget-title" className={stepClass}>
-          <h2
-            ref={stepHeading}
-            id="budget-title"
-            tabIndex={-1}
-            className="font-semibold text-slate-900 focus:outline-none"
-          >
-            Budget & guardrails
-          </h2>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="Budget per person"
-              hint="Shown on the invite"
-              error={errors.budgetPerPerson}
-            >
-              {(control) => (
-                <AffixInput
-                  {...control}
-                  data-field="budgetPerPerson"
-                  prefix={symbol}
-                  inputMode="numeric"
-                  placeholder="200,000"
-                  value={groupDigits(values.budgetPerPerson)}
-                  onChange={(v) => setValue("budgetPerPerson", onlyDigits(v))}
-                />
-              )}
-            </Field>
-            <Field label="Max group size" error={errors.maxGroupSize}>
-              {(control) => (
-                <AffixInput
-                  {...control}
-                  data-field="maxGroupSize"
-                  suffix="people"
-                  inputMode="numeric"
-                  placeholder="12"
-                  value={values.maxGroupSize}
-                  onChange={(v) =>
-                    setValue("maxGroupSize", onlyDigits(v).slice(0, 3))
-                  }
-                />
-              )}
-            </Field>
-            <Field
-              label="RSVP deadline"
-              hint="The last day invitees can say if they're going"
-              error={errors.rsvpDeadline}
-            >
-              {(control) => (
-                <input
-                  {...control}
-                  data-field="rsvpDeadline"
-                  type="date"
-                  min={today}
-                  max={values.startDate || undefined}
-                  value={values.rsvpDeadline}
-                  onChange={(e) => setValue("rsvpDeadline", e.target.value)}
-                  className={inputClass}
-                />
-              )}
-            </Field>
-            <Field
-              label="Approval needed above"
-              hint="Bookings over this need you"
-              error={errors.approvalThreshold}
-            >
-              {(control) => (
-                <AffixInput
-                  {...control}
-                  data-field="approvalThreshold"
-                  prefix={symbol}
-                  inputMode="numeric"
-                  placeholder="50,000"
-                  value={groupDigits(values.approvalThreshold)}
-                  onChange={(v) => setValue("approvalThreshold", onlyDigits(v))}
-                />
-              )}
-            </Field>
-          </div>
-
-          <Field
-            group
-            label="Accepted currencies"
-            hint={`Members pay in their currency, the wallet converts to ${currency}`}
-            error={errors.currencies}
-          >
-            {() => (
-              <div className="flex flex-wrap gap-2">
-                {CURRENCIES.map((currency, index) => {
-                  const selected = values.currencies.includes(currency);
-                  return (
-                    <Chip
-                      key={currency}
-                      data-field={index === 0 ? "currencies" : undefined}
-                      selected={selected}
-                      onClick={() =>
-                        setValue(
-                          "currencies",
-                          selected
-                            ? values.currencies.filter((c) => c !== currency)
-                            : [...values.currencies, currency],
-                        )
-                      }
-                    >
-                      {currency}
-                    </Chip>
-                  );
-                })}
+              <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
+                <Field label="First day" error={errors.startDate}>
+                  {(control) => (
+                    <input
+                      {...control}
+                      data-field="startDate"
+                      type="date"
+                      min={today}
+                      value={values.startDate}
+                      onChange={(e) => setValue("startDate", e.target.value)}
+                      className={inputClass}
+                    />
+                  )}
+                </Field>
+                <Field label="Last day" error={errors.endDate}>
+                  {(control) => (
+                    <input
+                      {...control}
+                      data-field="endDate"
+                      type="date"
+                      min={values.startDate || today}
+                      value={values.endDate}
+                      onChange={(e) => setValue("endDate", e.target.value)}
+                      className={inputClass}
+                    />
+                  )}
+                </Field>
               </div>
+
+              <CoverUpload
+                file={values.coverImage}
+                preview={cover.preview}
+                error={errors.coverImage}
+                onChange={cover.change}
+              />
+
+              <Field label="A note for everyone (optional)" error={errors.note}>
+                {(control) => (
+                  <textarea
+                    {...control}
+                    data-field="note"
+                    rows={3}
+                    value={values.note}
+                    onChange={(e) => setValue("note", e.target.value)}
+                    placeholder="Where you’re staying, what to bring, what you can’t wait for."
+                    className={inputClass}
+                  />
+                )}
+              </Field>
+            </section>
+          ) : (
+            <section aria-labelledby="budget-title" className={stepClass}>
+              <h2
+                ref={stepHeading}
+                id="budget-title"
+                tabIndex={-1}
+                className="text-[24px] font-bold focus:outline-none"
+              >
+                Money and rules
+              </h2>
+
+              <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
+                <Field
+                  label="Each person pays"
+                  hint="People see this on the invite"
+                  error={errors.budgetPerPerson}
+                >
+                  {(control) => (
+                    <AffixInput
+                      {...control}
+                      data-field="budgetPerPerson"
+                      prefix={symbol}
+                      inputMode="numeric"
+                      placeholder="200,000"
+                      value={groupDigits(values.budgetPerPerson)}
+                      onChange={(v) =>
+                        setValue("budgetPerPerson", onlyDigits(v))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field label="Room for" error={errors.maxGroupSize}>
+                  {(control) => (
+                    <AffixInput
+                      {...control}
+                      data-field="maxGroupSize"
+                      suffix="people"
+                      inputMode="numeric"
+                      placeholder="12"
+                      value={values.maxGroupSize}
+                      onChange={(v) =>
+                        setValue("maxGroupSize", onlyDigits(v).slice(0, 3))
+                      }
+                    />
+                  )}
+                </Field>
+                <Field
+                  label="Answers in by"
+                  hint="The last day people can say if they’re going"
+                  error={errors.rsvpDeadline}
+                >
+                  {(control) => (
+                    <input
+                      {...control}
+                      data-field="rsvpDeadline"
+                      type="date"
+                      min={today}
+                      max={values.startDate || undefined}
+                      value={values.rsvpDeadline}
+                      onChange={(e) => setValue("rsvpDeadline", e.target.value)}
+                      className={inputClass}
+                    />
+                  )}
+                </Field>
+                <Field
+                  label="Ask me above"
+                  hint="Bookings over this wait for you"
+                  error={errors.approvalThreshold}
+                >
+                  {(control) => (
+                    <AffixInput
+                      {...control}
+                      data-field="approvalThreshold"
+                      prefix={symbol}
+                      inputMode="numeric"
+                      placeholder="50,000"
+                      value={groupDigits(values.approvalThreshold)}
+                      onChange={(v) =>
+                        setValue("approvalThreshold", onlyDigits(v))
+                      }
+                    />
+                  )}
+                </Field>
+              </div>
+
+              <Field
+                group
+                label="What can people pay in?"
+                hint={`The wallet turns it into ${currency}.`}
+                error={errors.currencies}
+              >
+                {() => (
+                  <div className="flex flex-wrap gap-2">
+                    {CURRENCIES.map((currency, index) => {
+                      const selected = values.currencies.includes(currency);
+                      return (
+                        <Chip
+                          key={currency}
+                          data-field={index === 0 ? "currencies" : undefined}
+                          selected={selected}
+                          onClick={() =>
+                            setValue(
+                              "currencies",
+                              selected
+                                ? values.currencies.filter(
+                                    (c) => c !== currency,
+                                  )
+                                : [...values.currencies, currency],
+                            )
+                          }
+                        >
+                          {currency}
+                        </Chip>
+                      );
+                    })}
+                  </div>
+                )}
+              </Field>
+
+              <div className="flex flex-col gap-6">
+                <ToggleRow
+                  label="Check people before they join"
+                  description="Anyone with the link asks first, and you say yes or no"
+                  checked={values.approveJoinRequests}
+                  onChange={(v) => setValue("approveJoinRequests", v)}
+                />
+                <ToggleRow
+                  label="Co-organisers can change the money settings"
+                  description="When it’s off, only you can"
+                  checked={values.coOrganizersEditMoney}
+                  onChange={(v) => setValue("coOrganizersEditMoney", v)}
+                />
+                <ToggleRow
+                  label="Trusted contacts"
+                  description="People on the trip are each other’s safety contacts until it ends"
+                  checked={values.trustedContacts}
+                  onChange={(v) => setValue("trustedContacts", v)}
+                />
+              </div>
+            </section>
+          )}
+
+          <div className="k-acts">
+            {step === 1 ? (
+              <>
+                <Button type="submit">Carry on</Button>
+                <Button type="button" variant="ghost" onClick={onCancel}>
+                  Cancel
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  type="submit"
+                  isLoading={saving === "trip"}
+                  disabled={saving !== null}
+                >
+                  {submitLabel}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={saving !== null}
+                  onClick={() => goTo(1)}
+                >
+                  Back
+                </Button>
+              </>
             )}
-          </Field>
-
-          <div className="flex flex-col gap-4 border-t border-slate-200 pt-4">
-            <ToggleRow
-              label="Approve join requests"
-              description="People with the link ask to join, you approve"
-              checked={values.approveJoinRequests}
-              onChange={(v) => setValue("approveJoinRequests", v)}
-            />
-            <ToggleRow
-              label="Allow co-organizers to edit money settings"
-              description="Otherwise only you can change the wallet"
-              checked={values.coOrganizersEditMoney}
-              onChange={(v) => setValue("coOrganizersEditMoney", v)}
-            />
-            <ToggleRow
-              label="Trusted contacts for the trip"
-              description="Members become each other's safety contacts until the trip ends"
-              checked={values.trustedContacts}
-              onChange={(v) => setValue("trustedContacts", v)}
-            />
           </div>
-        </section>
-      )}
-
-      <div className="flex w-full max-w-3xl flex-wrap justify-end gap-3">
-        {step === 1 ? (
-          <>
-            <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button type="submit">
-              Next <ArrowRight aria-hidden className="size-4" />
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving !== null}
-              onClick={() => goTo(1)}
-            >
-              Back
-            </Button>
-            <Button
-              type="submit"
-              isLoading={saving === "trip"}
-              disabled={saving !== null}
-            >
-              {submitLabel}
-            </Button>
-          </>
-        )}
+        </div>
+        <InvitePreview
+          values={values}
+          cover={cover.preview}
+          currency={currency}
+        />
       </div>
     </form>
   );
 };
 
-const stepClass =
-  "flex w-full max-w-3xl flex-col gap-4 rounded-xl border border-slate-200 p-4 sm:p-5";
+const stepClass = "k-card flex min-w-0 flex-col gap-6";
+
+/** What the invite will say, filled in as the form is. */
+const InvitePreview = ({
+  values,
+  cover,
+  currency,
+}: {
+  values: TripFormValues;
+  cover: string | null;
+  currency: Currency;
+}) => {
+  const budget = Number(values.budgetPerPerson);
+  const dates =
+    values.startDate && values.endDate >= values.startDate
+      ? formatDateRange(values.startDate, values.endDate)
+      : null;
+  return (
+    <aside
+      aria-label="What people will see"
+      className="k-card flush sticky top-5 overflow-hidden max-lg:hidden"
+    >
+      <div className="relative isolate flex aspect-4/3 flex-col justify-end p-6 text-white">
+        <TripPhoto
+          trip={{ coverImageUrl: cover ?? undefined }}
+          className="absolute inset-0 -z-10 size-full"
+        />
+        <span
+          aria-hidden
+          className="absolute inset-0 -z-10 bg-linear-to-t from-black/80 via-black/20 to-transparent"
+        />
+        <p className="font-display text-[30px] leading-[1.02] font-extrabold tracking-[-0.045em] text-balance wrap-anywhere">
+          {values.name.trim() || "Your trip’s name"}
+        </p>
+      </div>
+      <div className="grid gap-4 p-6">
+        <p className="text-(--soft)">
+          {values.destination
+            ? `You’re invited to a trip to ${values.destination}.`
+            : "This is what people will see when you invite them."}
+        </p>
+        <Lines
+          rows={[
+            { label: "When", value: dates ?? "Pick your dates" },
+            ...(budget > 0
+              ? [
+                  {
+                    label: "Each person pays",
+                    value: formatMoney(budget, currency),
+                  },
+                ]
+              : []),
+          ]}
+        />
+        {values.note.trim() && (
+          <p className="line-clamp-5 text-[15px] whitespace-pre-line text-(--soft)">
+            {values.note}
+          </p>
+        )}
+      </div>
+    </aside>
+  );
+};

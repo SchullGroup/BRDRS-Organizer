@@ -1,13 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Wallet } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Empty, Lines, Notice } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field } from "@/components/form/Field";
+import { SaveBar } from "@/components/SaveBar";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { SectionCard } from "@/components/ui/SectionCard";
-import { StatGroup, type Stat } from "@/components/ui/StatGroup";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useAction } from "@/hooks/useAction";
 import { useZodForm, type FieldErrors } from "@/hooks/useZodForm";
 import {
@@ -17,7 +19,7 @@ import {
   groupDigits,
   onlyDigits,
   plural,
-} from "@/lib/format";
+} from "@/components/format";
 import {
   NO_PIN_MESSAGE,
   walletSchema,
@@ -53,91 +55,27 @@ import { WalletSetupDialog } from "./wallet/WalletSetupDialog";
 /** Why the wallet's plan can't be changed, or null when it can. */
 function lockedReason(trip: Trip) {
   if (!["draft", "collecting"].includes(trip.status)) {
-    return `This trip is ${trip.status}, so its wallet can't be changed.`;
+    return `This trip is ${trip.status}, so its wallet can’t be changed.`;
   }
   if (!canChangeMoney(trip)) {
-    return "Only the organizer can change the group wallet.";
+    return "Only the organiser can change the group wallet.";
   }
   return null;
 }
 
-/** Stats from the saved trip, not the draft. */
-function walletStats(trip: Trip): Stat[] {
-  const stats = tripStats(trip);
-  const money = (amount: number) => formatMoney(amount, trip.currency);
-  const splits = trip.splits.filter((s) => s.fromWallet).length;
-  const spentOn = [
-    trip.walletBookings ? plural(trip.walletBookings, "booking") : null,
-    splits ? plural(splits, "split") : null,
-  ].filter(Boolean);
-  return [
-    {
-      label: "Collected",
-      value: money(stats.collected),
-      hint: trip.wallet ? `${stats.collectedPercent}% of target` : "—",
-    },
-    {
-      label: "Target",
-      value: trip.wallet ? money(stats.target) : "Not set",
-      // The backend's target leaves out people who declined or are excused.
-      hint: trip.wallet
-        ? plural(
-            trip.members.filter((m) => !m.exempt && m.rsvp !== "declined")
-              .length,
-            "person",
-            "people",
-          )
-        : "—",
-    },
-    {
-      label: "Spent",
-      value: money(trip.walletSpent),
-      hint: spentOn.join(", ") || "Nothing yet",
-    },
-    {
-      label: "Available",
-      value: money(trip.walletBalance),
-      hint: trip.walletFrozen
-        ? "Frozen"
-        : trip.walletBalance > 0
-          ? "Ready to spend"
-          : "Nothing to spend",
-      hintTone: trip.walletFrozen
-        ? "danger"
-        : trip.walletBalance > 0
-          ? "positive"
-          : "muted",
-    },
-  ];
-}
-
 const FrozenNotice = ({ trip }: { trip: Trip }) =>
   trip.walletFrozen ? (
-    <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
-      This wallet is frozen while BRDRS support reviews it. No money can go in
-      or out until they're done.
-    </p>
+    <Notice tone="warn" title="This wallet is frozen">
+      BRDRS support is looking into something. No money can go in or out until
+      they’re done.
+    </Notice>
   ) : null;
 
 export const WalletPage = () => {
   const trip = useTripOutlet();
   const [start, setStart] = useState<SetupStart | null>(null);
-  const [saved, setSaved] = useState<{ text: string; count: number }>({
-    text: "",
-    count: 0,
-  });
-
-  useEffect(() => {
-    if (!saved.text) return;
-    const timer = setTimeout(
-      () => setSaved((current) => ({ ...current, text: "" })),
-      3000,
-    );
-    return () => clearTimeout(timer);
-  }, [saved]);
-
-  const noteSaved = (text: string) =>
-    setSaved(({ count }) => ({ text, count: count + 1 }));
+  /** Goes up with each save. */
+  const [saves, setSaves] = useState(0);
 
   if (!trip.wallet) {
     return (
@@ -149,7 +87,8 @@ export const WalletPage = () => {
           onClose={() => setStart(null)}
           onDone={() => {
             setStart(null);
-            noteSaved("Wallet set up");
+            setSaves((n) => n + 1);
+            toast("The group wallet is ready");
           }}
         />
       </>
@@ -158,29 +97,87 @@ export const WalletPage = () => {
   return (
     <WalletForm
       // A new form after each save, filled in from what was saved.
-      key={`${trip.id}-${saved.count}`}
+      key={`${trip.id}-${saves}`}
       trip={trip}
-      notice={saved.text}
-      onSaved={noteSaved}
+      onSaved={() => {
+        setSaves((n) => n + 1);
+        toast("Changes saved");
+      }}
     />
   );
 };
 
+/** What's in the wallet now, and how it got there. From the saved trip, not the draft. */
+const Balance = ({ trip }: { trip: Trip }) => {
+  const stats = tripStats(trip);
+  const money = (amount: number) => formatMoney(amount, trip.currency);
+  const into = trip.walletBalance + trip.walletSpent + trip.walletRefunded;
+  /** From people who've since said no. The target doesn't count it. */
+  const extra = Math.round((into - stats.collected) * 100) / 100;
+  const splits = trip.splits.filter((s) => s.fromWallet).length;
+  const spentOn = [
+    trip.walletBookings ? plural(trip.walletBookings, "booking") : null,
+    splits ? plural(splits, "split") : null,
+  ].filter(Boolean);
+  return (
+    <section
+      aria-label="Balance"
+      className="k-card grid gap-x-12 gap-y-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center"
+    >
+      <div>
+        <p className="text-(--soft)">In the wallet now</p>
+        <p className="mt-1 font-display text-[clamp(48px,6.4vw,84px)] leading-none font-extrabold tracking-[-0.055em] tabular-nums">
+          {money(trip.walletBalance)}
+        </p>
+        {trip.wallet && (
+          <div className="mt-6 max-w-105">
+            <ProgressBar
+              value={stats.target ? stats.collected / stats.target : 0}
+              label="Paid in towards the target"
+            />
+            <p className="mt-2.5 text-[15px] text-(--soft)">
+              People coming have paid {money(stats.collected)} of{" "}
+              {money(stats.target)}
+            </p>
+          </div>
+        )}
+      </div>
+      <Lines
+        rows={[
+          {
+            label:
+              extra > 0
+                ? `Paid in, with ${money(extra)} from people not coming`
+                : "Paid in",
+            value: money(into),
+          },
+          {
+            label: spentOn.length
+              ? `Spent on ${spentOn.join(" and ")}`
+              : "Spent",
+            value: trip.walletSpent ? `−${money(trip.walletSpent)}` : money(0),
+          },
+          ...(trip.walletRefunded
+            ? [
+                {
+                  label: "Sent back to people",
+                  value: `−${money(trip.walletRefunded)}`,
+                },
+              ]
+            : []),
+        ]}
+        total={{ label: "Left to spend", value: money(trip.walletBalance) }}
+      />
+    </section>
+  );
+};
+
 /** Changes to a wallet that's already set up. */
-const WalletForm = ({
-  trip,
-  notice,
-  onSaved,
-}: {
-  trip: Trip;
-  /** Says the last save worked. */
-  notice: string;
-  onSaved: (notice: string) => void;
-}) => {
+const WalletForm = ({ trip, onSaved }: { trip: Trip; onSaved: () => void }) => {
   const { saveWallet, updateWallet } = useTrips();
   const { pending, error, run } = useAction();
   const pausing = useAction();
-  const [pauseNotice, setPauseNotice] = useState("");
+  const [spending, setSpending] = useState(false);
   const latest = initialValues(trip);
   const [base, setBase] = useState(latest);
   const { values, errors, setValue, setValues, validate } =
@@ -200,14 +197,11 @@ const WalletForm = ({
 
   /** Saves straight away, leaving any edits on the page unsaved. */
   const togglePause = async () => {
-    setPauseNotice("");
     const done = await pausing.run(
       () => updateWallet(trip, { autoChargePaused: !paused }),
-      `We couldn't ${paused ? "resume" : "pause"} auto-charge. Try again.`,
+      `We couldn’t ${paused ? "resume" : "pause"} auto-charge. Try again.`,
     );
-    if (done) {
-      setPauseNotice(paused ? "Auto-charge resumed" : "Auto-charge paused");
-    }
+    if (done) toast(paused ? "Auto-charge is back on" : "Auto-charge paused");
   };
 
   const submit = async () => {
@@ -215,83 +209,98 @@ const WalletForm = ({
     if (!data) return;
     const done = await run(
       () => saveWallet(trip, data),
-      "We couldn't save every change. Check them and try again.",
+      "We couldn’t save every change. Check them and try again.",
     );
-    if (done) onSaved("Changes saved");
+    if (done) onSaved();
   };
 
+  const cantSpend = spendBlocked(trip);
+
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
         title="Group wallet"
-        description="Contribution amounts, deadlines and who pays in"
+        description="One pot for the whole trip. Everyone pays in, and you book from it."
         actions={
           <>
-            <span
-              role="status"
-              className={
-                notice || pauseNotice ? "text-sm text-green-700" : "sr-only"
-              }
-            >
-              {notice || pauseNotice}
-            </span>
+            <Button disabled={!!cantSpend} onClick={() => setSpending(true)}>
+              Record a spend
+            </Button>
             {canPause && (
               <Button
-                type="button"
                 variant="outline"
                 isLoading={pausing.pending}
                 onClick={() => void togglePause()}
               >
-                {paused ? "Resume auto-charge" : "Pause auto-charge"}
+                {paused ? "Turn auto-charge back on" : "Pause auto-charge"}
               </Button>
             )}
-            <Button
-              type="submit"
-              form="wallet-form"
-              disabled={!dirty || !!locked}
-              isLoading={pending}
-            >
-              Save changes
-            </Button>
           </>
         }
       />
+      <SpendDialog trip={trip} open={spending} onOpenChange={setSpending} />
 
       <FrozenNotice trip={trip} />
       {paused && trip.wallet?.autoCharge && (
-        <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
-          Auto-charge is paused. Nobody is charged on due dates until it's
-          resumed, and who turned it on stays as it is.
-        </p>
+        <Notice tone="warn" title="Auto-charge is paused">
+          Nobody is charged when a payment is due until you turn it back on.
+          Everyone’s own choice stays as it is.
+        </Notice>
       )}
       <FormAlert message={pausing.error} />
+
+      <Balance trip={trip} />
+
       {locked && (
-        <p className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600">
-          {locked}
-        </p>
+        <Notice title="You can look, but not change anything">{locked}</Notice>
       )}
       <FormAlert message={error} />
 
-      <StatGroup stats={walletStats(trip)} />
-
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <form
-          id="wallet-form"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <fieldset disabled={!!locked || pending} className="min-w-0">
-            <ContributionsCard
-              trip={trip}
-              values={values}
-              errors={errors}
-              setValue={setValue}
-            />
-          </fieldset>
-        </form>
+        <div className="grid grid-cols-1 gap-5">
+          <form
+            id="wallet-form"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <fieldset disabled={!!locked || pending} className="min-w-0">
+              <ContributionsCard
+                trip={trip}
+                values={values}
+                errors={errors}
+                setValue={setValue}
+              />
+            </fieldset>
+          </form>
+          <SpendingRules
+            trip={trip}
+            limitField={
+              trip.myRole === "organizer" ? (
+                <Field
+                  label="Co-organisers can spend up to"
+                  hint="In one go, from the wallet. Leave it empty for no limit."
+                  error={errors.spendLimit}
+                >
+                  {(control) => (
+                    <AffixInput
+                      {...control}
+                      data-field="spendLimit"
+                      prefix={CURRENCY_SYMBOLS[trip.currency]}
+                      inputMode="numeric"
+                      placeholder="No limit"
+                      disabled={!!locked || pending}
+                      value={groupDigits(values.spendLimit)}
+                      onChange={(v) => setValue("spendLimit", onlyDigits(v))}
+                    />
+                  )}
+                </Field>
+              ) : undefined
+            }
+          />
+        </div>
 
         <div className="flex flex-col gap-5">
           <YourShareCard trip={trip} />
@@ -302,35 +311,17 @@ const WalletForm = ({
             disabled={!!locked || pending}
             onChange={(ids) => setValue("required", ids)}
           />
-          {trip.wallet && (
-            <SpendingRules
-              trip={trip}
-              limitField={
-                trip.myRole === "organizer" ? (
-                  <Field
-                    label="Co-organizers can spend up to"
-                    hint="At once, from the wallet. Leave empty for no limit. Saved with your other changes."
-                    error={errors.spendLimit}
-                  >
-                    {(control) => (
-                      <AffixInput
-                        {...control}
-                        data-field="spendLimit"
-                        prefix={CURRENCY_SYMBOLS[trip.currency]}
-                        inputMode="numeric"
-                        placeholder="No limit"
-                        disabled={!!locked || pending}
-                        value={groupDigits(values.spendLimit)}
-                        onChange={(v) => setValue("spendLimit", onlyDigits(v))}
-                      />
-                    )}
-                  </Field>
-                ) : undefined
-              }
-            />
-          )}
         </div>
       </div>
+
+      <SaveBar
+        show={dirty && !locked}
+        form="wallet-form"
+        pending={pending}
+        onUndo={() => setValues(latest)}
+      >
+        You’ve changed how people pay
+      </SaveBar>
     </div>
   );
 };
@@ -341,8 +332,8 @@ const ContributionsCard = (props: {
   errors: FieldErrors<WalletFormValues>;
   setValue: SetValue;
 }) => (
-  <SectionCard title="Contributions">
-    <div className="flex flex-col gap-5">
+  <SectionCard title="How everyone pays">
+    <div className="flex flex-col gap-7">
       <AmountFields {...props} />
       <ScheduleFields {...props} />
     </div>
@@ -357,42 +348,28 @@ const WhoPaysCard = (props: {
   onChange: (ids: string[]) => void;
 }) => (
   <SectionCard
-    title="Who must pay in"
-    action={
-      <span className="text-sm text-slate-500">
-        {props.required.length} required
-      </span>
-    }
+    title={`${plural(props.required.length, "person", "people")} paying in`}
+    note="Turn someone off and we won’t ask them for a share. They can still chip in."
   >
     <WhoPaysList {...props} />
-    <p className="mt-4 text-xs text-slate-500">
-      People who aren't required can still chip in. Their share isn't chased.
-    </p>
   </SectionCard>
-);
-
-/** Says what was just done, until something else is. */
-const Notice = ({ text }: { text: string }) => (
-  <p role="status" className={text ? "mt-3 text-sm text-green-700" : "sr-only"}>
-    {text}
-  </p>
 );
 
 /** Why you can't pay in right now, or null when you can. */
 function payInBlocked(trip: Trip, you: Member, user: AuthUser | null) {
-  if (you.rsvp === "declined") return "You've said you're not going.";
+  if (you.rsvp === "declined") return "You’ve said you’re not going.";
   if (!memberOwes(trip, you)) {
     return you.rsvp === "going" && !you.exempt
       ? null
-      : "You don't have a share to pay.";
+      : "You don’t have a share to pay.";
   }
   if (trip.walletFrozen)
-    return "The wallet is frozen, so it can't take payments.";
+    return "The wallet is frozen, so it can’t take payments.";
   if (trip.status === "draft") {
-    return "Payments open once the trip is published.";
+    return "You can pay once the trip is published.";
   }
   if (trip.status !== "collecting") {
-    return `This trip is ${trip.status}, so it isn't taking payments.`;
+    return `This trip is ${trip.status}, so it isn’t taking payments.`;
   }
   if (user?.hasTransactionPin === false) return NO_PIN_MESSAGE;
   return null;
@@ -402,7 +379,6 @@ function payInBlocked(trip: Trip, you: Member, user: AuthUser | null) {
 const YourShareCard = ({ trip }: { trip: Trip }) => {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [notice, setNotice] = useState("");
   const you = trip.members.find((m) => m.isYou);
   if (!you) return null;
 
@@ -411,59 +387,36 @@ const YourShareCard = ({ trip }: { trip: Trip }) => {
   const overdue = memberOverdue(trip, you);
   const blocked = payInBlocked(trip, you, user);
   const paidUp = !owes && !blocked;
-  const rows = [
-    { label: "Your share", value: money(memberShare(trip, you)) },
-    { label: "Paid in", value: money(you.paid) },
-    {
-      label: overdue ? "Left to pay · overdue" : "Left to pay",
-      value: money(owes),
-      danger: overdue > 0,
-    },
-  ];
 
   return (
     <SectionCard
       title="Your share"
-      action={
-        paidUp ? (
-          <Badge tone="success">Paid in full</Badge>
-        ) : (
-          <Button
-            size="sm"
-            disabled={!!blocked}
-            onClick={() => {
-              setNotice("");
-              setOpen(true);
-            }}
-          >
+      action={paidUp && <Badge tone="success">All paid</Badge>}
+    >
+      <Lines
+        rows={[
+          { label: "Your share", value: money(memberShare(trip, you)) },
+          { label: "You’ve paid", value: money(you.paid) },
+        ]}
+        total={
+          owes
+            ? {
+                label: overdue ? "Left to pay, and it’s late" : "Left to pay",
+                value: money(owes),
+              }
+            : undefined
+        }
+      />
+      {blocked ? (
+        <p className="o-hint mt-4">{blocked}</p>
+      ) : (
+        !paidUp && (
+          <Button className="mt-6 w-full" onClick={() => setOpen(true)}>
             Pay in
           </Button>
         )
-      }
-    >
-      <dl className="flex flex-col gap-2.5 text-sm">
-        {rows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-3">
-            <dt className={row.danger ? "text-red-600" : "text-slate-500"}>
-              {row.label}
-            </dt>
-            <dd className="text-right tabular-nums text-slate-900">
-              {row.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {blocked && (
-        <p className="mt-3 text-xs text-pretty text-slate-500">{blocked}</p>
       )}
-      <Notice text={notice} />
-      <PayInDialog
-        trip={trip}
-        you={you}
-        open={open}
-        onOpenChange={setOpen}
-        onPaid={setNotice}
-      />
+      <PayInDialog trip={trip} you={you} open={open} onOpenChange={setOpen} />
     </SectionCard>
   );
 };
@@ -474,7 +427,7 @@ function spendBlocked(trip: Trip) {
   if (trip.status === "settled" || trip.status === "cancelled") {
     return `This trip is ${trip.status}`;
   }
-  if (trip.walletBalance <= 0) return "There's nothing in the wallet yet";
+  if (trip.walletBalance <= 0) return "There’s nothing in the wallet yet";
   return null;
 }
 
@@ -486,16 +439,14 @@ const SpendingRules = ({
   /** The organizer's field for the co-organizer limit. */
   limitField?: ReactNode;
 }) => {
-  const [open, setOpen] = useState(false);
-  const [notice, setNotice] = useState("");
   const blocked = spendBlocked(trip);
   const limit = trip.wallet?.coOrganizerSpendLimit ?? null;
   const rows = [
     {
       label:
         trip.myRole === "organizer"
-          ? "You approve bookings above"
-          : "The organizer approves bookings above",
+          ? "You say yes to bookings over"
+          : "The organiser says yes to bookings over",
       value:
         trip.approvalThreshold === null
           ? "Not set"
@@ -507,7 +458,7 @@ const SpendingRules = ({
       ? []
       : [
           {
-            label: "Co-organizers can spend up to",
+            label: "Co-organisers can spend up to",
             value:
               limit === null
                 ? "No limit"
@@ -519,62 +470,30 @@ const SpendingRules = ({
     { label: "Currencies accepted", value: trip.currencies.join(", ") },
   ];
   return (
-    <SectionCard
-      title="Spending rules"
-      action={
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!!blocked}
-          title={blocked ?? undefined}
-          onClick={() => {
-            setNotice("");
-            setOpen(true);
-          }}
-        >
-          Record a spend
-        </Button>
-      }
-    >
-      <dl className="flex flex-col gap-2.5 text-sm">
-        {rows.map((row) => (
-          <div key={row.label} className="flex justify-between gap-3">
-            <dt className="text-slate-500">{row.label}</dt>
-            <dd className="text-right tabular-nums text-slate-900">
-              {row.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {limitField && <div className="mt-4">{limitField}</div>}
+    <SectionCard title="Spending rules">
+      <Lines rows={rows} />
+      {limitField && <div className="mt-6">{limitField}</div>}
       {blocked && (
-        <p className="mt-3 text-xs text-slate-500">
+        <p className="o-hint mt-4">
           {blocked}, so nothing can be spent from it.
         </p>
       )}
-      <Notice text={notice} />
-      <SpendDialog
-        trip={trip}
-        open={open}
-        onOpenChange={setOpen}
-        onRecorded={setNotice}
-      />
     </SectionCard>
   );
 };
 
-const infoCards = (trip: Trip) => [
+const reasons = (trip: Trip) => [
   {
-    title: "One shared pot",
-    text: "Everyone pays into the trip wallet. You book from it, so nobody fronts money.",
+    title: "Nobody has to front the money",
+    text: "Everyone pays into one pot and you book from it.",
   },
   {
-    title: "Pay on a schedule",
-    text: "Split the share into a deposit and installments, each with its own due date.",
+    title: "It can be paid in parts",
+    text: "Split the share into a deposit and the rest, each with its own date.",
   },
   {
-    title: "Any currency",
-    text: `Members pay from their wallet in any currency you accept. It converts to ${trip.currency} instantly.`,
+    title: "People can pay in their own currency",
+    text: `It’s turned into ${trip.currency} for you.`,
   },
 ];
 
@@ -589,55 +508,53 @@ const WalletEmpty = ({
   const tooLate = !!trip.startDate && daysUntil(trip.startDate) <= 0;
   const blocked = !!locked || tooLate;
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
         title="Group wallet"
-        description="Pool money for bookings and shared costs"
+        description="One pot for the whole trip. Everyone pays in, and you book from it."
       />
       <FrozenNotice trip={trip} />
-      <StatGroup stats={walletStats(trip)} />
 
-      <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-16 text-center sm:py-20">
-        <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-          <Wallet className="size-5" />
-        </span>
-        <h2 className="mt-4 font-semibold text-slate-900">
-          Set up the wallet for {trip.name}
-        </h2>
-        <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
-          {locked ??
-            (tooLate
-              ? "This trip has already started, so there's no time left for a payment schedule."
-              : "Choose how much each person pays and when. Members pay from their BRDRS Wallet, in their own currency.")}
-        </p>
-        <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Button disabled={blocked} onClick={() => onStart("blank")}>
-            Set up wallet
-          </Button>
-          {trip.budgetPerPerson > 0 && (
-            <Button
-              variant="outline"
-              disabled={blocked}
-              onClick={() => onStart("budget")}
-            >
-              Start from the budget:{" "}
-              {formatMoney(trip.budgetPerPerson, trip.currency)} each
-            </Button>
-          )}
-        </div>
-      </section>
-
-      <ul className="grid gap-5 md:grid-cols-3">
-        {infoCards(trip).map((card) => (
-          <li
-            key={card.title}
-            className="rounded-xl border border-slate-200 p-5"
+      <div className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <section className="k-card">
+          <Empty
+            mood={blocked ? "asleep" : "travel"}
+            title={
+              blocked ? "There’s no wallet on this trip" : "Set up the wallet"
+            }
+            actions={
+              !blocked && (
+                <>
+                  <Button onClick={() => onStart("blank")}>Set it up</Button>
+                  {trip.budgetPerPerson > 0 && (
+                    <Button variant="outline" onClick={() => onStart("budget")}>
+                      Start from{" "}
+                      {formatMoney(trip.budgetPerPerson, trip.currency)} each
+                    </Button>
+                  )}
+                </>
+              )
+            }
           >
-            <h3 className="font-semibold text-slate-900">{card.title}</h3>
-            <p className="mt-1.5 text-sm text-slate-500">{card.text}</p>
-          </li>
-        ))}
-      </ul>
+            {locked ??
+              (tooLate
+                ? "The trip has already started, so there’s no time left to collect in parts."
+                : "Choose how much each person pays and when.")}
+          </Empty>
+        </section>
+        <SectionCard title="Why use one?">
+          <ul className="o-list -my-4">
+            {reasons(trip).map((reason) => (
+              <li key={reason.title} className="py-5">
+                <b className="block font-semibold">{reason.title}</b>
+                <span className="mt-0.5 block text-[15px] text-(--soft)">
+                  {reason.text}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+      </div>
     </div>
   );
 };

@@ -4,14 +4,15 @@ import {
   parseISODate,
   startOfToday,
   toISODate,
-} from "@/lib/format";
+} from "@/components/format";
 import type { InstallmentDraft, WalletFormValues } from "@/lib/schemas/money";
-import { memberOverdue, memberOwes } from "@/lib/trip-stats";
+import { memberOwes } from "@/lib/trip-stats";
 import type { Member, Trip } from "@/types/trip";
+import { isLate } from "../late";
 
 export const MODES = [
   { value: "same", label: "Same for everyone" },
-  { value: "custom", label: "Custom per person" },
+  { value: "custom", label: "Different for each" },
 ] as const;
 
 export type SetupStart = "blank" | "budget";
@@ -55,7 +56,7 @@ export function suggestedSchedule(
     },
     {
       id: newRowId(),
-      label: "Final payment",
+      label: "The rest",
       amount: String(Math.round((perPerson - half) * 100) / 100),
       dueDate: toISODate(final),
     },
@@ -135,29 +136,31 @@ export function sameValues(a: WalletFormValues, b: WalletFormValues) {
 
 export const amountOf = (value: string) => parseAmount(value) || 0;
 
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+
 export function paySubtitle(trip: Trip, member: Member, required: boolean) {
   const role =
     member.role === "organizer"
-      ? "Organizer"
+      ? "Organiser"
       : member.role === "co-organizer"
-        ? "Co-organizer"
+        ? "Co-organiser"
         : null;
   if (member.rsvp !== "going") {
     if (member.rsvp === "pending" && !member.lastActiveAt) {
-      return { text: "Hasn't joined" };
+      return { text: "Hasn’t joined" };
     }
-    if (member.rsvp === "declined") return { text: "Not going" };
-    return { text: `RSVP: ${member.rsvp}` };
+    if (member.rsvp === "declined") return { text: "Not coming" };
+    return { text: member.rsvp === "maybe" ? "Might come" : "Hasn’t answered" };
   }
   if (!required) {
-    return { text: [role, "not required to pay"].filter(Boolean).join(" · ") };
+    return { text: capital([role, "not paying"].filter(Boolean).join(", ")) };
   }
+  // Nobody owes anything until the wallet is set up.
+  if (!trip.wallet) return { text: role ?? "Going" };
   const left = memberOwes(trip, member);
-  const status = left
-    ? `${formatMoney(left, trip.currency)} left`
-    : "paid in full";
+  const status = left ? `${formatMoney(left, trip.currency)} left` : "all paid";
   return {
-    text: [role, status].filter(Boolean).join(" · "),
-    overdue: memberOverdue(trip, member) > 0,
+    text: capital([role, status].filter(Boolean).join(", ")),
+    overdue: isLate(trip, member),
   };
 }

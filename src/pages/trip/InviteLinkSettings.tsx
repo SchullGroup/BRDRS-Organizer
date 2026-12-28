@@ -6,8 +6,13 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
-import { formatWeekdayDate, startOfToday, toISODate } from "@/lib/format";
+import {
+  formatWeekdayDate,
+  startOfToday,
+  toISODate,
+} from "@/components/format";
 import { cn } from "@/lib/utils";
+import { toast } from "@/kit/toast";
 import { useTrips } from "@/stores/trips-context";
 import type { InviteExpiry, Trip } from "@/types/trip";
 
@@ -59,8 +64,8 @@ export const InviteLinkSettings = ({
     }
     await run(
       () => setInviteExpiry(trip.id, draft),
-      "We couldn't change when the link stops working. Try again.",
-    );
+      "We couldn’t change when the link stops working. Try again.",
+    ).then((saved) => saved && toast("Link settings saved"));
   };
 
   return (
@@ -126,7 +131,7 @@ export const InviteLinkSettings = ({
           onClick={() => setResetting(true)}
           className="mr-auto"
         >
-          <RefreshCw aria-hidden className="size-3.5" />
+          <RefreshCw aria-hidden />
           Reset link
         </Button>
         {changed && (
@@ -159,11 +164,14 @@ export const InviteLinkSettings = ({
         open={resetting}
         onOpenChange={setResetting}
         title="Reset the invite link?"
-        description="The current link stops working straight away, and opens are counted from 0. Anyone who hasn't joined yet needs the new one."
+        description="The old link stops working straight away, so anyone who hasn’t joined yet needs the new one."
         confirmLabel="Reset link"
         cancelLabel="Keep it"
-        onConfirm={() => resetInviteLink(trip.id)}
-        errorMessage="We couldn't reset the link. Try again."
+        onConfirm={async () => {
+          await resetInviteLink(trip.id);
+          toast("Your new invite link is ready");
+        }}
+        errorMessage="We couldn’t reset the link. Try again."
       />
     </div>
   );

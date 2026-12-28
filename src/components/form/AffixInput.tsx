@@ -25,7 +25,7 @@ export const AffixInput = ({
     {prefix && (
       <span
         aria-hidden
-        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] text-slate-900"
+        className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-(--soft)"
       >
         {prefix}
       </span>
@@ -33,12 +33,17 @@ export const AffixInput = ({
     <input
       {...props}
       onChange={(e) => onChange(e.target.value)}
-      className={cn(inputClass, prefix && "pl-7", suffix && "pr-18", className)}
+      className={cn(
+        inputClass,
+        prefix && "pl-8.5",
+        suffix && "pr-20",
+        className,
+      )}
     />
     {suffix && (
       <span
         aria-hidden
-        className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[15px] text-slate-500"
+        className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[15px] text-(--soft)"
       >
         {suffix}
       </span>

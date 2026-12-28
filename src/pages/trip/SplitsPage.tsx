@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { ChevronDown, ChevronRight, ReceiptText, SearchX } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Empty, RowLink } from "@/kit/kit";
+import { toast } from "@/kit/toast";
 import { Field } from "@/components/form/Field";
+import { Select } from "@/components/form/Select";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
@@ -19,15 +21,11 @@ import {
   formatMoney,
   formatShortDate,
   formatSignedMoney,
-  plural,
-} from "@/lib/format";
-import {
-  canNudge,
-  memberBalance,
   payerLabel,
+  plural,
   splitMethodLabel,
-  splitProgress,
-} from "@/lib/ledger";
+} from "@/components/format";
+import { canNudge, memberBalance, splitProgress } from "@/lib/ledger";
 import { isClosed } from "@/lib/settlement";
 import { tripStats } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
@@ -46,8 +44,8 @@ import { SplitDialog } from "./SplitDialog";
 import { useTripOutlet } from "./trip-outlet";
 
 const METHODS: readonly { value: SplitMethod; label: string }[] = [
-  { value: "even", label: "Even" },
-  { value: "custom", label: "Custom" },
+  { value: "even", label: "Evenly" },
+  { value: "custom", label: "By amount" },
   { value: "by-room", label: "By room" },
 ];
 
@@ -69,14 +67,7 @@ const payBackOptions = (hours: number) =>
 const hasJoined = (member: Member) =>
   !(member.rsvp === "pending" && !member.lastActiveAt);
 
-function currencyLabel(trip: Trip, member: Member) {
-  if (!hasJoined(member)) return "—";
-  return member.payCurrency && member.payCurrency !== trip.currency
-    ? `${member.payCurrency} → ${trip.currency}`
-    : trip.currency;
-}
-
-/** The "Next due" cell: a main line and an optional second one. */
+/** The "Next to pay" cell: a main line and an optional second one. */
 function nextDueCell(
   trip: Trip,
   member: Member,
@@ -84,29 +75,33 @@ function nextDueCell(
 ) {
   const money = (amount: number) => formatMoney(amount, trip.currency);
   if (member.rsvp !== "going") {
-    if (!hasJoined(member)) return { text: "Not joined" };
-    if (member.rsvp === "declined") return { text: "Not going" };
-    return { text: `RSVP ${member.rsvp}` };
+    if (!hasJoined(member)) return { text: "Hasn’t joined" };
+    if (member.rsvp === "declined") return { text: "Not coming" };
+    return {
+      text: member.rsvp === "maybe" ? "Might come" : "Hasn’t answered",
+    };
   }
   if (nextDue.status === "paid-up") {
-    return { text: splitOwed ? `${money(splitOwed)} in splits` : "Paid up" };
+    return { text: splitOwed ? `${money(splitOwed)} for splits` : "All paid" };
   }
-  const extra = splitOwed ? `+ ${money(splitOwed)} in splits` : undefined;
+  const extra = splitOwed ? `and ${money(splitOwed)} for splits` : undefined;
   if (nextDue.status === "overdue") {
     return {
-      text: nextDue.date
-        ? `Overdue since ${formatShortDate(nextDue.date)}`
-        : "Overdue",
+      text: `${money(nextDue.amount)} late`,
       danger: true,
-      extra: [money(nextDue.amount), extra].filter(Boolean).join(" "),
+      extra: [nextDue.date && `since ${formatShortDate(nextDue.date)}`, extra]
+        .filter(Boolean)
+        .join(", "),
     };
   }
   return {
-    text: [
-      money(nextDue.amount),
-      nextDue.date ? formatShortDate(nextDue.date) : "no due date",
-    ].join(" · "),
-    extra,
+    text: money(nextDue.amount),
+    extra: [
+      nextDue.date ? `by ${formatShortDate(nextDue.date)}` : "no date set",
+      extra,
+    ]
+      .filter(Boolean)
+      .join(", "),
   };
 }
 
@@ -131,7 +126,7 @@ export const SplitsPage = () => {
       async () =>
         // Wallet payments, everyone's part of each split and balances.
         downloadCsvText(fileName(trip), await getWalletCsv(trip.id)),
-      "We couldn't export the ledger. Try again.",
+      "We couldn’t export the ledger. Try again.",
     );
 
   const openSplit = trip.splits.find((s) => s.id === params.get("split"));
@@ -163,32 +158,24 @@ export const SplitsPage = () => {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="k-page">
       <PageHeader
         title="Splits & ledger"
-        description="Who paid, who owes, and the default rules for splitting charges"
+        description="Who paid for what, and who owes who."
         actions={
           <>
+            {canSplit && (
+              <Button onClick={() => setNewOpen(true)}>Split a cost</Button>
+            )}
             <Button
               variant="outline"
               disabled={empty}
               isLoading={exporting}
-              onClick={() => void exportLedger()}
+              onClick={async () => {
+                if (await exportLedger()) toast("Ledger downloaded");
+              }}
             >
-              Export ledger
-            </Button>
-            <Button
-              disabled={!canSplit}
-              title={
-                over
-                  ? "This trip is closed"
-                  : someoneGoing
-                    ? undefined
-                    : "No one's going yet"
-              }
-              onClick={() => setNewOpen(true)}
-            >
-              New split
+              Download the ledger
             </Button>
           </>
         }
@@ -196,16 +183,26 @@ export const SplitsPage = () => {
 
       <FormAlert message={exportError} />
 
-      <LedgerSettingsBar trip={trip} />
-
       {empty ? (
-        <NoSplits
-          canSplit={canSplit}
-          over={over}
-          onNew={() => setNewOpen(true)}
-        />
+        <section className="k-card">
+          <Empty
+            mood="waiting"
+            title="Nothing to share out yet"
+            actions={
+              canSplit && (
+                <Button onClick={() => setNewOpen(true)}>Split a cost</Button>
+              )
+            }
+          >
+            {over
+              ? "This trip is closed, so it can’t take new splits."
+              : canSplit
+                ? "Paid for dinner, tickets or a taxi? Add it here and we’ll work out who owes you what."
+                : "You can split costs once people say they’re going."}
+          </Empty>
+        </section>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_21rem]">
           <BalancesTable trip={trip} members={members} query={rawQuery} />
           <RecentSplits
             trip={trip}
@@ -216,6 +213,7 @@ export const SplitsPage = () => {
       )}
 
       <DisputesCard trip={trip} />
+      {!over && <LedgerSettingsCard trip={trip} />}
 
       <NewSplitDialog
         trip={trip}
@@ -231,87 +229,77 @@ export const SplitsPage = () => {
   );
 };
 
-const LedgerSettingsBar = ({ trip }: { trip: Trip }) => {
+/** What a new split starts with, and how people pay each other back. */
+const LedgerSettingsCard = ({ trip }: { trip: Trip }) => {
   const { updateLedger } = useTrips();
   const { error, run } = useAction();
   const { ledger } = trip;
-  const update = (patch: Partial<LedgerSettings>) =>
-    void run(
+  const update = async (patch: Partial<LedgerSettings>) => {
+    const done = await run(
       () => updateLedger(trip, patch),
-      "We couldn't save that setting. Try again.",
+      "We couldn’t save that setting. Try again.",
     );
+    if (done) toast("Saved");
+  };
   return (
-    <section
-      aria-label="Split settings"
-      className="grid items-center gap-x-6 gap-y-4 rounded-xl border border-slate-200 p-4 md:grid-cols-2 xl:grid-cols-[auto_minmax(0,14rem)_minmax(0,1fr)_minmax(0,1fr)]"
-    >
-      {error && (
-        <div className="col-span-full">
-          <FormAlert message={error} />
-        </div>
-      )}
-      <Field
-        group
-        label="Default split for new charges"
-        hint={
-          ledger.defaultMethod === "by-room"
-            ? !trip.rooms.length
-              ? "Add rooms first: splitting by room needs them"
-              : trip.rooms.some((r) => !(r.pricePerNight > 0))
-                ? "Give every room a price, or splitting by room is refused"
-                : undefined
-            : undefined
-        }
-      >
-        {() => (
-          <SegmentedTabs
-            label="Default split for new charges"
-            options={METHODS}
-            value={ledger.defaultMethod}
-            onChange={(defaultMethod) => update({ defaultMethod })}
-          />
-        )}
-      </Field>
-      <Field label="Pay back within">
-        {(control) => (
-          <div className="relative">
-            <select
+    <SectionCard title="How splits work on this trip">
+      <FormAlert message={error} />
+      <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
+        <Field
+          group
+          label="Split new costs"
+          hint={
+            ledger.defaultMethod === "by-room"
+              ? !trip.rooms.length
+                ? "Add your rooms first, or there’s nothing to split by."
+                : trip.rooms.some((r) => !(r.pricePerNight > 0))
+                  ? "Give every room a price first, or splitting by room won’t work."
+                  : undefined
+              : undefined
+          }
+        >
+          {() => (
+            <SegmentedTabs
+              label="Split new costs"
+              options={METHODS}
+              value={ledger.defaultMethod}
+              onChange={(defaultMethod) => void update({ defaultMethod })}
+            />
+          )}
+        </Field>
+        <Field label="Pay each other back within">
+          {(control) => (
+            <Select
               {...control}
               value={ledger.payBackHours}
-              onChange={(e) => update({ payBackHours: Number(e.target.value) })}
-              className="h-10 w-full cursor-pointer appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-9 text-sm text-slate-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+              onChange={(e) =>
+                void update({ payBackHours: Number(e.target.value) })
+              }
             >
               {payBackOptions(ledger.payBackHours).map((option) => (
                 <option key={option.hours} value={option.hours}>
                   {option.label}
                 </option>
               ))}
-            </select>
-            <ChevronDown
-              aria-hidden
-              className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-500"
-            />
-          </div>
-        )}
-      </Field>
-      <ToggleRow
-        label="Nudge people who owe"
-        description="Organizers can send nudges from here"
-        checked={ledger.allowNudges}
-        onChange={(allowNudges) => update({ allowNudges })}
-      />
-      <ToggleRow
-        label="Instant settle"
-        description="Paid back from BRDRS Wallet. When off, it's marked as paid by hand."
-        checked={ledger.instantSettle}
-        onChange={(instantSettle) => update({ instantSettle })}
-      />
-    </section>
+            </Select>
+          )}
+        </Field>
+        <ToggleRow
+          label="Let organisers nudge people"
+          description="Adds a nudge button next to anyone who owes"
+          checked={ledger.allowNudges}
+          onChange={(allowNudges) => void update({ allowNudges })}
+        />
+        <ToggleRow
+          label="Pay back in the app"
+          description="From their BRDRS Wallet. When it’s off, you tick it off by hand."
+          checked={ledger.instantSettle}
+          onChange={(instantSettle) => void update({ instantSettle })}
+        />
+      </div>
+    </SectionCard>
   );
 };
-
-const headCell =
-  "whitespace-nowrap px-3 py-3 text-left text-xs first:pl-4 font-medium uppercase tracking-wide text-slate-500";
 
 const BalancesTable = ({
   trip,
@@ -331,69 +319,54 @@ const BalancesTable = ({
   const sendNudge = async (member: Member) => {
     const sent = await run(
       () => nudge(trip, [member]),
-      `We couldn't nudge ${firstName(member.name)}. Try again.`,
+      `We couldn’t nudge ${firstName(member.name)}. Try again.`,
     );
-    if (sent) setNudged((ids) => [...ids, member.id]);
+    if (!sent) return;
+    setNudged((ids) => [...ids, member.id]);
+    toast(`${firstName(member.name)} has been nudged`);
   };
 
   return (
-    <section
-      aria-labelledby="balances-title"
-      className="overflow-hidden rounded-xl border border-slate-200"
+    <SectionCard
+      flush
+      title="Balances"
+      note={
+        query
+          ? `${plural(members.length, "person", "people")} matching “${query}”`
+          : undefined
+      }
     >
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-        <h2 id="balances-title" className="font-semibold text-slate-900">
-          Balances
-        </h2>
-        <p className="text-sm text-slate-500">
-          {query
-            ? `${plural(members.length, "member")} matching “${query}”`
-            : "Everyone on the trip"}
-        </p>
-      </div>
       {error && (
-        <div className="px-4 pb-3.5">
+        <div className="px-6 pb-4">
           <FormAlert message={error} />
         </div>
       )}
       {members.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 border-t border-slate-200 py-14 text-center">
-          <SearchX className="size-5 text-slate-400" />
-          <p className="text-sm font-medium text-slate-900">No members match</p>
-          <p className="text-sm text-slate-500">Try a different name.</p>
-        </div>
+        <Empty title="Nobody by that name">Try a different name.</Empty>
       ) : (
-        <div className="relative overflow-x-auto">
+        <div className="k-scroll relative border-t border-(--line)">
           {/* Relative, so the sr-only header label scrolls with the table
               instead of widening the page. */}
-          <table className="w-full min-w-180 border-t border-slate-200">
-            <thead className="bg-slate-50">
-              <tr className="border-b border-slate-200">
-                <th scope="col" className={headCell}>
-                  Member
-                </th>
-                <th scope="col" className={headCell}>
+          <table className="k-table stack">
+            <thead>
+              <tr>
+                <th scope="col">Person</th>
+                <th scope="col" className="end">
                   Paid in
                 </th>
-                <th scope="col" className={headCell}>
-                  Their share
-                </th>
-                <th scope="col" className={headCell}>
+                <th scope="col" className="end">
                   Balance
                 </th>
-                <th scope="col" className={headCell}>
-                  Next due
-                </th>
+                <th scope="col">Next to pay</th>
                 <th scope="col">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">Nudge</span>
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody>
               {members.map((member) => {
                 const ledger = memberBalance(trip, member);
                 const due = nextDueCell(trip, member, ledger);
-                const owes = ledger.balance < 0;
                 // Their share or splits: the backend's message says which.
                 const nudgeable =
                   !member.isYou &&
@@ -402,81 +375,81 @@ const BalancesTable = ({
                 const isNudged = nudged.includes(member.id);
                 return (
                   <tr key={member.id}>
-                    <td className="py-3 pl-4 pr-3">
-                      <div className="flex items-center gap-3">
-                        <Avatar
-                          name={member.name}
-                          single
-                          className={member.isYou ? "bg-blue-500" : undefined}
-                        />
+                    <td>
+                      <div className="flex items-center gap-3.5">
+                        <Avatar name={member.name} />
                         <div className="min-w-0">
-                          <p className="truncate text-[15px] text-slate-900">
-                            {member.isYou
-                              ? `${member.name} (you)`
-                              : member.name}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {currencyLabel(trip, member)}
-                          </p>
+                          <b className="block min-[721px]:whitespace-nowrap">
+                            {member.name}
+                            {member.isYou && " (you)"}
+                          </b>
+                          {hasJoined(member) &&
+                            member.payCurrency &&
+                            member.payCurrency !== trip.currency && (
+                              <small>Pays in {member.payCurrency}</small>
+                            )}
                         </div>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-[15px] tabular-nums text-slate-900">
-                      {money(ledger.paidIn)}
+                    <td data-label="Paid in" className="end whitespace-nowrap">
+                      <span>
+                        <b>{money(ledger.paidIn)}</b>
+                        <small>of {money(ledger.share)}</small>
+                      </span>
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-[15px] tabular-nums text-slate-900">
-                      {money(ledger.share)}
-                    </td>
-                    <td
-                      className={cn(
-                        "whitespace-nowrap px-3 py-3 text-[15px] font-semibold tabular-nums",
-                        ledger.balance > 0
-                          ? "text-green-700"
-                          : owes
-                            ? "text-red-600"
-                            : "text-slate-400",
-                      )}
-                    >
-                      {formatSignedMoney(ledger.balance, trip.currency)}
-                      {ledger.owedToThem > 0 && (
-                        <p className="text-xs font-normal text-slate-500">
-                          Is owed {money(ledger.owedToThem)}
-                        </p>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 text-sm">
-                      <p
-                        className={
-                          due.danger ? "text-red-600" : "text-slate-700"
-                        }
-                      >
-                        {due.text}
-                      </p>
-                      {due.extra && (
-                        <p className="text-xs text-slate-500">{due.extra}</p>
-                      )}
-                    </td>
-                    <td className="py-3 pr-4 text-right">
-                      {nudgeable && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={isNudged || pending}
-                          onClick={() => void sendNudge(member)}
-                          aria-label={
-                            isNudged
-                              ? `${member.name} nudged`
-                              : `Nudge ${member.name}`
+                    <td data-label="Balance" className="end whitespace-nowrap">
+                      <span>
+                        <b
+                          className={
+                            ledger.balance > 0
+                              ? "text-(--good)"
+                              : ledger.balance < 0
+                                ? "text-(--bad)"
+                                : "text-(--faint)"
                           }
                         >
-                          {isNudged ? "Nudged" : "Nudge"}
-                        </Button>
-                      )}
-                      {nudgeable && ledger.lastNudgedAt && !isNudged && (
-                        <p className="mt-1 whitespace-nowrap text-xs text-slate-500">
-                          Last nudged{" "}
-                          {formatTimeAgo(ledger.lastNudgedAt).toLowerCase()}
-                        </p>
+                          {formatSignedMoney(ledger.balance, trip.currency)}
+                        </b>
+                        {ledger.owedToThem > 0 && (
+                          <small>is owed {money(ledger.owedToThem)}</small>
+                        )}
+                      </span>
+                    </td>
+                    <td data-label="Next to pay">
+                      <span>
+                        <span
+                          className={cn(
+                            due.danger && "font-semibold text-(--bad)",
+                          )}
+                        >
+                          {due.text}
+                        </span>
+                        {due.extra && <small>{due.extra}</small>}
+                      </span>
+                    </td>
+                    <td className="end">
+                      {nudgeable && (
+                        <span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={isNudged || pending}
+                            onClick={() => void sendNudge(member)}
+                            aria-label={
+                              isNudged
+                                ? `${member.name} nudged`
+                                : `Nudge ${member.name}`
+                            }
+                          >
+                            {isNudged ? "Nudged" : "Nudge"}
+                          </Button>
+                          {ledger.lastNudgedAt && !isNudged && (
+                            <small className="mt-1.5 whitespace-nowrap">
+                              Last{" "}
+                              {formatTimeAgo(ledger.lastNudgedAt).toLowerCase()}
+                            </small>
+                          )}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -486,11 +459,11 @@ const BalancesTable = ({
           </table>
         </div>
       )}
-    </section>
+    </SectionCard>
   );
 };
 
-const VISIBLE_SPLITS = 3;
+const VISIBLE_SPLITS = 5;
 
 const RecentSplits = ({
   trip,
@@ -504,118 +477,71 @@ const RecentSplits = ({
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? splits : splits.slice(0, VISIBLE_SPLITS);
   return (
-    <SectionCard
-      title="Recent splits"
-      action={
-        splits.length > VISIBLE_SPLITS && (
-          <button
-            type="button"
-            onClick={() => setShowAll((v) => !v)}
-            className="cursor-pointer text-sm font-medium text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            {showAll ? "Show less" : "View all"}
-          </button>
-        )
-      }
-    >
+    <SectionCard flush title="Shared costs">
       {shown.length ? (
-        <ul className="flex flex-col gap-3">
+        <ul className="o-list border-t border-(--line)">
           {shown.map((split) => {
             const progress = splitProgress(split);
             return (
-              <li
-                key={split.id}
-                className="relative rounded-xl border border-slate-200 p-3.5 transition-colors hover:border-slate-300"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="min-w-0 text-[15px] font-semibold text-slate-900">
-                    {/* Covers the whole card, so anywhere on it opens it. */}
-                    <button
-                      type="button"
-                      aria-haspopup="dialog"
-                      onClick={() => onOpen(split)}
-                      className="cursor-pointer text-left wrap-break-word after:absolute after:inset-0 after:rounded-xl focus-visible:outline-hidden focus-visible:after:ring-2 focus-visible:after:ring-blue-500"
-                    >
+              <li key={split.id}>
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => onOpen(split)}
+                  className="block w-full cursor-pointer px-6 py-4.5 text-left transition-colors hover:bg-(--raise) focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-(--ink)"
+                >
+                  <span className="flex items-baseline justify-between gap-4">
+                    <b className="min-w-0 font-semibold wrap-break-word">
                       {split.title}
-                    </button>
-                  </h3>
-                  <span className="shrink-0 text-[15px] font-semibold tabular-nums text-slate-900">
-                    {formatMoney(split.amount, trip.currency)}
+                    </b>
+                    <b className="shrink-0 font-semibold tabular-nums">
+                      {formatMoney(split.amount, trip.currency)}
+                    </b>
                   </span>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {payerLabel(trip, split)}
-                  {!split.receipt && " · No receipt"}
-                </p>
-                <div className="mt-2.5 flex items-center justify-between gap-3">
-                  <Badge>{splitMethodLabel(split)}</Badge>
-                  <span className="flex items-center gap-1.5">
+                  <span className="mt-0.5 block text-[15px] text-(--soft)">
+                    {payerLabel(trip, split)}. {splitMethodLabel(split)}
+                  </span>
+                  <span className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <Badge tone={progress.done ? "success" : "warning"}>
                       {progress.done
-                        ? "Settled"
+                        ? "All paid back"
                         : `${progress.settled} of ${progress.total} paid back`}
                     </Badge>
-                    <ChevronRight
-                      aria-hidden
-                      className="size-4 text-slate-400"
-                    />
+                    {!split.receipt && (
+                      <span className="text-[14px] text-(--faint)">
+                        No receipt
+                      </span>
+                    )}
                   </span>
-                </div>
+                </button>
               </li>
             );
           })}
         </ul>
       ) : (
-        <p className="py-3 text-center text-sm text-slate-500">
-          {trip.splits.length ? "No splits match" : "No splits yet"}
+        <p className="border-t border-(--line) px-6 py-5 text-(--soft)">
+          {trip.splits.length ? "No splits match." : "Nothing split yet."}
         </p>
       )}
+      {splits.length > VISIBLE_SPLITS && (
+        <div className="border-t border-(--line) px-6 py-4">
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((v) => !v)}
+          >
+            {showAll ? "Show fewer" : `Show all ${splits.length}`}
+          </Button>
+        </div>
+      )}
       {trip.roomSplit && trip.rooms.length > 0 && (
-        <Link
+        <RowLink
           to={tripPath(trip.id, "rooms")}
-          className="mt-3 block rounded-xl bg-slate-50 p-3.5 transition-colors hover:bg-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <span className="block text-sm font-semibold text-slate-900">
-            Room costs split by occupants
-          </span>
-          <span className="mt-0.5 block text-xs text-slate-500">
-            {plural(trip.rooms.length, "room")} · not in the balances yet
-          </span>
-        </Link>
+          title="People pay for their own room"
+          note={`${plural(trip.rooms.length, "room")}. That’s on top of these.`}
+        />
       )}
     </SectionCard>
   );
 };
-
-const NoSplits = ({
-  canSplit,
-  over,
-  onNew,
-}: {
-  canSplit: boolean;
-  over: boolean;
-  onNew: () => void;
-}) => (
-  <section className="flex flex-col items-center rounded-xl border border-slate-200 px-6 py-20 text-center sm:py-28">
-    <span className="flex size-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-      <ReceiptText className="size-5" />
-    </span>
-    <h2 className="mt-4 font-semibold text-slate-900">
-      No payments or splits yet
-    </h2>
-    <p className="mt-2 max-w-sm text-sm text-pretty text-slate-500">
-      Contributions and split charges show up here as people pay. Create a split
-      for a dinner, tickets or a ride.
-    </p>
-    <Button className="mt-5" disabled={!canSplit} onClick={onNew}>
-      New split
-    </Button>
-    {!canSplit && (
-      <p className="mt-2 text-xs text-slate-500">
-        {over
-          ? "This trip is closed, so it can't take new splits."
-          : "Splits open up once people say they're going."}
-      </p>
-    )}
-  </section>
-);

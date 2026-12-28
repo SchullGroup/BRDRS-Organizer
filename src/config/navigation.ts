@@ -1,11 +1,27 @@
 import {
+  Banknote,
   BedDouble,
   CalendarDays,
+  ChartLine,
   CircleCheck,
+  ClipboardList,
   FileText,
+  HandCoins,
+  House,
+  IdCard,
+  LayoutTemplate,
   Map,
+  MapPinned,
+  Megaphone,
   MessageSquare,
+  Mic,
+  Network,
   ReceiptText,
+  ScanLine,
+  ShoppingBag,
+  Sparkles,
+  Store,
+  Ticket,
   Users,
   Wallet,
   type LucideIcon,
@@ -47,6 +63,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Money",
     items: [
+      { label: "Collect money", icon: HandCoins, section: "collect" },
       { label: "Group wallet", icon: Wallet, section: "wallet" },
       { label: "Splits & ledger", icon: ReceiptText, section: "splits" },
       { label: "Settlement", icon: CircleCheck, section: "settlement" },
@@ -75,3 +92,68 @@ export const tripPath = (tripId: string, section = "") =>
 
 /** The RSVP section of Trip settings, as a link's hash: `settings#rsvp`. */
 export const RSVP_SECTION = "rsvp";
+
+/* ---------- Events ---------- */
+
+export interface EventNavItem {
+  label: string;
+  icon: LucideIcon;
+  /** Page under /events/:eventId. */
+  section: string;
+  /** Only for events that also run a mas band. */
+  mas?: boolean;
+}
+
+export const EVENT_NAV: { label: string | null; items: EventNavItem[] }[] = [
+  {
+    label: null,
+    items: [
+      { label: "Event home", icon: House, section: "" },
+      { label: "Event page", icon: LayoutTemplate, section: "page" },
+    ],
+  },
+  {
+    label: "Selling",
+    items: [
+      { label: "Tickets", icon: Ticket, section: "tickets" },
+      { label: "Costumes", icon: Sparkles, section: "costumes", mas: true },
+      { label: "Merch", icon: ShoppingBag, section: "merch" },
+    ],
+  },
+  {
+    label: "People",
+    items: [
+      { label: "Attendees", icon: Users, section: "attendees" },
+      { label: "Orders", icon: ReceiptText, section: "orders" },
+      { label: "Announcements", icon: Megaphone, section: "announcements" },
+      { label: "Networking", icon: Network, section: "networking" },
+    ],
+  },
+  {
+    label: "What's on",
+    items: [
+      { label: "Programme", icon: CalendarDays, section: "programme" },
+      { label: "Line-up", icon: Mic, section: "lineup" },
+      { label: "Vendors", icon: Store, section: "stands" },
+      { label: "Venue map", icon: MapPinned, section: "map" },
+    ],
+  },
+  {
+    label: "On the day",
+    items: [
+      { label: "Check-in", icon: ScanLine, section: "check-in" },
+      { label: "Badges", icon: IdCard, section: "badges" },
+      { label: "Survey", icon: ClipboardList, section: "survey" },
+    ],
+  },
+  {
+    label: "Money",
+    items: [
+      { label: "Sales", icon: ChartLine, section: "sales" },
+      { label: "Payouts", icon: Banknote, section: "payouts" },
+    ],
+  },
+];
+
+export const eventPath = (eventId: string, section = "") =>
+  section ? `/events/${eventId}/${section}` : `/events/${eventId}`;

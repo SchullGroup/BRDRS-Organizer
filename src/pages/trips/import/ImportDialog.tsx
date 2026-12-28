@@ -1,30 +1,22 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Check, CloudOff, Download, Map as MapIcon, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { Field, inputClass } from "@/components/form/Field";
-import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
-import { formatDateRange, plural } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { formatDateRange, plural } from "@/components/format";
+import { Empty, Loading, Notice } from "@/kit/kit";
 import { errorMessage } from "@/services/api/client";
 import type { ImportSource } from "@/services/itinerary";
 import { useTrips } from "@/stores/trips-context";
 import { importPath } from "./import-path";
 
 const TABS = [
-  { value: "mine", label: "My itineraries" },
-  { value: "link", label: "Paste a share link" },
+  { value: "mine", label: "My plans" },
+  { value: "link", label: "Someone else’s" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
-
-const STATUS_TONE: Record<ImportSource["status"], BadgeTone> = {
-  Upcoming: "info",
-  Ongoing: "info",
-  Draft: "neutral",
-  Past: "neutral",
-};
 
 interface ImportDialogProps {
   open: boolean;
@@ -36,10 +28,8 @@ export const ImportDialog = ({ open, onOpenChange }: ImportDialogProps) => (
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<Download className="size-5" />}
-    title="Import a solo itinerary"
-    description="Turn a trip you planned for yourself into a group trip."
-    className="max-w-150"
+    title="Import a solo trip"
+    description="Turn a trip you planned for yourself into one for the group. Your own copy stays as it is."
   >
     {/* Mounted only while open, so the list is fresh each time. */}
     <ImportPicker onCancel={() => onOpenChange(false)} />
@@ -70,9 +60,7 @@ const ImportPicker = ({ onCancel }: { onCancel: () => void }) => {
       },
       (failure: unknown) =>
         current &&
-        setLoadError(
-          errorMessage(failure, "We couldn't load your itineraries."),
-        ),
+        setLoadError(errorMessage(failure, "We couldn’t load your plans.")),
     );
     return () => {
       current = false;
@@ -88,7 +76,7 @@ const ImportPicker = ({ onCancel }: { onCancel: () => void }) => {
     }
     const shared = link.trim();
     if (shared.length < 8) {
-      setLinkError("Paste the whole link someone shared with you");
+      setLinkError("Paste the whole link they sent you");
       return;
     }
     navigate(importPath({ shareLink: shared }));
@@ -101,21 +89,14 @@ const ImportPicker = ({ onCancel }: { onCancel: () => void }) => {
         e.preventDefault();
         next();
       }}
-      className="mt-5 flex flex-col gap-4"
+      className="mt-6 flex flex-col gap-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SegmentedTabs
-          label="Import from"
-          options={TABS}
-          value={tab}
-          onChange={setTab}
-        />
-        {tab === "mine" && sources && (
-          <p className="text-sm text-slate-500">
-            {plural(sources.length, "itinerary", "itineraries")}
-          </p>
-        )}
-      </div>
+      <SegmentedTabs
+        label="Whose plans?"
+        options={TABS}
+        value={tab}
+        onChange={setTab}
+      />
 
       {tab === "mine" ? (
         <SourceList
@@ -131,15 +112,15 @@ const ImportPicker = ({ onCancel }: { onCancel: () => void }) => {
         />
       ) : (
         <Field
-          label="Share link"
-          hint="Plans, times and places come over. Prices and bookings stay with whoever shared it."
+          label="The link they shared"
+          hint="You’ll get their plans, times and places, but not their prices or bookings."
           error={linkError}
         >
           {(control) => (
             <input
               {...control}
               autoFocus
-              placeholder="Paste the link here"
+              placeholder="Paste it here"
               autoComplete="off"
               value={link}
               onChange={(e) => {
@@ -154,16 +135,12 @@ const ImportPicker = ({ onCancel }: { onCancel: () => void }) => {
 
       {tab === "mine" && source && <WhatComesOver source={source} />}
 
-      <p className="text-xs text-slate-500">
-        Your solo itinerary stays as it is. We make a copy for the group.
-      </p>
-
-      <div className="flex justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="o-foot">
+        <Button type="submit" disabled={tab === "mine" && !source}>
+          Use this one
+        </Button>
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
-        </Button>
-        <Button type="submit" disabled={tab === "mine" && !source}>
-          Continue with this itinerary
         </Button>
       </div>
     </form>
@@ -187,95 +164,68 @@ const SourceList = ({
 }) => {
   if (error) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-slate-200 px-4 py-8 text-center">
-        <CloudOff aria-hidden className="size-5 text-slate-400" />
-        <p className="text-sm text-slate-600">{error}</p>
-        <Button variant="outline" onClick={onRetry}>
-          Try again
-        </Button>
-      </div>
+      <Notice
+        tone="bad"
+        title={error}
+        actions={
+          <Button size="sm" variant="outline" onClick={onRetry}>
+            Try again
+          </Button>
+        }
+      />
     );
   }
-  if (!sources) {
-    return (
-      <p role="status" className="py-10 text-center text-sm text-slate-500">
-        Loading your itineraries…
-      </p>
-    );
-  }
+  if (!sources) return <Loading>Finding your plans</Loading>;
   if (!sources.length) {
     return (
-      <div className="rounded-xl border border-slate-200 px-4 py-8 text-center">
-        <p className="font-semibold text-slate-900">No solo itineraries yet</p>
-        <p className="mt-1 text-sm text-slate-500">
-          Plan one in the BRDRS app, or{" "}
-          <button
-            type="button"
-            onClick={onUseLink}
-            className="cursor-pointer font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            paste a share link
-          </button>
-          .
-        </p>
-      </div>
+      <Empty
+        title="No plans of your own yet"
+        actions={
+          <Button variant="outline" onClick={onUseLink}>
+            Use someone else’s
+          </Button>
+        }
+      >
+        Plan a trip for yourself in the BRDRS app and it’ll show up here.
+      </Empty>
     );
   }
   return (
-    <fieldset className="flex max-h-80 flex-col gap-3 overflow-y-auto">
-      <legend className="sr-only">Your itineraries</legend>
+    <fieldset className="min-w-0 grid max-h-88 gap-2.5 overflow-y-auto">
+      <legend className="sr-only">Your plans</legend>
       {sources.map((source) => {
-        const checked = source.id === picked;
-        const when = source.startDate
-          ? [
-              source.destination,
-              formatDateRange(source.startDate, source.endDate),
-              source.days && plural(source.days, "day"),
-            ]
-          : ["No dates yet"];
         const booked = source.allUsed
           ? "all used"
           : source.booked
             ? `${source.booked} booked`
             : "nothing booked";
         return (
-          <label
-            key={source.id}
-            className={cn(
-              "flex cursor-pointer items-center gap-4 rounded-xl border p-3.5 transition-colors",
-              checked
-                ? "border-blue-500 bg-blue-50/60"
-                : "border-slate-200 hover:border-slate-300",
-            )}
-          >
+          <label key={source.id} className="o-choice">
             <input
               type="radio"
               name="itinerary"
               value={source.id}
-              checked={checked}
+              checked={source.id === picked}
               onChange={() => onPick(source.id)}
-              className="size-4.5 shrink-0 cursor-pointer accent-blue-500"
+              className="sr-only"
             />
-            <span
-              aria-hidden
-              className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-500"
-            >
-              <MapIcon className="size-5" />
-            </span>
+            <span aria-hidden className="dot" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold text-slate-900">
-                {source.title}
+              <span className="flex items-baseline justify-between gap-3">
+                <b className="min-w-0 truncate font-semibold">{source.title}</b>
+                <span className="shrink-0 text-[14px] text-(--soft)">
+                  {source.status}
+                </span>
               </span>
-              <span className="block truncate text-sm text-slate-600">
-                {when.filter(Boolean).join(" · ")}
+              <span className="block text-[15px] text-(--soft)">
+                {source.startDate
+                  ? formatDateRange(source.startDate, source.endDate)
+                  : "No dates yet"}
               </span>
-              <span className="block text-xs text-slate-500">
-                {plural(source.plans, "plan")} · {booked}
+              <span className="block text-[15px] text-(--soft)">
+                {plural(source.plans, "plan")}, {booked}
               </span>
             </span>
-            <Badge tone={STATUS_TONE[source.status]} className="self-start">
-              {source.status}
-            </Badge>
           </label>
         );
       })}
@@ -287,56 +237,33 @@ const WhatComesOver = ({ source }: { source: ImportSource }) => {
   const rows = [
     {
       comes: true,
-      title: "Days, plans, times and places",
-      detail: source.days
-        ? `Your ${plural(source.days, "day")} and ${plural(source.plans, "plan")}, in the same order`
-        : `Your ${plural(source.plans, "plan")}, in the same order`,
+      text: source.days
+        ? `${plural(source.days, "day")} and ${plural(source.plans, "plan")}, in the same order`
+        : `${plural(source.plans, "plan")}, in the same order`,
     },
     {
       comes: true,
-      title: "Your bookings",
-      detail: source.booked
-        ? "Booked for you. You can add spots for the group later"
-        : "Nothing is booked yet",
+      text: source.booked
+        ? "Your bookings. They’re just for you until you add more spots"
+        : "Prices, so you can work out what each person pays",
     },
-    {
-      comes: false,
-      title: "Private notes and receipts",
-      detail: "They stay on your solo itinerary, only you see them",
-    },
+    { comes: false, text: "Your private notes and receipts stay with you" },
   ];
   return (
-    <div className="rounded-xl bg-slate-50 p-4">
-      <p className="mb-2.5 text-xs font-medium uppercase tracking-wide text-slate-500">
-        What comes over
-      </p>
-      <ul className="flex flex-col gap-2">
-        {rows.map((row) => (
-          <li key={row.title} className="flex items-start gap-2.5">
-            <span
-              className={cn(
-                "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full",
-                row.comes
-                  ? "bg-green-50 text-green-600"
-                  : "bg-slate-200 text-slate-500",
-              )}
-            >
-              {row.comes ? (
-                <Check className="size-3" strokeWidth={2.5} />
-              ) : (
-                <X className="size-3" strokeWidth={2.5} />
-              )}
-              <span className="sr-only">
-                {row.comes ? "Comes over" : "Stays behind"}
-              </span>
-            </span>
-            <span className="min-w-0 text-sm">
-              <span className="block text-slate-900">{row.title}</span>
-              <span className="block text-xs text-slate-500">{row.detail}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="grid gap-2.5 text-[15px] text-(--soft)">
+      {rows.map((row) => (
+        <li key={row.text} className="flex items-start gap-2.5">
+          {row.comes ? (
+            <Check
+              aria-hidden
+              className="mt-0.5 size-4.5 shrink-0 text-(--good)"
+            />
+          ) : (
+            <X aria-hidden className="mt-0.5 size-4.5 shrink-0" />
+          )}
+          <span className="min-w-0">{row.text}</span>
+        </li>
+      ))}
+    </ul>
   );
 };

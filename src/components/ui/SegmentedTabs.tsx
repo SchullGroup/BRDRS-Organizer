@@ -20,10 +20,7 @@ export function SegmentedTabs<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className={cn(
-        "inline-flex max-w-full gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-white p-1",
-        className,
-      )}
+      className={cn("k-bar gap-2", className)}
     >
       {options.map((option) => (
         <button
@@ -31,12 +28,7 @@ export function SegmentedTabs<T extends string>({
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={cn(
-            "cursor-pointer whitespace-nowrap rounded-md px-3 py-1 text-sm transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500",
-            option.value === value
-              ? "bg-slate-100 font-medium text-slate-900"
-              : "text-slate-500 hover:text-slate-800",
-          )}
+          className="k-pill"
         >
           {option.label}
         </button>

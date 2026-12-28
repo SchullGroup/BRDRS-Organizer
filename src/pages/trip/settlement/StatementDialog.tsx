@@ -1,9 +1,7 @@
-import { ReceiptText } from "lucide-react";
 import { Dialog } from "@/components/ui/Dialog";
-import { firstName, formatMoney, formatSignedMoney } from "@/lib/format";
+import { firstName, formatMoney } from "@/components/format";
 import { memberBalance, openPaybacks } from "@/lib/ledger";
 import { isClosed, refundPreviewFor, refundedTo } from "@/lib/settlement";
-import { cn } from "@/lib/utils";
 import type { Settlement, Trip } from "@/types/trip";
 
 interface StatementDialogProps {
@@ -12,10 +10,6 @@ interface StatementDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
-
-const headCell =
-  "whitespace-nowrap px-3 py-2.5 text-left text-xs font-medium uppercase tracking-wide text-slate-500";
-const cell = "whitespace-nowrap px-3 py-3 text-sm tabular-nums";
 
 /** Where everyone stands: what they paid, still owe and get back. */
 export const StatementDialog = ({
@@ -36,37 +30,31 @@ export const StatementDialog = ({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      icon={<ReceiptText className="size-5" />}
-      title={`${trip.name} · statement`}
+      title="Statement"
       description={
         closed
-          ? "What everyone paid, and what's still open"
-          : "What everyone has paid, still owes and gets back"
+          ? `What everyone paid for ${trip.name}, and what they got back.`
+          : `What everyone has paid for ${trip.name}, what they owe and what they’ll get back.`
       }
-      className="max-w-3xl"
+      className="wide"
     >
-      <div className="relative mt-5 overflow-x-auto rounded-xl border border-slate-200">
-        <table className="w-full min-w-140">
-          <thead className="bg-slate-50">
-            <tr className="border-b border-slate-200">
-              <th scope="col" className={headCell}>
-                Member
-              </th>
-              <th scope="col" className={headCell}>
+      <div className="k-scroll relative -mx-6 mt-6 border-y border-(--line)">
+        <table className="k-table stack">
+          <thead>
+            <tr>
+              <th scope="col">Person</th>
+              <th scope="col" className="end">
                 Paid in
               </th>
-              <th scope="col" className={headCell}>
-                Their share
-              </th>
-              <th scope="col" className={headCell}>
+              <th scope="col" className="end">
                 Splits
               </th>
-              <th scope="col" className={headCell}>
-                {closed ? "Refunded" : "Refund"}
+              <th scope="col" className="end">
+                {closed ? "Got back" : "Gets back"}
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200">
+          <tbody>
             {people.map((member) => {
               const balance = memberBalance(trip, member);
               const splits = balance.owedToThem - balance.splitOwed;
@@ -75,29 +63,44 @@ export const StatementDialog = ({
                 : refundPreviewFor(settlement, member.id);
               return (
                 <tr key={member.id}>
-                  <td className="px-3 py-3 text-sm text-slate-900">
-                    {member.isYou ? `${member.name} (you)` : member.name}
+                  <td>
+                    <b>
+                      {member.name}
+                      {member.isYou && " (you)"}
+                    </b>
                   </td>
-                  <td className={cn(cell, "text-slate-700")}>
-                    {money(balance.paidIn)}
+                  <td data-label="Paid in" className="end whitespace-nowrap">
+                    <span>
+                      <b>{money(balance.paidIn)}</b>
+                      <small>of {money(balance.share)}</small>
+                    </span>
                   </td>
-                  <td className={cn(cell, "text-slate-700")}>
-                    {money(balance.share)}
+                  <td data-label="Splits" className="end whitespace-nowrap">
+                    <span
+                      className={
+                        splits > 0
+                          ? "font-semibold text-(--good)"
+                          : splits < 0
+                            ? "font-semibold text-(--bad)"
+                            : "text-(--soft)"
+                      }
+                    >
+                      {splits > 0
+                        ? `Is owed ${money(splits)}`
+                        : splits < 0
+                          ? `Owes ${money(-splits)}`
+                          : "Square"}
+                    </span>
                   </td>
                   <td
-                    className={cn(
-                      cell,
-                      splits > 0
-                        ? "text-green-700"
-                        : splits < 0
-                          ? "text-red-600"
-                          : "text-slate-400",
-                    )}
+                    data-label={closed ? "Got back" : "Gets back"}
+                    className="end whitespace-nowrap"
                   >
-                    {splits ? formatSignedMoney(splits, trip.currency) : "—"}
-                  </td>
-                  <td className={cn(cell, "font-semibold text-slate-900")}>
-                    {refund > 0 ? money(refund) : "—"}
+                    {refund > 0 ? (
+                      <b>{money(refund)}</b>
+                    ) : (
+                      <span className="text-(--soft)">Nothing</span>
+                    )}
                   </td>
                 </tr>
               );
@@ -105,19 +108,14 @@ export const StatementDialog = ({
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-slate-500">
-        Splits: + is owed to them, − is what they still owe.
-      </p>
 
       {paybacks.length > 0 && (
-        <div className="mt-5">
-          <h3 className="text-sm font-semibold text-slate-900">
-            Split paybacks still open
-          </h3>
-          <ul className="mt-2 flex flex-col gap-1.5 text-sm text-slate-700">
+        <div className="mt-6">
+          <h3 className="text-[18px] font-bold">Still to pay back</h3>
+          <ul className="mt-2.5 grid gap-1.5 text-(--soft)">
             {paybacks.map((p) => (
               <li key={`${p.split.id}-${p.fromId}`}>
-                {name(p.fromId)} owes {name(p.toId)} {money(p.amount)} ·{" "}
+                {name(p.fromId)} owes {name(p.toId)} {money(p.amount)} for{" "}
                 {p.split.title}
               </li>
             ))}
@@ -125,11 +123,10 @@ export const StatementDialog = ({
         </div>
       )}
 
-      <p className="mt-5 flex items-center gap-2 border-t border-slate-200 pt-4 text-sm text-slate-600">
-        <ReceiptText aria-hidden className="size-4 shrink-0 text-slate-400" />
+      <p className="o-hint mt-6">
         {total
-          ? `${attached} of ${total} wallet payments have a receipt`
-          : "Nothing was paid from the wallet"}
+          ? `${attached} of the ${total} wallet payments have a receipt.`
+          : "Nothing was paid from the wallet."}
       </p>
     </Dialog>
   );

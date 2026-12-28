@@ -1,0 +1,197 @@
+import { useState } from "react";
+import { Shuffle } from "lucide-react";
+import { Btn, Card, Notice, Page, PickOne, Pills, Toggle } from "@/kit/kit";
+import { toast } from "@/kit/toast";
+import { eventPath } from "@/config/navigation";
+import { many, num, useTitle } from "../lib";
+import { useEv } from "../parts/useEv";
+import { edit } from "../store";
+import type { BadgeDesign } from "../types";
+import { BATCHES, SIZES, wearers, type Batch } from "./badge";
+import { BadgeCard } from "./BadgeCard";
+
+export function Badges() {
+  const e = useEv();
+  useTitle(`Badges, ${e.name}`);
+  const b = e.badge;
+  const [side, setSide] = useState<"front" | "back">("front");
+  const [at, setAt] = useState(0);
+  const [which, setWhich] = useState<Batch[]>(["guests", "people", "team"]);
+  const put = (change: Partial<BadgeDesign>) =>
+    edit(e.id, { badge: { ...b, ...change } });
+  // One of each kind to look at: someone on the bill, someone on the team, a guest, and a very long name.
+  const guests = wearers(e, ["guests"]);
+  const faces = [
+    ...wearers(e, ["people"]).slice(0, 1),
+    ...guests.slice(0, 1),
+    ...wearers(e, ["team"]).slice(0, 1),
+    {
+      id: "long",
+      name: "Oluwaseyifunmi Adebayo-Richardson",
+      kind: e.tiers[0]?.name ?? "Guest",
+      role: "A long name, to be sure it fits",
+      days: e.tiers[0]?.days ?? [],
+    },
+    ...wearers(e, ["blank"]).slice(0, 1),
+  ];
+  const who = faces[at % faces.length];
+  const all = wearers(e, which);
+  const sheets = Math.ceil(all.length / SIZES[b.size].page);
+  const nameless = which.includes("guests")
+    ? guests.filter((g) => !g.name).length
+    : 0;
+  const twoSides = b.back !== "blank" && b.size === "a6";
+
+  return (
+    <Page title="Badges" intro="Changes save as you go.">
+      <div className="bg-desk">
+        <div className="bg-show" data-size={b.size}>
+          <div className="turn" data-side={side} key={`${who.id}${side}`}>
+            <BadgeCard e={e} b={b} who={who} side={side} />
+          </div>
+          <div className="k-bar justify-center">
+            {b.size === "a6" && (
+              <Pills
+                label="Side"
+                value={side}
+                onPick={setSide}
+                items={[
+                  { id: "front", name: "Front" },
+                  { id: "back", name: "Back" },
+                ]}
+              />
+            )}
+            <Btn
+              kind="soft"
+              small
+              onClick={() => {
+                setAt(at + 1);
+                setSide("front");
+              }}
+            >
+              <Shuffle aria-hidden />
+              Someone else
+            </Btn>
+          </div>
+        </div>
+        <div className="grid gap-7">
+          <PickOne
+            label="Size"
+            value={b.size}
+            onPick={(size) => {
+              put({ size });
+              setSide("front");
+            }}
+            items={(Object.keys(SIZES) as BadgeDesign["size"][]).map((id) => ({
+              id,
+              title: SIZES[id].name,
+              note: SIZES[id].note,
+            }))}
+          />
+          <div className="grid gap-3">
+            <Toggle
+              title="Print in your event colour"
+              note="Off saves ink and prints on white"
+              on={b.accent}
+              onChange={(accent) => put({ accent })}
+            />
+            <Toggle
+              title="What they do"
+              note="Speakers have this already. Guests add their own when they name their ticket"
+              on={b.company}
+              onChange={(company) => put({ company })}
+            />
+            {b.size !== "wrist" && (
+              <Toggle
+                title="Photo"
+                note="Only where you have one"
+                on={b.photo}
+                onChange={(photo) => put({ photo })}
+              />
+            )}
+            <Toggle
+              title="Code to scan"
+              note="For sessions, stands and swapping details"
+              on={b.code}
+              onChange={(code) => put({ code })}
+            />
+            <Toggle
+              title="Days they can come"
+              on={b.days}
+              onChange={(days) => put({ days })}
+            />
+          </div>
+          {b.size === "a6" && (
+            <div className="grid gap-3">
+              <span className="k-legend">On the back</span>
+              <Pills
+                label="On the back"
+                value={b.back}
+                onPick={(back) => {
+                  put({ back });
+                  setSide("back");
+                }}
+                items={[
+                  { id: "programme", name: "Programme" },
+                  { id: "map", name: "Venue map" },
+                  { id: "blank", name: "Just the name" },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+      <Card title="Print">
+        <div className="grid gap-5">
+          <Pills
+            label="Who to print for"
+            value={which}
+            onPick={(id) =>
+              setWhich(
+                which.includes(id)
+                  ? which.filter((x) => x !== id)
+                  : [...which, id],
+              )
+            }
+            items={BATCHES}
+          />
+          <p className="k-soft leading-relaxed">
+            {all.length
+              ? `${many(all.length, "badge")} on ${many(sheets, "sheet")} of A4${twoSides ? ", printed on both sides" : ""}. In name order, so they're easy to hand out.`
+              : "Choose who to print for."}
+          </p>
+          {nameless > 0 && (
+            <Notice
+              title={`${many(nameless, "ticket")} ${nameless === 1 ? "has" : "have"} no name yet`}
+              actions={
+                <Btn
+                  small
+                  kind="soft"
+                  onClick={() =>
+                    toast(`Asked ${num(nameless)} people to add their names`)
+                  }
+                >
+                  Ask for names
+                </Btn>
+              }
+            >
+              Those badges print with a line to write on.
+            </Notice>
+          )}
+          <div className="k-acts">
+            <Btn
+              to={
+                all.length
+                  ? eventPath(e.id, `badges/print?for=${which.join(",")}`)
+                  : undefined
+              }
+              disabled={!all.length}
+            >
+              Open the print sheets
+            </Btn>
+          </div>
+        </div>
+      </Card>
+    </Page>
+  );
+}

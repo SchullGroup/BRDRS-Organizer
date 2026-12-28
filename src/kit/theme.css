@@ -1,0 +1,70 @@
+/* BRDRS look for the portals. Same file in brdrs-vendor, BRDRS-Organizer and borders-admin.
+   Dark by default, light when <html data-theme="light">. Existing screens keep their Tailwind classes:
+   the grey and status scales are swapped underneath them, so nothing had to be rewritten. */
+:root{
+  --blue:#0b66f5;--blue-2:#0057e0;--hot:#ff8a4c;
+  /* Inter for reading and pressing, Plus Jakarta Sans for headings and large numbers */
+  --body:"Inter",system-ui,sans-serif;--display:"Plus Jakarta Sans","Inter",system-ui,sans-serif;
+  --r-sm:12px;--r:18px;--r-lg:26px;
+  --out:cubic-bezier(.23,1,.32,1);--drawer:cubic-bezier(.32,.72,0,1);
+}
+:root,html[data-theme=light]{
+  color-scheme:light;
+  --canvas:#f4f6fa;--surface:#fff;--raise:#f1f4f9;--line:#e2e7ef;--line-2:#cbd3df;
+  --text:#0a0d14;--soft:#4d5667;--faint:#6c7689;--ink:#0057e0;--tint:#e8f0ff;
+  --good:#08703c;--good-bg:#e0f6e9;--warn:#8a4b00;--warn-bg:#fff0d6;--bad:#b91c34;--bad-bg:#ffe6ea;
+  --s1:#2a78f0;--s2:#d9641c;--s3:#0f9d8a;--s4:#b347d1;--grid:#e8ecf2;
+  --wash:radial-gradient(900px 340px at 12% -120px,rgb(38 200 160/.20),transparent 70%),radial-gradient(900px 380px at 62% -160px,rgb(80 90 255/.20),transparent 70%);
+}
+html[data-theme=dark]{
+  color-scheme:dark;
+  --canvas:#000;--surface:#121318;--raise:#1c1e25;--line:#262932;--line-2:#3b3f4b;
+  --text:#fff;--soft:#b4bac6;--faint:#8e95a3;--ink:#5aa9ff;--tint:#0c2145;
+  --good:#5fdc97;--good-bg:#0d2b1c;--warn:#ffb35c;--warn-bg:#33210a;--bad:#ff8a97;--bad-bg:#3a121b;
+  --s1:#3b8dff;--s2:#e0762f;--s3:#12a08c;--s4:#c65be0;--grid:#22252d;
+  --wash:radial-gradient(900px 340px at 12% -120px,rgb(38 200 160/.42),transparent 70%),radial-gradient(1000px 420px at 62% -170px,rgb(88 70 255/.62),transparent 70%);
+
+  /* Tailwind's scales, turned over */
+  --color-gray-50:#191b21;--color-gray-100:#20232b;--color-gray-200:#2a2e38;--color-gray-300:#434956;--color-gray-400:#8e95a3;--color-gray-500:#a2a9b6;--color-gray-600:#b9bfca;--color-gray-700:#d3d7de;--color-gray-800:#e8eaee;--color-gray-900:#fff;--color-gray-950:#fff;
+  --color-slate-50:#191b21;--color-slate-100:#20232b;--color-slate-200:#2a2e38;--color-slate-300:#434956;--color-slate-400:#8e95a3;--color-slate-500:#a2a9b6;--color-slate-600:#b9bfca;--color-slate-700:#d3d7de;--color-slate-800:#e8eaee;--color-slate-900:#fff;--color-slate-950:#fff;
+  --color-blue-50:#0c2145;--color-blue-100:#11305f;--color-blue-200:#1c4788;--color-blue-300:#3571c4;--color-blue-400:#5aa9ff;--color-blue-600:#5aa9ff;--color-blue-700:#8cc4ff;--color-blue-800:#b5d8ff;
+  --color-red-50:#3a121b;--color-red-100:#4a1823;--color-red-200:#6b2533;--color-red-300:#9c3a4c;--color-red-400:#ff8a97;--color-red-600:#ff8a97;--color-red-700:#ffa9b3;--color-red-800:#ffc7ce;
+  --color-green-50:#0d2b1c;--color-green-100:#123a26;--color-green-200:#1c5437;--color-green-600:#5fdc97;--color-green-700:#7de5ac;--color-green-800:#a5efc6;
+  --color-emerald-50:#0d2b1c;--color-emerald-100:#123a26;--color-emerald-600:#5fdc97;--color-emerald-700:#7de5ac;
+  --color-amber-50:#33210a;--color-amber-100:#432c0f;--color-amber-200:#614118;--color-amber-600:#ffb35c;--color-amber-700:#ffc37e;--color-amber-800:#ffd6a5;
+  --color-yellow-50:#33290a;--color-yellow-100:#43360f;--color-yellow-600:#ffd34d;--color-yellow-700:#ffdf80;--color-orange-50:#371c0c;--color-orange-100:#482511;--color-orange-600:#ff9f6b;--color-orange-700:#ffb68e;
+  --color-violet-50:#23174a;--color-violet-100:#2e1f61;--color-violet-600:#b9a2ff;--color-violet-700:#cbbaff;--color-violet-800:#ddd1ff;--color-purple-50:#2b1546;--color-purple-100:#391d5c;--color-purple-600:#cf9bff;--color-purple-700:#dcb6ff;
+  --color-pink-50:#3d1129;--color-pink-700:#ff9ccb;--color-indigo-700:#b3b8ff;--color-cyan-700:#7fe0f2;
+}
+/* Solid colours keep white text on them in both themes */
+.bg-blue-500,.bg-blue-600,.bg-primary{background-color:var(--blue)}
+.bg-blue-700,.hover\:bg-blue-600:hover,.hover\:bg-blue-700:hover{background-color:var(--blue-2)}
+html[data-theme=dark] :is(.text-blue-500,.text-primary){color:var(--ink)}
+html[data-theme=dark] :is(.bg-red-600,.hover\:bg-red-600:hover){background-color:#c9243c}
+html[data-theme=dark] :is(.bg-red-500,.bg-red-700,.hover\:bg-red-700:hover){background-color:#b01c33}
+html[data-theme=dark] .text-red-500{color:var(--bad)}
+html[data-theme=dark] :is(.bg-green-600,.bg-green-700,.hover\:bg-green-700:hover){background-color:#0b7a43}
+html[data-theme=dark] :is(.bg-gray-900,.bg-slate-900,.bg-slate-800,.bg-gray-800){background-color:var(--line-2)}
+html[data-theme=dark] :is(.bg-white,.hover\:bg-white:hover){background-color:var(--surface)}
+html[data-theme=dark] :is(.bg-white\/60,.bg-white\/80,.bg-white\/90){background-color:rgb(18 19 24/.86)}
+html[data-theme=dark] :is([role=switch] .bg-white,.bg-white.rounded-full.shadow,.bg-white.rounded-full.shadow-sm,.peer ~ .bg-white){background-color:#fff}
+html[data-theme=dark] :is(.bg-\[\#F4F6F8\],.bg-\[\#F8FAFC\],.bg-\[\#F8FAFC\]\/50){background-color:var(--canvas)}
+html[data-theme=dark] :is(.border-white,.ring-white){--tw-ring-color:var(--surface);border-color:var(--surface)}
+html[data-theme=dark] :is(.shadow-xs,.shadow-sm,.shadow){--tw-shadow:0 0 #0000}
+html[data-theme=dark] :is(.shadow-md,.shadow-lg,.shadow-xl,.shadow-2xl){--tw-shadow:0 24px 60px rgb(0 0 0/.6)}
+html[data-theme=dark] ::placeholder{color:var(--faint)}
+body{background:var(--canvas);color:var(--text);font-family:var(--body)}
+:where(h1,h2,h3){font-family:var(--display)}:where(small){font-family:var(--body)}
+::selection{background:var(--blue);color:#fff}
+.brand-img{height:38px;width:auto}html[data-theme=light] .brand-img{filter:invert(1)}
+/* Soft colour at the top of the page, as on the website */
+.k-canvas{background-color:var(--canvas);background-image:var(--wash);background-repeat:no-repeat;background-size:100% 520px}
+main h1{font-weight:800;letter-spacing:-.035em}
+/* Sidebar links: the page you are on is a white pill, like every pressed pill on the website */
+.k-nav a,.k-nav button.row{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:9px 16px;border-radius:99px;font-weight:600;font-size:15px;line-height:1.3;color:var(--soft);text-align:left;cursor:pointer;transition:background-color 140ms,color 140ms}
+.k-nav svg{width:19px;height:19px;flex:none}
+.k-nav ul ul a{min-height:38px;padding:7px 16px 7px 47px;font-size:14px;font-weight:500}
+@media(hover:hover){.k-nav :is(a,button.row):not([aria-current=page]):hover{background:var(--raise);color:var(--text)}}
+.k-nav a[aria-current=page]{background:var(--text);color:var(--canvas)}
+.k-nav p{margin:22px 16px 6px;font-weight:600;font-size:13.5px;color:var(--faint)}
+.k-nav :is(a,button):focus-visible{outline:3px solid var(--ink);outline-offset:-3px}

@@ -54,7 +54,6 @@ export const ResetPasswordPage = () => {
     <PartnerAuthLayout>
       <BackLink to="/login">Back to sign in</BackLink>
       <AuthHeading
-        className="mt-8"
         title="Reset your password"
         subtitle="Enter the code we emailed you and choose a new password."
       />

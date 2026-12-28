@@ -1,4 +1,3 @@
-import { Wallet } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
 import { Field } from "@/components/form/Field";
 import { PinInput } from "@/components/form/PinInput";
@@ -15,10 +14,11 @@ import {
   groupAmount,
   parseAmount,
   sameAmount,
-} from "@/lib/format";
+} from "@/components/format";
 import { memberBalance } from "@/lib/ledger";
 import { payInSchema, type PayInFormValues } from "@/lib/schemas/money";
 import { memberOwes } from "@/lib/trip-stats";
+import { toast } from "@/kit/toast";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
 
@@ -28,8 +28,6 @@ interface PayInDialogProps {
   you: Member;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Called with what was paid, once it's gone through. */
-  onPaid: (text: string) => void;
 }
 
 /** Pays your share into the group wallet from your BRDRS Wallet. */
@@ -38,14 +36,12 @@ export const PayInDialog = ({
   you,
   open,
   onOpenChange,
-  onPaid,
 }: PayInDialogProps) => (
   <Dialog
     open={open}
     onOpenChange={onOpenChange}
-    icon={<Wallet className="size-5" />}
     title="Pay into the group wallet"
-    description={`From your BRDRS Wallet. You have ${formatMoney(memberOwes(trip, you), trip.currency)} left to pay.`}
+    description={`This comes from your own BRDRS Wallet. You have ${formatMoney(memberOwes(trip, you), trip.currency)} left to pay.`}
   >
     {/* Mounted only while open, so the form starts fresh each time. */}
     <PayInForm
@@ -54,7 +50,7 @@ export const PayInDialog = ({
       onCancel={() => onOpenChange(false)}
       onDone={(text) => {
         onOpenChange(false);
-        onPaid(text);
+        toast(text);
       }}
     />
   </Dialog>
@@ -101,7 +97,7 @@ const PayInForm = ({
     let debited = 0;
     const done = await run(async () => {
       debited = await payIn(trip.id, data);
-    }, "We couldn't take the payment. Try again.");
+    }, "We couldn’t take the payment. Try again.");
     if (!done) {
       // A wrong PIN is the usual reason, so it starts again empty.
       setValue("pin", "");
@@ -109,8 +105,8 @@ const PayInForm = ({
     }
     onDone(
       data.currency === trip.currency
-        ? `Paid in ${money(data.amount)}`
-        : `Paid in ${money(data.amount)} · ${formatMoney(debited, data.currency)} from your ${data.currency} wallet`,
+        ? `${money(data.amount)} paid in`
+        : `${money(data.amount)} paid in. ${formatMoney(debited, data.currency)} came from your ${data.currency} wallet`,
     );
   };
 
@@ -121,7 +117,7 @@ const PayInForm = ({
         e.preventDefault();
         void submit();
       }}
-      className="mt-5 flex flex-col gap-5"
+      className="mt-6 flex flex-col gap-6"
     >
       <FormAlert message={error} />
 
@@ -130,8 +126,8 @@ const PayInForm = ({
           label={`Amount in ${trip.currency}`}
           hint={
             sameAmount(amount, owes)
-              ? "Everything that's left"
-              : `Up to ${money(owes)}`
+              ? "That’s everything you owe."
+              : `Up to ${money(owes)}.`
           }
           error={errors.amount}
         >
@@ -150,7 +146,7 @@ const PayInForm = ({
           label="Pay from"
           hint={
             converted
-              ? `Your ${values.currency} wallet pays the same amount at today's rate`
+              ? `It’s changed from ${values.currency} at today’s rate.`
               : undefined
           }
           error={errors.currency}
@@ -180,7 +176,7 @@ const PayInForm = ({
 
       <Field
         label="Transaction PIN"
-        hint="The PIN you use for payments in the BRDRS app"
+        hint="The one you use to pay in the BRDRS app."
         error={errors.pin}
       >
         {(control) => (
@@ -194,7 +190,10 @@ const PayInForm = ({
         )}
       </Field>
 
-      <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
+      <div className="o-foot">
+        <Button type="submit" isLoading={pending}>
+          {amount > 0 ? `Pay ${money(amount)}` : "Pay"}
+        </Button>
         <Button
           type="button"
           variant="outline"
@@ -202,9 +201,6 @@ const PayInForm = ({
           onClick={onCancel}
         >
           Cancel
-        </Button>
-        <Button type="submit" isLoading={pending}>
-          {amount > 0 ? `Pay ${money(amount)}` : "Pay"}
         </Button>
       </div>
     </form>

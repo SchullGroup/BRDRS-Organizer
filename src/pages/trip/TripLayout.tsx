@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
-import { CloudOff, MapPinOff } from "lucide-react";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Button } from "@/components/ui/Button";
 import { ApiError, errorMessage } from "@/services/api/client";
@@ -44,9 +43,9 @@ export const TripLayout = () => {
   if (isMissing(error)) {
     return (
       <PageMessage
-        icon={MapPinOff}
-        title="We couldn't find that trip"
-        text="It may have been deleted, the link may be wrong, or you may not be one of its organizers."
+        mood="lost"
+        title="We couldn’t find that trip"
+        text="It may have been deleted, the link may be wrong, or you may not be one of its organisers."
         action={
           <Button variant="outline" onClick={() => navigate("/trips")}>
             Back to my trips
@@ -61,8 +60,8 @@ export const TripLayout = () => {
   if (error) {
     return (
       <PageMessage
-        icon={CloudOff}
-        title="We couldn't load this trip"
+        mood="oops"
+        title="We couldn’t load this trip"
         text={errorMessage(error, "Something went wrong on our side.")}
         action={
           <Button
