@@ -16,7 +16,7 @@ import { useTab } from "../parts/useTab";
 import { edit } from "../store";
 import type { Session } from "../types";
 import { SessionSheet } from "./SessionSheet";
-import { clashes, hhmm, mins } from "./times";
+import { clashes, endOf, hhmm, mins, startOf } from "./times";
 
 /** Pixels for one minute on the timetable. */
 const PX = 1.7;
@@ -73,7 +73,9 @@ function Rooms({ onClose }: { onClose: () => void }) {
           onSubmit={(x) => {
             x.preventDefault();
             const to = name.trim();
-            if (!to || e.rooms.includes(to)) return;
+            if (!to) return;
+            if (e.rooms.some((r) => r.toLowerCase() === to.toLowerCase()))
+              return toast(`You already have ${to}`);
             edit(e.id, { rooms: [...e.rooms, to] });
             setName("");
           }}
@@ -105,11 +107,11 @@ export function Programme() {
   const all = show === "empty" ? [] : e.sessions;
   const today = all
     .filter((s) => s.day === day)
-    .sort((a, b) => a.start.localeCompare(b.start));
+    .sort((a, b) => startOf(e, a) - startOf(e, b));
   const doors =
     e.start && day === days[0] ? mins(e.start.slice(11, 16)) : 9 * 60;
   const fresh = (
-    start = today.length ? mins(today[today.length - 1].end) : doors,
+    start = today.length ? endOf(e, today[today.length - 1]) : doors,
     room = e.rooms[0],
   ): Session => ({
     id: "new",
@@ -162,10 +164,10 @@ export function Programme() {
 
   const rooms = [...new Set([...e.rooms, ...today.map((s) => s.room)])];
   const from = today.length
-    ? Math.floor(Math.min(...today.map((s) => mins(s.start))) / 60) * 60
+    ? Math.floor(Math.min(...today.map((s) => startOf(e, s))) / 60) * 60
     : doors;
   const to = today.length
-    ? Math.ceil(Math.max(...today.map((s) => mins(s.end))) / 60) * 60
+    ? Math.ceil(Math.max(...today.map((s) => endOf(e, s))) / 60) * 60
     : from + 240;
   const hours = Array.from(
     { length: (to - from) / 60 + 1 },
@@ -191,11 +193,11 @@ export function Programme() {
       type="button"
       className="ev-block"
       data-bad={bad.includes(s) ? "" : undefined}
-      data-small={mins(s.end) - mins(s.start) < 45 ? "" : undefined}
-      data-tiny={mins(s.end) - mins(s.start) < 25 ? "" : undefined}
+      data-small={endOf(e, s) - startOf(e, s) < 45 ? "" : undefined}
+      data-tiny={endOf(e, s) - startOf(e, s) < 25 ? "" : undefined}
       style={{
-        top: (mins(s.start) - from) * PX,
-        height: (mins(s.end) - mins(s.start)) * PX - 4,
+        top: (startOf(e, s) - from) * PX,
+        height: (endOf(e, s) - startOf(e, s)) * PX - 4,
       }}
       onClick={() => setOpen(s)}
     >

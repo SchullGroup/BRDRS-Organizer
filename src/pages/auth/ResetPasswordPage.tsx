@@ -43,7 +43,7 @@ export const ResetPasswordPage = () => {
       setFailure(
         errorMessage(
           error,
-          "We couldn't reset your password. Try again in a moment.",
+          "We couldn’t reset your password. Try again in a moment.",
         ),
       );
       setIsSubmitting(false);

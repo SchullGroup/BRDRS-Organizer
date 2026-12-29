@@ -219,7 +219,7 @@ export function WordsPanel({ d, change }: PanelProps) {
           rows={6}
           value={d.about}
           onChange={(x) => change({ about: x.target.value })}
-          hint="What the day feels like, who it's for, what to bring"
+          hint="What the day feels like, who it’s for, what to bring"
         />
         <Field
           label="Button"

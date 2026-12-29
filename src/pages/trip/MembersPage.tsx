@@ -238,8 +238,15 @@ export const MembersPage = () => {
           </Empty>
         </div>
       ) : (
-        <section aria-label="Members" className="k-card flush">
-          <div className="flex min-h-19 flex-wrap items-center gap-3 px-5 py-4 sm:px-6">
+        <section aria-label="Members" className="k-card flush overflow-clip">
+          <div
+            className={cn(
+              "flex min-h-19 flex-wrap items-center gap-3 px-5 py-4 sm:px-6",
+              // What you can do with the people you've picked stays in reach down the list.
+              selectedIds.length > 0 &&
+                "sticky top-0 z-10 rounded-t-[inherit] bg-(--surface) shadow-[0_1px_0_var(--line)]",
+            )}
+          >
             {selectedIds.length === 0 ? (
               <SegmentedTabs
                 label="Filter members"
@@ -718,6 +725,13 @@ const MemberRow = ({
       <td data-label="Paid">
         {member.exempt ? (
           <span className="text-(--soft)">Doesn’t pay</span>
+        ) : member.rsvp === "declined" ? (
+          // They owe nothing now, so there's no share to measure against.
+          <span className="text-(--soft)">
+            {member.paid > 0
+              ? `Had paid ${formatMoney(member.paid, trip.currency)}`
+              : "Nothing to pay"}
+          </span>
         ) : (
           <div className="flex w-42 flex-col gap-2 min-[721px]:max-xl:w-30">
             <p className="tabular-nums text-(--soft)">

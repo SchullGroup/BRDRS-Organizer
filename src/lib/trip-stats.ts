@@ -29,6 +29,31 @@ export function isActiveTrip(trip: Dated) {
 
 export type InstallmentState = "collected" | "overdue" | "next" | "scheduled";
 
+/**
+ * The dates one person pays on. Whoever was added after a payment's day pays it
+ * with the next one, so nobody is late the day they're invited. With no date
+ * left, it's due when the trip starts.
+ *
+ * TODO(copy): our assumption, for BRDRS to confirm.
+ * TODO(backend): count who's late the same way.
+ */
+export function paymentDatesFor(
+  trip: Pick<Trip, "paymentSchedule" | "startDate">,
+  member: Pick<Member, "addedAt">,
+): { dueDate: string; amount: number }[] {
+  const { addedAt } = member;
+  const all = [...trip.paymentSchedule].sort((a, b) =>
+    a.dueDate.localeCompare(b.dueDate),
+  );
+  const missed = addedAt ? all.filter((d) => d.dueDate <= addedAt) : [];
+  if (!addedAt || !missed.length) return all;
+  const amount = missed.reduce((sum, d) => sum + d.amount, 0);
+  const [next, ...later] = all.slice(missed.length);
+  return next
+    ? [{ ...next, amount: next.amount + amount }, ...later]
+    : [{ dueDate: trip.startDate ?? addedAt, amount }];
+}
+
 /** An installment is collected once everyone who owes has paid that far. */
 export function installmentStates(trip: Trip) {
   const payers = trip.members.filter((m) => memberOwedShare(trip, m) > 0);
@@ -41,7 +66,12 @@ export function installmentStates(trip: Trip) {
     soFar += installment.amount;
     const collected =
       payers.length > 0 &&
-      payers.every((m) => m.paid >= scaleToShare(trip, m, soFar));
+      payers.every(
+        (m) =>
+          m.paid >= scaleToShare(trip, m, soFar) ||
+          // It moved to a later date for them.
+          (m.addedAt !== null && installment.dueDate <= m.addedAt),
+      );
     let state: InstallmentState = "collected";
     if (!collected) {
       if (daysUntil(installment.dueDate) < 0) state = "overdue";
@@ -89,7 +119,7 @@ function dueSoFar(trip: Trip, member: Member) {
   if (!trip.paymentSchedule.length) {
     return trip.startDate && daysUntil(trip.startDate) <= 0 ? share : 0;
   }
-  const due = trip.paymentSchedule
+  const due = paymentDatesFor(trip, member)
     .filter((item) => daysUntil(item.dueDate) < 0)
     .reduce((sum, item) => sum + item.amount, 0);
   return Math.min(share, scaleToShare(trip, member, due));
@@ -140,7 +170,7 @@ export function tripActionItems(trip: Trip): ActionItem[] {
     items.push({
       id: "settle",
       title: "Trip ended · close it out",
-      detail: "Refund what's left and tell everyone it's settled",
+      detail: "Refund what’s left and tell everyone it’s settled",
       tone: "warning",
       to: "settlement",
     });

@@ -11,7 +11,9 @@ const INITIAL_VALUES: TripFormValues = {
   endDate: "",
   coverImage: null,
   note: "",
+  currency: "NGN",
   budgetPerPerson: "",
+  deposit: "",
   maxGroupSize: "",
   rsvpDeadline: "",
   approvalThreshold: "",
@@ -30,7 +32,6 @@ export const CreateTripPage = () => {
       title="Plan a new trip"
       description="You can change all of this later."
       initial={INITIAL_VALUES}
-      currency="NGN"
       submitLabel="Create the trip"
       submitError="We couldn’t create the trip. Try again."
       onSave={async (input, kind) => {

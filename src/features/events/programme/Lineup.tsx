@@ -14,7 +14,8 @@ import {
   TextArea,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import { many, newId, useShow, useTitle } from "../lib";
+import { showMistake } from "@/lib/showMistake";
+import { isEmail, many, newId, useShow, useTitle } from "../lib";
 import { Head, PhotoPick } from "../parts/bits";
 import { SortList } from "../parts/SortList";
 import { useEv } from "../parts/useEv";
@@ -47,16 +48,22 @@ function PersonSheet({
     },
   );
   const [ask, setAsk] = useState("yes");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(person?.email ?? "");
   const [tried, setTried] = useState(false);
   const [removing, setRemoving] = useState(false);
   const plays = e.sessions.filter((s) => s.people.includes(p.id)).length;
+  const badEmail =
+    !person && ask === "yes" && !isEmail(email)
+      ? "Enter an email, so we know where to send the invite"
+      : undefined;
   const save = () => {
     setTried(true);
-    if (!p.name.trim()) return;
+    showMistake();
+    if (!p.name.trim() || badEmail) return;
     const next = {
       ...p,
       name: p.name.trim(),
+      ...(!person && ask === "yes" && { email: email.trim() }),
       state: person
         ? p.state
         : ask === "yes"
@@ -115,12 +122,14 @@ function PersonSheet({
                     toast("Marked as confirmed. Save to add them to your page");
                   }}
                 >
-                  They've said yes
+                  They’ve said yes
                 </Btn>
                 <Btn
                   small
                   kind="soft"
-                  onClick={() => toast(`Invite sent again to ${p.name}`)}
+                  onClick={() =>
+                    toast(`Invite sent again to ${p.email ?? p.name}`)
+                  }
                 >
                   Send invite again
                 </Btn>
@@ -187,15 +196,16 @@ function PersonSheet({
               onPick={setAsk}
               items={[
                 { id: "yes", name: "Ask them to confirm" },
-                { id: "no", name: "They've already said yes" },
+                { id: "no", name: "They’ve already said yes" },
               ]}
             />
             {ask === "yes" && (
               <Field
-                label="Their email, or their manager's"
+                label="Their email, or their manager’s"
                 type="email"
                 value={email}
                 onChange={(x) => setEmail(x.target.value)}
+                error={tried ? badEmail : undefined}
                 hint="They get a link to accept, and to check how their name is spelled"
                 autoComplete="off"
               />
@@ -252,7 +262,7 @@ export function Lineup() {
   if (!people.length)
     return (
       <Page title="Line-up">
-        <Empty title="Who's on?" actions={<Btn onClick={add}>Add someone</Btn>}>
+        <Empty title="Who’s on?" actions={<Btn onClick={add}>Add someone</Btn>}>
           Speakers, DJs, bands, hosts. Start with the name people will come for.
         </Empty>
         {sheet}

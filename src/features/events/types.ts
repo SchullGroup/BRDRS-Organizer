@@ -1,6 +1,7 @@
 /** One event and everything its organiser runs. TODO(backend): agree these shapes with the API. */
+import type { Currency } from "@/types/trip";
 
-export type Currency = "NGN" | "GHS" | "KES" | "ZAR" | "TTD" | "JMD" | "BBD";
+export type { Currency };
 export type EventStatus =
   | "draft"
   | "onsale"
@@ -54,6 +55,8 @@ export interface Waiter {
   count: number;
   joined: string;
   state: "waiting" | "offered" | "bought";
+  /** What was offered, when it isn't the ticket they asked for. */
+  offer?: string;
 }
 
 export type OrderState = "paid" | "refunded" | "part" | "pending" | "failed";
@@ -114,6 +117,8 @@ export interface Masquerader {
   paid: number;
   reminded: string | null;
   released: boolean;
+  /** They have their costume. */
+  collected?: boolean;
 }
 
 export interface Session {
@@ -135,6 +140,8 @@ export interface Person {
   /** Size of the name on the bill: 1 headlines, 3 supports. */
   bill: 1 | 2 | 3;
   state: "confirmed" | "invited" | "declined";
+  /** Where their invite goes: theirs, or their manager's. */
+  email?: string;
   img?: string;
 }
 
@@ -146,6 +153,8 @@ export interface Stand {
   stand: string | null;
   fee: number;
   state: "asked" | "invited" | "unpaid" | "confirmed";
+  /** They paid the organiser themselves, so BRDRS isn't holding it. */
+  direct?: boolean;
 }
 
 /** The same kinds the public map uses. */
@@ -164,6 +173,15 @@ export interface MapPlace {
 }
 
 export type MerchArt = "tee" | "cap" | "tote" | "flask" | "towel";
+/** One thing someone bought from the shop. */
+export interface MerchSale {
+  id: string;
+  name: string;
+  email: string;
+  size: string | null;
+  collected: boolean;
+}
+
 export interface MerchItem {
   id: string;
   name: string;
@@ -172,6 +190,12 @@ export interface MerchItem {
   price: number;
   colours: { name: string; hex: string }[];
   sizes: string[];
+  /** How many went in each size, so they know what to print. */
+  bySize?: Record<string, number>;
+  /** Who bought each one. TODO(backend): from the shop's orders. */
+  sales?: MerchSale[];
+  /** Their own photo, instead of the drawing. */
+  photo?: string;
   stock: number;
   sold: number;
   on: boolean;
@@ -350,10 +374,14 @@ export interface Ev {
     summary: boolean;
   };
   page: { saved: PageDesign; live: PageDesign | null; at: string | null };
+  /** Badges scanned at a session ("session:id") or a stand ("stand:id"): each code, and the time. */
+  went: Record<string, Record<string, string>>;
   /** What was promised to ticket holders when plans changed. */
   change: {
     was: string | null;
     reason: string;
     refundsUntil: string | null;
+    /** Everything sent back when it was cancelled: tickets, costumes, merch and stands. */
+    returned?: number;
   } | null;
 }

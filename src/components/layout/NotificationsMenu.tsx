@@ -84,9 +84,10 @@ export const NotificationsMenu = () => {
 
   /** Where it goes: only trips you manage open here. */
   const destination = (n: AppNotification) =>
-    n.tripId && n.topic && trips?.some((t) => t.id === n.tripId)
+    n.to ??
+    (n.tripId && n.topic && trips?.some((t) => t.id === n.tripId)
       ? tripPath(n.tripId, SECTIONS[n.topic])
-      : undefined;
+      : undefined);
 
   const open = (n: AppNotification) => {
     if (!n.read) {
@@ -166,7 +167,8 @@ export const NotificationsMenu = () => {
           )}
           {list.status === "ready" && !items.length && (
             <p className="px-3 py-8 text-center text-[15px] text-(--soft)">
-              Nothing new. We’ll tell you here when something happens on a trip.
+              Nothing new. We’ll tell you here when something happens on a trip
+              or at an event.
             </p>
           )}
           {items.map((n) => (

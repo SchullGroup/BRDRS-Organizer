@@ -12,9 +12,15 @@ import {
 } from "@/kit/kit";
 import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
-import { addDays, span, today } from "./lib";
+import { addDays, today } from "./lib";
 import { BasicsForm, Made, type Basics } from "./StartFrom";
-import { dropTemplate, pastTrips, saveTemplate, useTemplates } from "./store";
+import { formatDateRange, formatMoney } from "@/components/format";
+import { useAction } from "@/hooks/useAction";
+import { tripPhase } from "@/lib/trip-stats";
+import { useTrips } from "@/stores/trips-context";
+import { Failed } from "./Gate";
+import { startFromTemplate } from "./start";
+import { dropTemplate, saveTemplate, useTemplates } from "./store";
 import "./groups.css";
 
 export function Templates() {
@@ -22,7 +28,11 @@ export function Templates() {
     { mine, all } = useTemplates(),
     ready = all.filter((t) => !t.mine),
     [big, ...rest] = ready,
-    past = q.get("show") === "empty" ? [] : pastTrips();
+    { trips } = useTrips(),
+    past =
+      q.get("show") === "empty"
+        ? []
+        : (trips ?? []).filter((t) => tripPhase(t) === "past");
   if (q.get("show") === "loading")
     return <Loading>Getting your templates</Loading>;
   return (
@@ -82,9 +92,9 @@ export function Templates() {
                 <RowLink
                   key={t.id}
                   to={`/trips/${t.id}/copy`}
-                  img={t.img}
+                  img={t.coverImageUrl}
                   title={t.name}
-                  note={span(t.start, t.end)}
+                  note={formatDateRange(t.startDate, t.endDate)}
                 />
               ))
             ) : (
@@ -106,7 +116,8 @@ export function TemplateDetail() {
     [q] = useSearchParams(),
     go = useNavigate();
   const start = addDays(today(), 90),
-    [busy, setBusy] = useState(false),
+    app = useTrips(),
+    { pending, error, run } = useAction(),
     [made, setMade] = useState<Basics | null>(
       q.get("show") === "made" && t ? { name: t.name, start } : null,
     ),
@@ -161,23 +172,27 @@ export function TemplateDetail() {
         <div className="grid gap-5">
           <Card
             title="Make it yours"
-            note={`Works best for ${t.people}. Budget roughly $${t.each.toLocaleString("en-US")} each before flights.`}
+            note={`Works best for ${t.people}. Budget roughly ${formatMoney(t.each, t.currency ?? "USD")} each before flights.`}
           >
             <BasicsForm
               name={t.name}
               start={start}
               nights={nights}
-              busy={busy}
+              busy={pending}
               action="Start this trip"
-              onMake={(b) => {
-                setBusy(true);
-                setTimeout(() => {
-                  setBusy(false);
-                  setMade(b);
+              onMake={(b) =>
+                void run(async () => {
+                  const { id, missed } = await startFromTemplate(t, b, app);
+                  if (missed)
+                    toast(
+                      "Some of the plan didn’t save. Add it to the draft yourself.",
+                    );
+                  setMade({ ...b, id });
                   scrollTo({ top: 0 });
-                }, 900);
-              }}
+                }, "We couldn’t start the trip. Try again.")
+              }
             />
+            <Failed>{error}</Failed>
           </Card>
           <Card title="When people pay">
             <ul className="grid gap-2.5">

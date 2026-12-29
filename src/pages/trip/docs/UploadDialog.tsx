@@ -399,12 +399,7 @@ const FileRow = ({
   const { file, problem, key, progress } = item;
   const canRetry = !!problem && !uploadProblem(file);
   return (
-    <li
-      className={cn(
-        "flex flex-col gap-3 rounded-(--r) p-4",
-        problem ? "bg-(--bad-bg)" : "bg-(--raise)",
-      )}
-    >
+    <li className="flex flex-col gap-3 rounded-(--r) bg-(--raise) p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 sm:flex-nowrap">
         <FileText aria-hidden className="size-6 shrink-0 text-(--soft)" />
         <span className="min-w-0 flex-1">

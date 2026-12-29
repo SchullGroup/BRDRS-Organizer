@@ -157,7 +157,7 @@ export function Badges() {
           />
           <p className="k-soft leading-relaxed">
             {all.length
-              ? `${many(all.length, "badge")} on ${many(sheets, "sheet")} of A4${twoSides ? ", printed on both sides" : ""}. In name order, so they're easy to hand out.`
+              ? `${many(all.length, "badge")} on ${many(sheets, "sheet")} of A4${twoSides ? ", printed on both sides" : ""}. In name order, so they’re easy to hand out.`
               : "Choose who to print for."}
           </p>
           {nameless > 0 && (
@@ -166,7 +166,7 @@ export function Badges() {
               actions={
                 <Btn
                   small
-                  kind="soft"
+                  kind="white"
                   onClick={() =>
                     toast(`Asked ${num(nameless)} people to add their names`)
                   }

@@ -37,7 +37,13 @@ export const AppLayout = () => {
   }, []);
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-(--canvas)">
+    <div className="relative flex h-dvh w-full overflow-hidden bg-(--canvas)">
+      <a
+        href="#page"
+        className="sr-only z-50 rounded-full bg-(--text) font-semibold text-(--canvas) focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:px-5 focus:py-3"
+      >
+        Skip to the page
+      </a>
       <Sidebar trip={trip} className="hidden lg:flex" />
 
       <DialogPrimitive.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -64,7 +70,7 @@ export const AppLayout = () => {
       </DialogPrimitive.Root>
 
       <div className="k-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:border-l lg:border-(--line)">
-        <div className="flex-1 overflow-y-auto">
+        <div className="relative flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-360 px-4 sm:px-6 lg:px-9">
             <Topbar
               handle={handle}
@@ -72,7 +78,7 @@ export const AppLayout = () => {
               section={section}
               onOpenMenu={() => setMenuOpen(true)}
             />
-            <main className="py-6 sm:py-7">
+            <main id="page" tabIndex={-1} className="py-6 outline-none sm:py-7">
               <Outlet />
             </main>
           </div>

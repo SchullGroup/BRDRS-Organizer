@@ -56,7 +56,7 @@ export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
                 {crumb.to ? (
                   <Link
                     to={crumb.to}
-                    className="rounded-md hover:text-(--text) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)"
+                    className="inline-block max-w-full truncate align-middle leading-11 rounded-md hover:text-(--text) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ink)"
                   >
                     {index === crumbs.length - 2 && (
                       <ChevronLeft

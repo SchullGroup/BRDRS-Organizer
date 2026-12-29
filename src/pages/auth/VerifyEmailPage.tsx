@@ -59,7 +59,7 @@ export const VerifyEmailPage = () => {
       setFailure(
         errorMessage(
           error,
-          "We couldn't verify your email. Try again in a moment.",
+          "We couldn’t verify your email. Try again in a moment.",
         ),
       );
       setIsSubmitting(false);
@@ -75,12 +75,12 @@ export const VerifyEmailPage = () => {
     setIsResending(true);
     try {
       await authService.resendVerificationCode(data.email);
-      setStatus(`We've sent a new 6-digit code to ${data.email}.`);
+      setStatus(`We’ve sent a new 6-digit code to ${data.email}.`);
     } catch (error) {
       setFailure(
         errorMessage(
           error,
-          "We couldn't send a new code. Try again in a moment.",
+          "We couldn’t send a new code. Try again in a moment.",
         ),
       );
     } finally {

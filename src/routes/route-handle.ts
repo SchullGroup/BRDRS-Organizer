@@ -74,10 +74,7 @@ export const handles = {
     search: { placeholder: "Search trips…", path: () => MEMBERS_PATH },
   },
   members: {
-    crumbs: (trip) => [
-      { label: "Members & RSVP", to: MEMBERS_PATH },
-      { label: trip?.name ?? "Trip" },
-    ],
+    crumbs: (trip) => tripCrumbs(trip, "Members & RSVP"),
     search: searchMembers,
   },
   itinerary: {

@@ -1,17 +1,19 @@
 import { useRef, useState } from "react";
 import type { z } from "zod";
-import { Chip, Field, inputClass } from "@/components/form/Field";
+import { Field, inputClass } from "@/components/form/Field";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { AffixInput } from "@/components/form/AffixInput";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { useAction } from "@/hooks/useAction";
+import { useKeepTyped } from "@/hooks/useKeepTyped";
 import { useCoverUpload } from "@/hooks/useCoverUpload";
 import { useZodForm } from "@/hooks/useZodForm";
 import {
   CURRENCY_SYMBOLS,
   formatDateRange,
+  formatLongDate,
   formatMoney,
   groupDigits,
   onlyDigits,
@@ -19,6 +21,7 @@ import {
   toISODate,
 } from "@/components/format";
 import {
+  depositSchedule,
   tripDetailsSchema,
   tripDraftSchema,
   tripFormSchema,
@@ -28,8 +31,12 @@ import {
 } from "@/lib/schemas/trip";
 import { Lines } from "@/kit/kit";
 import type { TripInput } from "@/services/trips";
-import { CURRENCIES, type Currency } from "@/types/trip";
-import { CoverUpload, DestinationPicker } from "./TripFields";
+import {
+  CoverUpload,
+  CurrencyField,
+  DestinationField,
+  PayInField,
+} from "./TripFields";
 import { TripPhoto } from "./TripPhoto";
 import { TripStepper } from "./TripStepper";
 
@@ -51,8 +58,6 @@ interface TripFormProps {
   initial: TripFormValues;
   /** The cover image the trip already has. */
   initialCoverUrl?: string;
-  /** What the amounts are in. */
-  currency: Currency;
   submitLabel: string;
   /** Shown when submitting fails without a message of its own. */
   submitError: string;
@@ -72,7 +77,6 @@ export const TripForm = ({
   description,
   initial,
   initialCoverUrl,
-  currency,
   submitLabel,
   submitError,
   onSave,
@@ -86,8 +90,17 @@ export const TripForm = ({
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const { error, run } = useAction();
   const [saving, setSaving] = useState<SaveKind | null>(null);
+  const [untouched] = useState(() => JSON.stringify(initial));
+  const { ask } = useKeepTyped(!saving && JSON.stringify(values) !== untouched);
   const today = toISODate(startOfToday());
+  const { currency } = values;
   const symbol = CURRENCY_SYMBOLS[currency];
+  const parts = depositSchedule({
+    budgetPerPerson: Number(values.budgetPerPerson) || null,
+    deposit: Number(values.deposit) || null,
+    rsvpDeadline: values.rsvpDeadline || null,
+    startDate: values.startDate || null,
+  });
 
   const cover = useCoverUpload(initialCoverUrl, (file) =>
     setValue("coverImage", file),
@@ -137,7 +150,7 @@ export const TripForm = ({
         if (step === 1) {
           if (validate(tripDetailsSchema)) goTo(2);
         } else {
-          void save(check(tripFormSchema(currency)), "trip");
+          void save(check(tripFormSchema), "trip");
         }
       }}
       className="k-page"
@@ -188,10 +201,10 @@ export const TripForm = ({
                 )}
               </Field>
 
-              <DestinationPicker
+              <DestinationField
                 value={values.destination}
                 error={errors.destination}
-                onChange={(city) => setValue("destination", city)}
+                onChange={(place) => setValue("destination", place)}
               />
 
               <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
@@ -256,6 +269,34 @@ export const TripForm = ({
               </h2>
 
               <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
+                <CurrencyField
+                  value={currency}
+                  hint="You can’t change this once people have paid"
+                  onChange={(next) => {
+                    setValue("currencies", [
+                      next,
+                      ...values.currencies.filter(
+                        (c) => c !== next && c !== currency,
+                      ),
+                    ]);
+                    setValue("currency", next);
+                  }}
+                />
+                <Field label="Room for" error={errors.maxGroupSize}>
+                  {(control) => (
+                    <AffixInput
+                      {...control}
+                      data-field="maxGroupSize"
+                      suffix="people"
+                      inputMode="numeric"
+                      placeholder="12"
+                      value={values.maxGroupSize}
+                      onChange={(v) =>
+                        setValue("maxGroupSize", onlyDigits(v).slice(0, 3))
+                      }
+                    />
+                  )}
+                </Field>
                 <Field
                   label="Each person pays"
                   hint="People see this on the invite"
@@ -275,18 +316,19 @@ export const TripForm = ({
                     />
                   )}
                 </Field>
-                <Field label="Room for" error={errors.maxGroupSize}>
+                <Field
+                  label="Deposit to hold a place (optional)"
+                  hint="Part of what they pay, not on top"
+                  error={errors.deposit}
+                >
                   {(control) => (
                     <AffixInput
                       {...control}
-                      data-field="maxGroupSize"
-                      suffix="people"
+                      data-field="deposit"
+                      prefix={symbol}
                       inputMode="numeric"
-                      placeholder="12"
-                      value={values.maxGroupSize}
-                      onChange={(v) =>
-                        setValue("maxGroupSize", onlyDigits(v).slice(0, 3))
-                      }
+                      value={groupDigits(values.deposit)}
+                      onChange={(v) => setValue("deposit", onlyDigits(v))}
                     />
                   )}
                 </Field>
@@ -308,60 +350,29 @@ export const TripForm = ({
                     />
                   )}
                 </Field>
-                <Field
-                  label="Ask me above"
-                  hint="Bookings over this wait for you"
-                  error={errors.approvalThreshold}
-                >
-                  {(control) => (
-                    <AffixInput
-                      {...control}
-                      data-field="approvalThreshold"
-                      prefix={symbol}
-                      inputMode="numeric"
-                      placeholder="50,000"
-                      value={groupDigits(values.approvalThreshold)}
-                      onChange={(v) =>
-                        setValue("approvalThreshold", onlyDigits(v))
-                      }
-                    />
-                  )}
-                </Field>
               </div>
 
-              <Field
-                group
-                label="What can people pay in?"
-                hint={`The wallet turns it into ${currency}.`}
+              {parts && (
+                <div className="rounded-(--r) bg-(--raise) px-5 py-4">
+                  <p className="font-semibold">So each person pays</p>
+                  <Lines
+                    rows={parts.map((part) => ({
+                      label: `${part.label}, by ${formatLongDate(part.dueDate)}`,
+                      value: formatMoney(part.amount, currency),
+                    }))}
+                  />
+                  <p className="o-hint mt-2">
+                    Change the dates or split it further in the group wallet.
+                  </p>
+                </div>
+              )}
+
+              <PayInField
+                own={currency}
+                value={values.currencies}
                 error={errors.currencies}
-              >
-                {() => (
-                  <div className="flex flex-wrap gap-2">
-                    {CURRENCIES.map((currency, index) => {
-                      const selected = values.currencies.includes(currency);
-                      return (
-                        <Chip
-                          key={currency}
-                          data-field={index === 0 ? "currencies" : undefined}
-                          selected={selected}
-                          onClick={() =>
-                            setValue(
-                              "currencies",
-                              selected
-                                ? values.currencies.filter(
-                                    (c) => c !== currency,
-                                  )
-                                : [...values.currencies, currency],
-                            )
-                          }
-                        >
-                          {currency}
-                        </Chip>
-                      );
-                    })}
-                  </div>
-                )}
-              </Field>
+                onChange={(currencies) => setValue("currencies", currencies)}
+              />
 
               <div className="flex flex-col gap-6">
                 <ToggleRow
@@ -415,12 +426,9 @@ export const TripForm = ({
             )}
           </div>
         </div>
-        <InvitePreview
-          values={values}
-          cover={cover.preview}
-          currency={currency}
-        />
+        <InvitePreview values={values} cover={cover.preview} />
       </div>
+      {ask}
     </form>
   );
 };
@@ -431,13 +439,13 @@ const stepClass = "k-card flex min-w-0 flex-col gap-6";
 const InvitePreview = ({
   values,
   cover,
-  currency,
 }: {
   values: TripFormValues;
   cover: string | null;
-  currency: Currency;
 }) => {
-  const budget = Number(values.budgetPerPerson);
+  const { currency } = values,
+    budget = Number(values.budgetPerPerson),
+    deposit = Number(values.deposit);
   const dates =
     values.startDate && values.endDate >= values.startDate
       ? formatDateRange(values.startDate, values.endDate)
@@ -474,6 +482,14 @@ const InvitePreview = ({
                   {
                     label: "Each person pays",
                     value: formatMoney(budget, currency),
+                  },
+                ]
+              : []),
+            ...(deposit > 0 && deposit < budget
+              ? [
+                  {
+                    label: "To hold a place",
+                    value: formatMoney(deposit, currency),
                   },
                 ]
               : []),

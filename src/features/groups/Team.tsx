@@ -16,11 +16,13 @@ import {
   Status,
   Toggle,
 } from "@/kit/kit";
+import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
+import { errorMessage } from "@/services/api/client";
+import { showMistake } from "@/lib/showMistake";
 import { ALL_CAN } from "./data";
-import { TripGate, type TripProps } from "./Gate";
+import { Failed, TripGate, type TripProps } from "./Gate";
 import { first, going, names } from "./lib";
-import { edit, editPerson } from "./store";
 import type { Can, Person } from "./types";
 
 const CAN: Record<Can, [string, string]> = {
@@ -69,7 +71,11 @@ type SetId = (typeof SETS)[number]["id"];
 export const Team = () => (
   <TripGate>{(p) => <TeamPage key={p.at} {...p} />}</TripGate>
 );
-function TeamPage({ trip, at, path, co }: TripProps) {
+/** Says how it went, for buttons that act straight away. */
+const say = (doing: Promise<unknown>, done: () => void, failed: string) =>
+  void doing.then(done, (error: unknown) => toast(errorMessage(error, failed)));
+
+function TeamPage({ trip, path, co, does }: TripProps) {
   const [q] = useSearchParams(),
     [asking, setAsking] = useState(q.get("open") === "ask"),
     [gone, setGone] = useState<Person | null>(null),
@@ -92,21 +98,23 @@ function TeamPage({ trip, at, path, co }: TripProps) {
   if (co && me)
     return (
       <Helper
-        {...{ trip, at, path }}
+        {...{ trip, path, does }}
         me={me}
         boss={boss?.name ?? "The organiser"}
       />
     );
-  const flip = (p: Person, can: Can, on: boolean) => {
-    editPerson(at, p.id, (x) => ({
-      can: on
-        ? [...(x.can ?? []), can]
-        : (x.can ?? []).filter((y) => y !== can),
-    }));
-    toast(
-      `${first(p)} ${on ? "can now" : "can’t"} ${CAN[can][0].toLowerCase()}`,
+  const flip = (p: Person, can: Can, on: boolean) =>
+    say(
+      does.allow(
+        p.id,
+        on ? [...(p.can ?? []), can] : (p.can ?? []).filter((y) => y !== can),
+      ),
+      () =>
+        toast(
+          `${first(p)} ${on ? "can now" : "can’t"} ${CAN[can][0].toLowerCase()}`,
+        ),
+      "We couldn’t change that. Try again.",
     );
-  };
   return (
     <Page
       title="Co-organisers"
@@ -133,9 +141,9 @@ function TeamPage({ trip, at, path, co }: TripProps) {
       {trip.asked.length > 0 && (
         <Card title="Waiting for an answer">
           {trip.asked.map((a) => (
-            <div key={a.contact} className="groups-asked">
+            <div key={a.id ?? a.contact} className="groups-asked">
               <p>
-                <b>{a.contact}</b>
+                <b>{a.name ?? a.contact}</b>
                 <small>
                   Asked to {names(a.can.map((x) => CAN[x][0].toLowerCase()))}
                 </small>
@@ -144,22 +152,26 @@ function TeamPage({ trip, at, path, co }: TripProps) {
                 <Btn
                   small
                   kind="soft"
-                  onClick={() => toast(`Asked ${a.contact} again`)}
+                  onClick={() =>
+                    say(
+                      does.askAgain(a.id ?? a.contact),
+                      () => toast(`Asked ${a.name ?? a.contact} again`),
+                      "We couldn’t ask them again. Try again.",
+                    )
+                  }
                 >
                   Ask again
                 </Btn>
                 <Btn
                   small
                   kind="ghost"
-                  onClick={() => {
-                    edit(at, (t) => ({
-                      asked: t.asked.filter((x) => x.contact !== a.contact),
-                    }));
-                    toast("Request taken back", {
-                      label: "Undo",
-                      run: () => edit(at, (t) => ({ asked: [...t.asked, a] })),
-                    });
-                  }}
+                  onClick={() =>
+                    say(
+                      does.takeBack(a.id ?? a.contact),
+                      () => toast("Request taken back"),
+                      "We couldn’t take it back. Try again.",
+                    )
+                  }
                 >
                   Take it back
                 </Btn>
@@ -221,11 +233,15 @@ function TeamPage({ trip, at, path, co }: TripProps) {
         />
       </Card>
       <AskSheet
-        {...{ trip, at }}
+        {...{ trip, does }}
         open={asking}
         onClose={() => setAsking(false)}
       />
-      <HandSheet {...{ at, team }} open={hand} onClose={() => setHand(false)} />
+      <HandSheet
+        {...{ does, team }}
+        open={hand}
+        onClose={() => setHand(false)}
+      />
       <Confirm
         open={!!gone}
         onClose={() => setGone(null)}
@@ -234,13 +250,22 @@ function TeamPage({ trip, at, path, co }: TripProps) {
         danger
         onConfirm={() => {
           if (gone) {
-            const was = gone.can;
-            editPerson(at, gone.id, () => ({ role: "member", can: undefined }));
-            toast(`${first(gone)} is a member again`, {
-              label: "Undo",
-              run: () =>
-                editPerson(at, gone.id, () => ({ role: "co", can: was })),
-            });
+            const who = gone,
+              was = gone.can ?? [];
+            say(
+              does.demote(who.id),
+              () =>
+                toast(`${first(who)} is a member again`, {
+                  label: "Undo",
+                  run: () =>
+                    say(
+                      does.promote(who.id, was),
+                      () => toast(`${first(who)} is a co-organiser again`),
+                      "We couldn’t undo that. Add them again.",
+                    ),
+                }),
+              "We couldn’t remove them. Try again.",
+            );
           }
           setGone(null);
         }}
@@ -252,41 +277,50 @@ function TeamPage({ trip, at, path, co }: TripProps) {
   );
 }
 
+const EMAIL = /^\S+@\S+\.\S+$/,
+  PHONE = /^\+\d[\d ]{7,17}$/;
 function AskSheet({
   trip,
-  at,
+  does,
   open,
   onClose,
-}: {
-  trip: TripProps["trip"];
-  at: string;
-  open: boolean;
-  onClose: () => void;
-}) {
-  const list = going(trip).filter((p) => p.role === "member"),
+}: Pick<TripProps, "trip" | "does"> & { open: boolean; onClose: () => void }) {
+  const waiting = new Set(trip.asked.map((a) => a.id)),
+    list = going(trip).filter((p) => p.role === "member" && !waiting.has(p.id)),
     [who, setWho] = useState<string>(""),
-    [mail, setMail] = useState(""),
+    [name, setName] = useState(""),
+    [contact, setContact] = useState(""),
     [role, setRole] = useState<SetId>("plan"),
-    [tried, setTried] = useState(false);
-  const bad = who === "else" ? !/^\S+@\S+\.\S+$/.test(mail.trim()) : !who;
-  const send = () => {
+    [tried, setTried] = useState(false),
+    { pending, error, run } = useAction();
+  const other = who === "else",
+    noName = other && name.trim().length < 2,
+    noWay = other && !EMAIL.test(contact.trim()) && !PHONE.test(contact.trim()),
+    bad = !who || noName || noWay,
+    picked = list.find((p) => p.id === who);
+  const send = async () => {
     setTried(true);
+    showMistake();
     if (bad) return;
-    const contact =
-      who === "else"
-        ? mail.trim()
-        : (list.find((p) => p.id === who)?.contact ?? "");
-    edit(at, (t) => ({
-      asked: [
-        ...t.asked.filter((x) => x.contact !== contact),
-        { contact, can: [...(SETS.find((s) => s.id === role)?.can ?? [])] },
-      ],
-    }));
+    const can: Can[] = [...(SETS.find((s) => s.id === role)?.can ?? [])],
+      them = {
+        name: name.trim(),
+        contact: contact.trim().replace(/ /g, ""),
+        can,
+      };
+    const done = await run(
+      () => (picked ? does.promote(picked.id, can) : does.invite(them)),
+      "We couldn’t add them. If they’re on the trip already, pick their name above.",
+    );
+    if (!done) return;
     toast(
-      `We’ve asked ${who === "else" ? contact : list.find((p) => p.id === who)?.name}`,
+      picked
+        ? `${first(picked)} is a co-organiser now`
+        : `We’ve asked ${them.name}`,
     );
     setWho("");
-    setMail("");
+    setName("");
+    setContact("");
     setTried(false);
     onClose();
   };
@@ -297,7 +331,9 @@ function AskSheet({
       title="Who could help?"
       actions={
         <>
-          <Btn onClick={send}>Ask them</Btn>
+          <Btn busy={pending} onClick={() => void send()}>
+            {picked ? `Make ${first(picked)} a co-organiser` : "Ask them"}
+          </Btn>
           <Btn kind="soft" onClick={onClose}>
             Not now
           </Btn>
@@ -335,15 +371,29 @@ function AskSheet({
             Choose who to ask.
           </p>
         )}
-        {who === "else" && (
-          <Field
-            label="Their email"
-            type="email"
-            autoFocus
-            value={mail}
-            onChange={(e) => setMail(e.target.value)}
-            error={tried && bad ? "Check the email address." : undefined}
-          />
+        {other && (
+          <>
+            <Field
+              label="Their name"
+              autoFocus
+              maxLength={100}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              error={tried && noName ? "Type their name." : undefined}
+            />
+            <Field
+              label="Their email or phone number"
+              value={contact}
+              autoCapitalize="none"
+              onChange={(e) => setContact(e.target.value)}
+              hint="Start a phone number with its country code, like +44"
+              error={
+                tried && noWay
+                  ? "Check the email address or phone number."
+                  : undefined
+              }
+            />
+          </>
         )}
         <PickOne<SetId>
           label="What can they do?"
@@ -352,26 +402,31 @@ function AskSheet({
           items={SETS.map(({ id, title, note }) => ({ id, title, note }))}
         />
         <p className="k-soft text-[15px]">
-          You can change this for each person later.
+          {other
+            ? "They join the trip too, once they say yes. "
+            : "They’ll be told straight away. "}
+          You can change what each person can do later.
         </p>
+        <Failed>{error}</Failed>
       </div>
     </Sheet>
   );
 }
 
 function HandSheet({
-  at,
+  does,
   team,
   open,
   onClose,
 }: {
-  at: string;
+  does: TripProps["does"];
   team: Person[];
   open: boolean;
   onClose: () => void;
 }) {
   const [to, setTo] = useState<string | null>(null),
-    p = team.find((x) => x.id === to);
+    p = team.find((x) => x.id === to),
+    { pending, error, run } = useAction();
   return (
     <Sheet
       open={open}
@@ -382,20 +437,18 @@ function HandSheet({
           <Btn
             kind="danger"
             disabled={!p}
-            onClick={() => {
-              if (!p) return;
-              edit(at, (t) => ({
-                people: t.people.map((x) =>
-                  x.id === p.id
-                    ? { ...x, role: "organiser" as const, can: undefined }
-                    : x.role === "organiser"
-                      ? { ...x, role: "co" as const, can: ALL_CAN }
-                      : x,
-                ),
-              }));
-              toast(`${first(p)} is the main organiser now`);
-              onClose();
-            }}
+            busy={pending}
+            onClick={() =>
+              p &&
+              void run(
+                () => does.handOver(p.id),
+                "You’re still the main organiser. Try again.",
+              ).then((done) => {
+                if (!done) return;
+                toast(`${first(p)} is the main organiser now`);
+                onClose();
+              })
+            }
           >
             {p ? `Make ${first(p)} the organiser` : "Choose someone"}
           </Btn>
@@ -419,6 +472,7 @@ function HandSheet({
         They’ll control the money and can cancel the trip. You’ll stay on as a
         co-organiser, and only they can hand it back.
       </p>
+      <Failed>{error}</Failed>
     </Sheet>
   );
 }
@@ -426,11 +480,11 @@ function HandSheet({
 /** What a co-organiser sees of this page: what they've been trusted with, and a way out. */
 function Helper({
   trip,
-  at,
   path,
+  does,
   me,
   boss,
-}: Omit<TripProps, "show" | "co"> & { me: Person; boss: string }) {
+}: Pick<TripProps, "trip" | "path" | "does"> & { me: Person; boss: string }) {
   const [sure, setSure] = useState(false),
     yes = ALL_CAN.filter((c) => me.can?.includes(c)),
     no = ALL_CAN.filter((c) => !me.can?.includes(c));
@@ -483,7 +537,11 @@ function Helper({
         title="Stop helping run this trip?"
         action="Stop helping"
         onConfirm={() => {
-          editPerson(at, me.id, () => ({ role: "member", can: undefined }));
+          say(
+            does.demote(me.id),
+            () => toast("You’ve stopped helping"),
+            `We couldn’t do that. Ask ${boss.split(" ")[0]} to remove you.`,
+          );
           setSure(false);
         }}
       >

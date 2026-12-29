@@ -3,6 +3,7 @@
  * routes. It's the same inbox as the mobile app's, so it has more than trips
  * in it, and reading one here reads it there too.
  */
+import { eventPath, tripPath } from "@/config/navigation";
 import { api } from "@/services/api/client";
 
 interface BackendNotification {
@@ -36,6 +37,8 @@ export interface AppNotification {
   /** Set when it's about a group trip. */
   tripId?: string;
   topic?: NotificationTopic;
+  /** Set when it's about an event, or about a trip's money. The page that answers it. */
+  to?: string;
 }
 
 const text = (value: unknown) =>
@@ -49,6 +52,32 @@ function topicOf(metadata: Record<string, unknown>): NotificationTopic {
   return "trip";
 }
 
+/**
+ * TODO(backend): send `eventId` with event notifications, and `topic` with these.
+ * Without a topic, a trip's go to its home page.
+ */
+const EVENT_PAGES: Record<string, string> = {
+  refund: "orders?tab=asked",
+  sales: "sales",
+  "sold-out": "tickets",
+  summary: "summary",
+};
+const MONEY_PAGES: Record<string, string> = {
+  late: "collect?tab=late",
+  paid: "collect",
+  refund: "refund",
+  deadline: "members",
+};
+function pageOf(metadata: Record<string, unknown> | null) {
+  const topic = text(metadata?.topic) ?? "";
+  const eventId = text(metadata?.eventId);
+  if (eventId) return eventPath(eventId, EVENT_PAGES[topic]);
+  const tripId = text(metadata?.tripId);
+  return tripId && MONEY_PAGES[topic]
+    ? tripPath(tripId, MONEY_PAGES[topic])
+    : undefined;
+}
+
 const toNotification = (n: BackendNotification): AppNotification => {
   const tripId = text(n.metadata?.tripId);
   return {
@@ -59,6 +88,7 @@ const toNotification = (n: BackendNotification): AppNotification => {
     at: n.createdAt,
     tripId,
     topic: tripId && n.metadata ? topicOf(n.metadata) : undefined,
+    to: pageOf(n.metadata),
   };
 };
 

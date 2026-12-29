@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useBlocker, useLocation } from "react-router-dom";
-import { Btn, Card, Confirm, Notice, Page, Toggle } from "@/kit/kit";
+import { Card, Confirm, Notice, Page, Toggle } from "@/kit/kit";
+import { SaveBar } from "@/components/SaveBar";
 import { toast } from "@/kit/toast";
+import { showMistake } from "@/lib/showMistake";
 import { many, useTitle } from "../lib";
 import { check, type Bad, type Known } from "../parts/check";
 import {
@@ -75,12 +77,12 @@ export function Details() {
   const save = () => {
     const wrong = {
       ...check(v, "basics"),
-      ...(e.start && check(v, "when")),
-      ...(e.venue && check(v, "where")),
+      ...((e.start || v.start) && check(v, "when", e.start)),
+      ...((e.venue || v.venue || v.city !== e.city) && check(v, "where")),
     };
     setBad(wrong);
-    if (Object.keys(wrong).length)
-      return toast("Fix the fields marked in red, then save");
+    showMistake();
+    if (Object.keys(wrong).length) return;
     if (moved && people) setAsking(true);
     else write(false);
   };
@@ -89,15 +91,10 @@ export function Details() {
     <Page
       title="Event details"
       intro="The facts. How your page looks is set in Event page."
-      actions={
-        <Btn onClick={save} disabled={!dirty}>
-          {dirty ? "Save changes" : "Changes saved"}
-        </Btn>
-      }
     >
       {e.status === "cancelled" && (
         <Notice tone="bad" title="This event is cancelled">
-          Changes here won't be seen by anyone.
+          Changes here won’t be seen by anyone.
         </Notice>
       )}
       <div className="ev-details">
@@ -112,7 +109,7 @@ export function Details() {
               title="Dates and times"
               note={
                 people
-                  ? `${many(people, "person", "people")} have tickets. We'll ask before telling them about a change.`
+                  ? `${many(people, "person has", "people have")} tickets. We’ll ask before telling them about a change.`
                   : undefined
               }
             >
@@ -124,7 +121,14 @@ export function Details() {
           <div id="where" className="scroll-mt-6">
             <Card title="Venue">
               <div className="k-form gap-5!">
-                <WhereFields v={v} set={set} bad={bad} />
+                <WhereFields
+                  v={v}
+                  set={set}
+                  bad={bad}
+                  sold={
+                    e.orders.some((o) => o.total > 0) || e.masquerade.length > 0
+                  }
+                />
               </div>
             </Card>
           </div>
@@ -143,6 +147,14 @@ export function Details() {
           />
         </Card>
       </div>
+      <SaveBar
+        show={dirty}
+        onSave={save}
+        onUndo={() => {
+          setV(saved);
+          setBad({});
+        }}
+      />
       <Confirm
         open={asking}
         onClose={() => setAsking(false)}
@@ -150,9 +162,9 @@ export function Details() {
         action="Save and tell them"
         onConfirm={() => write(true)}
       >
-        {many(people, "person", "people")} have tickets, and you've changed when
-        or where it happens. Saving emails them the new details and sends a push
-        notification. Their tickets still work.
+        {many(people, "person has", "people have")} tickets, and you’ve changed
+        when or where it happens. Saving emails them the new details and sends a
+        push notification. Their tickets still work.
       </Confirm>
       <Confirm
         open={leave.state === "blocked"}
@@ -162,7 +174,7 @@ export function Details() {
         danger
         onConfirm={() => leave.proceed?.()}
       >
-        You have changes on this page that aren't saved.
+        You have changes on this page that aren’t saved.
       </Confirm>
     </Page>
   );

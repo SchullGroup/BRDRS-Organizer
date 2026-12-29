@@ -1,5 +1,23 @@
-/** The currencies BRDRS-BACKEND takes. */
-export const CURRENCIES = ["NGN", "USD", "GBP", "EUR"] as const;
+/**
+ * What a trip can be priced in, and what people can pay in: our markets'
+ * own money first, then the money people are paid in abroad.
+ * TODO(backend): it takes NGN, USD, GBP and EUR today; the rest need adding.
+ */
+export const CURRENCIES = [
+  "NGN",
+  "GHS",
+  "KES",
+  "ZAR",
+  "RWF",
+  "TTD",
+  "JMD",
+  "BBD",
+  "XCD",
+  "USD",
+  "GBP",
+  "EUR",
+  "CAD",
+] as const;
 export type Currency = (typeof CURRENCIES)[number];
 
 export type TripStatus =
@@ -33,6 +51,8 @@ export interface Member {
   roomShare: number;
   /** Their own RSVP date, YYYY-MM-DD; null when the trip's deadline applies. */
   rsvpBy: string | null;
+  /** The day they were added, YYYY-MM-DD; null when it isn't known. */
+  addedAt: string | null;
   /** The last time they did anything on the trip. */
   lastActiveAt: string | null;
   /** They've joined with a BRDRS account, so they can be notified. */
@@ -185,6 +205,8 @@ export interface Trip extends TripBasics {
   note: string;
   /** 0 when there's no budget yet. */
   budgetPerPerson: number;
+  /** What holds a place, before the group wallet is set up with it. */
+  deposit: number | null;
   maxGroupSize: number | null;
   /** Places on the trip, besides its destination. */
   cities: string[];
@@ -207,6 +229,8 @@ export interface Trip extends TripBasics {
   wallet: WalletSettings | null;
   /** What's in the group wallet now. */
   walletBalance: number;
+  /** Cash people gave an organizer: it counts, but isn't in the wallet yet. */
+  walletCash: number;
   /** Spent from the wallet, on bookings and on splits. */
   walletSpent: number;
   /** How many bookings the wallet has paid for. */
@@ -259,6 +283,7 @@ export type TripMoneyPart = Pick<
   | "paymentSchedule"
   | "wallet"
   | "walletBalance"
+  | "walletCash"
   | "walletSpent"
   | "walletBookings"
   | "walletRefunded"

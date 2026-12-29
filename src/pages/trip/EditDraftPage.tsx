@@ -30,7 +30,6 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
       description="Fill in what’s missing, then invite people."
       initial={tripFormValues(trip)}
       initialCoverUrl={trip.coverImageUrl}
-      currency={trip.currency}
       submitLabel="Publish the trip"
       submitError="We couldn’t publish the trip. Try again."
       onSave={async (input, kind) => {

@@ -1,9 +1,11 @@
 /* The questions about an event, used when creating it and when editing it later. */
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
-import { Btn, Field, PickOne, Select, TextArea } from "@/kit/kit";
-import { addDays, day, newId, TODAY } from "../lib";
-import { AGES, CITIES, KINDS } from "../places";
+import { Btn, Field, Pills, PickOne, Select, TextArea } from "@/kit/kit";
+import { CURRENCY_NAMES } from "@/lib/format";
+import { CURRENCIES } from "@/types/trip";
+import { addDays, day, newId, sign, TODAY } from "../lib";
+import { AGES, CITIES, FAR, KINDS } from "../places";
 import type { Person } from "../types";
 import { PhotoPick } from "./bits";
 import type { Bad, Known } from "./check";
@@ -13,6 +15,8 @@ interface Part {
   v: Known;
   set: (change: Partial<Known>) => void;
   bad?: Bad;
+  /** People have already paid in this currency, so it can't change. */
+  sold?: boolean;
 }
 
 export function BasicsFields({ v, set, bad = {} }: Part) {
@@ -64,8 +68,11 @@ export function WhenFields({ v, set, bad = {} }: Part) {
   const [d1, t1] = split(v.start, "18:00");
   const [d2, t2] = split(v.end, "23:00");
   const start = (d: string, t: string) => {
-    // Most events end the same day, or in the small hours of the next one.
-    const last = !d2 || d2 < d ? (t2 <= t ? addDays(d, 1) : d) : d2;
+    // Most events end the same day, or in the small hours of the next one. Moving the first day keeps the length.
+    const last =
+      d1 && d2 && d !== d1
+        ? addDays(d2, Math.round((Date.parse(d) - Date.parse(d1)) / 864e5))
+        : d2 || (t2 <= t ? addDays(d, 1) : d);
     set({ start: `${d}T${t}`, end: `${last}T${t2}` });
   };
   return (
@@ -119,21 +126,33 @@ export function WhenFields({ v, set, bad = {} }: Part) {
   );
 }
 
-export function WhereFields({ v, set, bad = {} }: Part) {
+const ELSEWHERE = "Somewhere else";
+export function WhereFields({ v, set, bad = {}, sold }: Part) {
+  const [own, setOwn] = useState(
+    () => !!v.city && !CITIES.some((c) => c.name === v.city),
+  );
+  // A place we don't know yet starts zoomed out, so there's land to drag to.
+  const [far, setFar] = useState(false);
   const pick = (name: string) => {
     const c = CITIES.find((x) => x.name === name);
-    if (c)
-      set({ city: c.name, world: c.world, currency: c.currency, at: c.at });
+    setOwn(!c);
+    setFar(!c);
+    if (!c) return set({ city: "", at: FAR[v.world] });
+    set({
+      city: c.name,
+      world: c.world,
+      at: c.at,
+      ...(!sold && { currency: c.currency }),
+    });
   };
   return (
     <>
       <div className="k-two items-start">
         <Select
           label="City"
-          value={v.city}
+          value={own ? ELSEWHERE : v.city}
           onChange={(x) => pick(x.target.value)}
-          error={bad.city}
-          hint="This also sets the currency you sell in"
+          error={own ? undefined : bad.city}
         >
           <option value="" disabled>
             Choose a city
@@ -152,7 +171,19 @@ export function WhereFields({ v, set, bad = {} }: Part) {
               </option>
             ))}
           </optgroup>
+          <option value={ELSEWHERE}>{ELSEWHERE}</option>
         </Select>
+        {own && (
+          <Field
+            label="Which city or town?"
+            value={v.city}
+            maxLength={60}
+            onChange={(x) => set({ city: x.target.value })}
+            error={bad.city && "Type the city or town"}
+            placeholder="Kigali"
+            autoComplete="off"
+          />
+        )}
         <Field
           label="Venue"
           value={v.venue}
@@ -161,24 +192,63 @@ export function WhereFields({ v, set, bad = {} }: Part) {
           placeholder="Poui Tree Grounds"
         />
       </div>
+      {own && (
+        <div className="grid gap-3">
+          <span className="k-legend">Which side of BRDRS should show it?</span>
+          <Pills
+            label="Which side of BRDRS should show it?"
+            value={v.world}
+            onPick={(world) =>
+              set({
+                world,
+                ...(far && { at: FAR[world] }),
+              })
+            }
+            items={[
+              { id: "detty", name: "Africa" },
+              { id: "mash", name: "The Caribbean" },
+            ]}
+          />
+        </div>
+      )}
+      <Select
+        label="Prices are in"
+        value={v.currency}
+        onChange={(x) => set({ currency: x.target.value as Known["currency"] })}
+        disabled={sold}
+        hint={
+          sold
+            ? "Fixed now that people have paid"
+            : "We set this from the city. Change it if you sell in something else"
+        }
+      >
+        {CURRENCIES.map((c) => (
+          <option key={c} value={c}>
+            {CURRENCY_NAMES[c]} ({sign(c)})
+          </option>
+        ))}
+      </Select>
       <Field
         label="Address"
         value={v.address}
         onChange={(x) => set({ address: x.target.value })}
         placeholder="Street and area"
       />
-      {v.city && (
+      {(v.city || own) && (
         <div className="grid gap-3">
           <span className="k-legend">Put the pin on the entrance</span>
           <PinMap
-            key={v.city}
+            key={own ? ELSEWHERE : v.city}
             at={v.at}
+            start={far ? 4 : undefined}
             onMove={(at) => set({ at })}
             label="Map of the venue"
           />
           <p className="k-soft text-[14px]">
-            Drag the map until the pin sits where people should arrive. Drivers
-            use this, not the address.
+            {far
+              ? "Zoom in and drag the map until the pin sits where people should arrive."
+              : "Drag the map until the pin sits where people should arrive."}{" "}
+            Drivers use this, not the address.
           </p>
         </div>
       )}

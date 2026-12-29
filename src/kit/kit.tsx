@@ -14,6 +14,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Check,
@@ -28,7 +29,14 @@ import {
 import { useKitGo } from "./go";
 import { KitLink } from "./link";
 import { Mascot, type Mood } from "./Mascot";
-import { dropToast, readToasts, watchToasts } from "./toast";
+import {
+  useArrival,
+  useDialogClicks,
+  usePanel,
+  useTopDialog,
+  watchFileDrops,
+} from "./overlay";
+import { dropToast, readToasts, toast, watchToasts } from "./toast";
 
 export type Tone = "good" | "warn" | "bad" | "info" | "plain";
 const cx = (...c: (string | false | null | undefined)[]) =>
@@ -130,9 +138,12 @@ export function Btn({
   ...rest
 }: BtnProps) {
   const cls = cx("k-btn", kind, small && "sm", wide && "wide", className);
+  const labels = Object.fromEntries(
+    Object.entries(rest).filter(([k]) => /^(aria|data)-|^(id|title)$/.test(k)),
+  );
   if (to)
     return (
-      <KitLink to={to} className={cls}>
+      <KitLink to={to} className={cls} {...labels}>
         {children}
       </KitLink>
     );
@@ -141,6 +152,7 @@ export function Btn({
       <a
         href={href}
         className={cls}
+        {...labels}
         {...(/^https?:/.test(href) && { target: "_blank", rel: "noreferrer" })}
       >
         {children}
@@ -238,15 +250,20 @@ export const Outcome = ({
   children: ReactNode;
   actions?: ReactNode;
   below?: ReactNode;
-}) => (
-  <div className="k-outcome">
-    <Mascot mood={mood} size={210} />
-    <h1 tabIndex={-1}>{title}</h1>
-    <p>{children}</p>
-    {actions && <div className="k-acts">{actions}</div>}
-    {below && <div className="below">{below}</div>}
-  </div>
-);
+}) => {
+  const heading = useArrival<HTMLHeadingElement>();
+  return (
+    <div className="k-outcome">
+      <Mascot mood={mood} size={210} />
+      <h1 ref={heading} tabIndex={-1}>
+        {title}
+      </h1>
+      <p>{children}</p>
+      {actions && <div className="k-acts">{actions}</div>}
+      {below && <div className="below">{below}</div>}
+    </div>
+  );
+};
 /** For waits longer than about a second. Say what is happening. */
 export const Loading = ({ children }: { children: ReactNode }) => (
   <div className="k-wait" role="status">
@@ -347,7 +364,7 @@ export function Table<T>({
                 scope="col"
                 className={c.end ? "end" : undefined}
               >
-                {c.head}
+                {c.head || <span className="sr-only">Actions</span>}
               </th>
             ))}
           </tr>
@@ -866,22 +883,9 @@ export function Sheet({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (open && !d?.open) d?.showModal();
-    if (!open && d?.open) d.close();
-  }, [open]);
-  // Next keeps the page you leave mounted but hidden, and an open sheet there would go on blocking clicks. Wait a tick:
-  // in development React also runs this right after opening, when the sheet is still in view.
-  useEffect(() => {
-    const d = ref.current;
-    return () => {
-      setTimeout(() => {
-        if (d?.open && !d.getClientRects().length) d.close();
-      });
-    };
-  }, []);
+  const ref = useRef<HTMLDialogElement>(null),
+    clicks = useDialogClicks(open, onClose);
+  usePanel(ref, open);
   return (
     <dialog
       ref={ref}
@@ -891,9 +895,7 @@ export function Sheet({
         e.preventDefault();
         onClose();
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...clicks}
     >
       {open && (
         <>
@@ -955,7 +957,9 @@ export const Confirm = ({
 );
 export function Toasts() {
   const items = useSyncExternalStore(watchToasts, readToasts, readToasts);
-  return (
+  const top = useTopDialog(items.length > 0);
+  useEffect(() => watchFileDrops(toast), []);
+  const shown = (
     <div className="k-toasts" aria-live="polite">
       {items.map((t) => (
         <div key={t.id} className={cx("k-toast", t.leaving && "bye")}>
@@ -975,4 +979,5 @@ export function Toasts() {
       ))}
     </div>
   );
+  return top ? createPortal(shown, top) : shown;
 }

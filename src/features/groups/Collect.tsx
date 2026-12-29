@@ -1,5 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
+import { errorMessage } from "@/services/api/client";
 import {
   Btn,
   Card,
@@ -33,7 +34,6 @@ import {
 } from "./lib";
 import { PersonSheet } from "./PersonSheet";
 import { RemindSheet } from "./Remind";
-import { edit, editPerson } from "./store";
 import { Strip } from "./Strip";
 import type { Person } from "./types";
 
@@ -53,13 +53,14 @@ const LOOK: Record<Standing, [Tone, string]> = {
 const TABS = ["all", "late", "bank", "plans"] as const;
 type Tab = (typeof TABS)[number];
 
-function CollectPage({ trip, at, path }: TripProps) {
+function CollectPage({ trip, path, co, does }: TripProps) {
   const [q, setQ] = useSearchParams(),
     tab = TABS.find((t) => t === q.get("tab")) ?? "all",
     [open, setOpen] = useState<string | null>(q.get("person")),
     [who, setWho] = useState<string[] | null>(null);
   const c = trip.currency,
     all = going(trip),
+    boss = trip.people.find((p) => p.role === "organiser"),
     target = sum(all, (p) => p.share),
     paid = sum(all, (p) => p.paid),
     way = sum(all, waiting),
@@ -68,7 +69,7 @@ function CollectPage({ trip, at, path }: TripProps) {
   const bank = all.filter((p) => p.bank),
     plans = all.filter((p) => p.onPlan),
     out = trip.people.filter((p) => p.out && p.paid && !p.refund),
-    done = paid >= target,
+    done = target > 0 && paid >= target,
     next = all
       .flatMap(toCome)
       .filter((d) => daysTo(d.on) >= 0)
@@ -136,18 +137,36 @@ function CollectPage({ trip, at, path }: TripProps) {
           <Btn to={path("wallet")}>Open the group wallet</Btn>
         </div>
       )}
+      {trip.noDates && (
+        <Notice
+          title="People don’t know when to pay yet"
+          actions={
+            <Btn small to={path("wallet")}>
+              Set the payment dates
+            </Btn>
+          }
+        >
+          {target
+            ? "Set up the group wallet with a deposit and a last date, and we’ll remind everyone for you."
+            : "Say how much each person pays and by when, and it all shows up here."}
+        </Notice>
+      )}
       {out.map((p) => (
         <Notice
           key={p.id}
           tone="warn"
           title={`${first(p)} can’t make it, and has paid ${money(p.paid, c)}`}
           actions={
-            <Btn small to={path(`refund/${p.id}`)}>
-              Sort out the refund
-            </Btn>
+            // Only the main organiser can send money back.
+            !co && (
+              <Btn small to={path(`refund/${p.id}`)}>
+                Sort out the refund
+              </Btn>
+            )
           }
         >
           {p.out?.said ? `“${p.out.said}”` : "They told us they can’t come."}
+          {co && boss && ` ${boss.name} can sort out the refund.`}
         </Notice>
       ))}
       <Card>
@@ -197,7 +216,7 @@ function CollectPage({ trip, at, path }: TripProps) {
           ]}
         />
         {tab === "bank" ? (
-          <Bank {...{ trip, bank, at }} onRemind={(id) => setWho([id])} />
+          <Bank {...{ trip, bank }} onRemind={(id) => setWho([id])} />
         ) : (
           <Card flush>
             <Table<Person>
@@ -232,7 +251,9 @@ function CollectPage({ trip, at, path }: TripProps) {
                 {
                   head: "Status",
                   cell: (p) => {
-                    const [tone, text] = LOOK[standing(p)];
+                    const [tone, text]: [Tone, string] = p.share
+                      ? LOOK[standing(p)]
+                      : ["plain", "Not paying"];
                     return <Status tone={tone}>{text}</Status>;
                   },
                 },
@@ -289,27 +310,37 @@ function CollectPage({ trip, at, path }: TripProps) {
         )}
       </div>
 
-      <Card title="When we remind people for you">
-        <Toggle
-          title="Remind anyone with a payment coming up"
-          note="Three days before it’s due, on the day, and three days after. We stop as soon as they pay."
-          on={trip.autoRemind}
-          onChange={(on) => {
-            edit(at, () => ({ autoRemind: on }));
-            toast(
-              on ? "Automatic reminders are on" : "Automatic reminders are off",
-            );
-          }}
-        />
-      </Card>
+      {!trip.noDates && (
+        <Card title="When we remind people for you">
+          <Toggle
+            title="Remind anyone with a payment coming up"
+            note="Three days before it’s due, on the day, and three days after. We stop as soon as they pay."
+            on={trip.autoRemind}
+            onChange={(on) => {
+              does.autoRemind(on).then(
+                () =>
+                  toast(
+                    on
+                      ? "Automatic reminders are on"
+                      : "Automatic reminders are off",
+                  ),
+                (error: unknown) =>
+                  toast(
+                    errorMessage(error, "We couldn’t change that. Try again."),
+                  ),
+              );
+            }}
+          />
+        </Card>
+      )}
       <PersonSheet
-        {...{ trip, at }}
+        {...{ trip, does }}
         id={open}
         onClose={() => setOpen(null)}
         onRemind={(id) => setWho([id])}
-        refundTo={(id) => path(`refund/${id}`)}
+        refundTo={co ? undefined : (id) => path(`refund/${id}`)}
       />
-      <RemindSheet {...{ trip, at, who }} onClose={() => setWho(null)} />
+      <RemindSheet {...{ trip, does, who }} onClose={() => setWho(null)} />
     </Page>
   );
 }
@@ -318,12 +349,10 @@ function CollectPage({ trip, at, path }: TripProps) {
 function Bank({
   trip,
   bank,
-  at,
   onRemind,
 }: {
   trip: TripProps["trip"];
   bank: Person[];
-  at: string;
   onRemind: (id: string) => void;
 }) {
   const c = trip.currency;
@@ -359,14 +388,7 @@ function Bank({
                 ) : (
                   <span className="flex flex-wrap items-center justify-end gap-2">
                     <Status tone="bad">Sent back</Status>
-                    <Btn
-                      small
-                      kind="soft"
-                      onClick={() => {
-                        editPerson(at, p.id, () => ({ bank: undefined }));
-                        onRemind(p.id);
-                      }}
-                    >
+                    <Btn small kind="soft" onClick={() => onRemind(p.id)}>
                       Ask again
                     </Btn>
                   </span>

@@ -1,4 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import {
   DoorOpen,
   HeartPulse,
@@ -65,6 +71,7 @@ export function VenueMap() {
     show === "place" ? (places[0]?.id ?? null) : null,
   );
   const plan = useRef<HTMLDivElement>(null);
+  const thumb = useRef(false);
   const grab = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const place = places.find((p) => p.id === on);
   const put = (id: string, change: Partial<MapPlace>) =>
@@ -85,6 +92,20 @@ export function VenueMap() {
     const from = at(x);
     grab.current = { id: p.id, dx: p.x - from.x, dy: p.y - from.y };
     setOn(p.id);
+  };
+  /** The place a thumb meant: the nearest one, when it lands just beside a small marker. */
+  const nearest = (x: MouseEvent) => {
+    let best: { id: string; far: number } | null = null;
+    for (const b of plan.current?.querySelectorAll<HTMLElement>("[data-id]") ??
+      []) {
+      const r = b.getBoundingClientRect();
+      const far = Math.hypot(
+        Math.max(r.left - x.clientX, 0, x.clientX - r.right),
+        Math.max(r.top - x.clientY, 0, x.clientY - r.bottom),
+      );
+      if (far < (best?.far ?? 14)) best = { id: b.dataset.id!, far };
+    }
+    return best?.id ?? null;
   };
   const move = (x: PointerEvent) => {
     const g = grab.current;
@@ -136,7 +157,7 @@ export function VenueMap() {
   return (
     <Page
       title="Venue map"
-      intro="Drag things to where they'll be. Changes save as you go."
+      intro="Drag things to where they’ll be. Changes save as you go."
       actions={
         e.page.live && e.status !== "draft" ? (
           <Btn kind="soft" href={`${liveUrl(e)}/map`}>
@@ -153,9 +174,15 @@ export function VenueMap() {
         <div
           className="ev-plan"
           ref={plan}
-          onPointerDown={(x) => {
-            if (x.target === x.currentTarget) setOn(null);
+          onPointerDown={(x) => (thumb.current = x.pointerType === "touch")}
+          onClick={(x) => {
+            // Not on the way down: that thumb may be about to scroll the page.
+            if (x.target === x.currentTarget)
+              setOn(thumb.current ? nearest(x) : null);
           }}
+          onPointerMove={move}
+          onPointerUp={() => (grab.current = null)}
+          onPointerCancel={() => (grab.current = null)}
         >
           <svg viewBox="0 0 100 120" aria-hidden>
             <path className="ground" d={e.plan.ground} />
@@ -167,6 +194,7 @@ export function VenueMap() {
               <button
                 key={p.id}
                 type="button"
+                data-id={p.id}
                 data-kind={p.kind}
                 data-area={p.w > 0 ? "" : undefined}
                 aria-pressed={on === p.id}
@@ -181,9 +209,6 @@ export function VenueMap() {
                   }),
                 }}
                 onPointerDown={(x) => down(x, p)}
-                onPointerMove={move}
-                onPointerUp={() => (grab.current = null)}
-                onPointerCancel={() => (grab.current = null)}
                 onFocus={() => setOn(p.id)}
                 onKeyDown={(x) => keys(x, p)}
               >
@@ -205,7 +230,7 @@ export function VenueMap() {
             <p className="none">An empty yard. Start with the way in.</p>
           )}
         </div>
-        <aside>
+        <aside aria-label="Map tools">
           {place ? (
             <div className="k-form ev-form gap-5!" key={place.id}>
               <div className="flex items-center justify-between">
@@ -293,10 +318,19 @@ export function VenueMap() {
                 ))}
               </div>
               {places.length > 0 && (
-                <p className="k-soft leading-relaxed">
-                  Tap anything on the map to rename it, resize it or add
-                  directions.
-                </p>
+                <>
+                  <h2 className="k-h2">On the map</h2>
+                  <p className="k-soft -mt-2 leading-relaxed">
+                    Tap one, here or on the map, to rename it, resize it or add
+                    directions.
+                  </p>
+                  <Pills
+                    label="On the map"
+                    value=""
+                    onPick={setOn}
+                    items={places}
+                  />
+                </>
               )}
             </>
           )}

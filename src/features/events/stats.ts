@@ -1,5 +1,6 @@
 /* Every number shown on the pages is worked out here from the orders and guests, so they always agree. */
 import { addDays, eventDays, many, shortDay, TODAY } from "./lib";
+import { noPin } from "./places";
 import type { Ev, Guest, Masquerader, Tier } from "./types";
 import type { Tone } from "@/kit/kit";
 
@@ -9,20 +10,27 @@ export const sold = (e: Ev, tier: Tier) =>
   tier.people;
 export const held = (e: Ev, tier: Tier) =>
   e.holds.filter((h) => h.tier === tier.id).reduce((n, h) => n + h.count, 0);
+/** Kept aside for people on the waiting list who have been offered one. */
+export const offered = (e: Ev, tier: Tier) =>
+  e.waiting
+    .filter((w) => w.state === "offered" && (w.offer ?? w.tier) === tier.id)
+    .reduce((n, w) => n + w.count, 0);
 export const left = (e: Ev, tier: Tier) =>
-  Math.max(0, tier.capacity - sold(e, tier) - held(e, tier));
+  Math.max(0, tier.capacity - sold(e, tier) - held(e, tier) - offered(e, tier));
 
 export type TierState = "onsale" | "soldout" | "early" | "ended" | "paused";
 export const tierState = (e: Ev, t: Tier): TierState =>
-  t.paused
-    ? "paused"
-    : t.opens && t.opens > TODAY
-      ? "early"
-      : t.closes && t.closes < TODAY
-        ? "ended"
-        : left(e, t) === 0
-          ? "soldout"
-          : "onsale";
+  isOver(e)
+    ? "ended"
+    : t.paused || e.status === "postponed" || e.status === "unpublished"
+      ? "paused"
+      : t.opens && t.opens > TODAY
+        ? "early"
+        : t.closes && t.closes < TODAY
+          ? "ended"
+          : left(e, t) === 0
+            ? "soldout"
+            : "onsale";
 
 export function totals(e: Ev) {
   const money = e.orders.filter(
@@ -41,6 +49,22 @@ export function totals(e: Ev) {
     capacity,
     people: valid.length,
     free: valid.filter((g) => g.free).length,
+  };
+}
+
+/** Everything BRDRS is holding for this event. Fees a vendor paid the organiser directly aren't part of it. */
+export function holding(e: Ev) {
+  const tickets = totals(e);
+  const costumes = e.masquerade.reduce((n, m) => n + m.paid, 0);
+  const merch = e.merch.reduce((n, m) => n + m.sold * m.price, 0);
+  const fees = e.stands
+    .filter((s) => s.state === "confirmed" && !s.direct)
+    .reduce((n, s) => n + s.fee, 0);
+  return {
+    costumes,
+    merch,
+    fees,
+    total: tickets.net + costumes + merch + fees,
   };
 }
 
@@ -143,6 +167,9 @@ export interface Job {
 }
 /** What's left before launch. */
 export function jobs(e: Ev): Job[] {
+  const { line, about } = e.page.saved;
+  // What they typed when they made the event counts. Nobody should have to describe it twice before it can sell.
+  const described = `${line}${about}`.trim().length > 20;
   const list: (Job | false)[] = [
     {
       id: "dates",
@@ -160,6 +187,14 @@ export function jobs(e: Ev): Job[] {
       done: !!e.venue,
       must: true,
     },
+    noPin(e.at) && {
+      id: "pin",
+      title: "Put the pin on the entrance",
+      note: "Drivers follow it, not the address",
+      to: "details#where",
+      done: false,
+      must: !!e.venue,
+    },
     {
       id: "tickets",
       title: "Create a ticket",
@@ -170,11 +205,19 @@ export function jobs(e: Ev): Job[] {
     },
     {
       id: "words",
-      title: "Write what it's about",
+      title: "Write what it’s about",
       note: "Two sentences is enough",
-      to: "page",
-      done: e.page.saved.about.length > 20,
+      to: "page?panel=words",
+      done: described,
       must: true,
+    },
+    described && {
+      id: "more",
+      title: "Say more about the day",
+      note: "What it feels like, who it’s for, what to bring",
+      to: "page?panel=words",
+      done: about.trim().length > 20,
+      must: false,
     },
     {
       id: "lineup",
@@ -244,8 +287,8 @@ export function needs(e: Ev): Job[] {
     acts.length,
     "acts",
     acts.length === 1
-      ? `${acts[0]?.name} hasn't confirmed`
-      : `${many(acts.length, "name")} on the line-up haven't confirmed`,
+      ? `${acts[0]?.name} hasn’t confirmed`
+      : `${many(acts.length, "name")} on the line-up haven’t confirmed`,
     "They stay off your page until they do",
     "lineup",
   );
@@ -262,7 +305,7 @@ export function needs(e: Ev): Job[] {
     unnamed,
     "names",
     `${many(unnamed, "ticket")} without a name`,
-    "Friends of the buyer who haven't been added",
+    "Friends of the buyer who haven’t been added",
     "attendees?show=unnamed",
   );
   const door = e.door.filter((d) => d.state === "invited").length;

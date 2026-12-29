@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { CURRENCY_SYMBOLS as SIGN } from "@/lib/format";
 import type { Currency, Ev } from "./types";
 
 /** TODO(backend): use the real date. Fixed so the sample events stay upcoming, live and past. */
@@ -14,19 +15,17 @@ export const liveUrl = (e: Ev) => `${SITE_URL}/live/${e.id}`;
 /** What people see and type. TODO(copy): confirm the public address. */
 export const shortUrl = (e: Ev) => `brdrs.io/live/${e.id}`;
 
-const SIGN: Record<Currency, string> = {
-  NGN: "₦",
-  GHS: "GH₵",
-  KES: "KSh",
-  ZAR: "R",
-  TTD: "TT$",
-  JMD: "J$",
-  BBD: "Bds$",
-};
 const plain = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
+/** TT$25.50, not TT$25.5. */
+const cents = new Intl.NumberFormat("en-GB", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+/** To the nearest cent, so shares of an odd total don't trail decimals. */
+export const toCents = (n: number) => Math.round(n * 100) / 100;
 export const num = (n: number) => plain.format(n);
 export const money = (n: number, c: Currency) =>
-  `${n < 0 ? "-" : ""}${SIGN[c]}${plain.format(Math.abs(n))}`;
+  `${n < 0 ? "-" : ""}${SIGN[c]}${(n % 1 ? cents : plain).format(Math.abs(n))}`;
 /** ₦1.2m, TT$48k: for chart axes and tight spaces. */
 export const moneyShort = (n: number, c: Currency) =>
   SIGN[c] +
@@ -85,6 +84,8 @@ export const eventDays = (e: Ev) => {
 export const when = (e: Ev) => {
   const days = eventDays(e);
   if (!days.length) return "Date not set";
+  // The old date is off, so nothing should count down to it.
+  if (e.status === "postponed") return "New date to follow";
   if (days.length === 1) return day(days[0], true);
   const first = days[0];
   const last = days[days.length - 1];

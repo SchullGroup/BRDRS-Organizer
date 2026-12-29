@@ -107,7 +107,7 @@ export const planSchema = (trip: Trip) =>
         .refine((time) => !time || TIME.test(time), "Choose a time"),
       pricePerPerson: z
         .string()
-        .min(1, "Enter the price per person, or 0 if it's free")
+        .min(1, "Enter the price per person, or 0 if it’s free")
         .transform(parseAmount)
         .pipe(z.number({ error: "Enter numbers only" }).min(0)),
       going: z.enum(["everyone", "some"]),
@@ -129,7 +129,7 @@ export const planSchema = (trip: Trip) =>
           path: ["memberIds"],
           message:
             values.going === "everyone"
-              ? "Nobody has said they're going yet. Pick people instead."
+              ? "Nobody has said they’re going yet. Pick people instead."
               : "Pick at least one person",
         });
         return z.NEVER;
@@ -280,7 +280,7 @@ export const pollSchema = (trip: Trip) =>
       } else if (date && values.closesOn > date) {
         issue(
           "closesOn",
-          `Close voting by ${formatShortDate(date)}, the day it's for`,
+          `Close voting by ${formatShortDate(date)}, the day it’s for`,
         );
       }
 

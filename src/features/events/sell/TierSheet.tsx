@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Btn, Field, Pills, Sheet, Toggle } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import { day, eventDays, many, money, newId, sign, TODAY } from "../lib";
+import { showMistake } from "@/lib/showMistake";
+import { day, eventDays, many, money, newId, toCents, TODAY } from "../lib";
+import { MoneyField } from "../parts/MoneyField";
 import { useEv } from "../parts/useEv";
 import { held, sold } from "../stats";
 import { edit } from "../store";
@@ -22,7 +24,7 @@ export function TierSheet({
   const bought = tier ? sold(e, tier) : 0;
   const [name, setName] = useState(tier?.name ?? "");
   const [about, setAbout] = useState(tier?.about ?? "");
-  const [price, setPrice] = useState(tier ? String(tier.price) : "");
+  const [price, setPrice] = useState<number | null>(tier?.price ?? null);
   const [capacity, setCapacity] = useState(tier ? String(tier.capacity) : "");
   const [group, setGroup] = useState((tier?.people ?? 1) > 1);
   const [people, setPeople] = useState(String(Math.max(2, tier?.people ?? 6)));
@@ -37,7 +39,7 @@ export function TierSheet({
   const n = Number(capacity);
   const bad = {
     name: !name.trim() ? "Name the ticket, for example General" : undefined,
-    price: price === "" ? "Enter a price, or 0 if it's free" : undefined,
+    price: price === null ? "Enter a price, or 0 if it’s free" : undefined,
     capacity: !n
       ? "How many can you sell?"
       : n < used
@@ -52,12 +54,13 @@ export function TierSheet({
   };
   const save = () => {
     setTried(true);
+    showMistake();
     if (Object.values(bad).some(Boolean)) return;
     const next: Tier = {
       id: tier?.id ?? newId(),
       name: name.trim(),
       about: about.trim(),
-      price: Number(price),
+      price: price ?? 0,
       capacity: n,
       people: group ? Math.max(2, Number(people)) : 1,
       perOrder: Math.max(1, Number(perOrder) || 1),
@@ -115,18 +118,20 @@ export function TierSheet({
           autoComplete="off"
         />
         <div className="k-two items-start">
-          <Field
-            label={`Price (${sign(e.currency)})`}
-            inputMode="numeric"
+          <MoneyField
+            label="Price"
+            currency={e.currency}
             value={price}
-            onChange={(x) => setPrice(digits(x.target.value))}
+            onValue={setPrice}
             error={err("price")}
             hint={
-              bought && Number(price) !== tier?.price
+              bought && price !== tier?.price
                 ? "Tickets already sold keep the price they paid"
                 : price
-                  ? `Buyers see ${Number(price) ? money(Number(price), e.currency) : "Free"}, plus the service fee`
-                  : undefined
+                  ? `Buyers see ${money(price, e.currency)}, plus the service fee`
+                  : price === 0
+                    ? "Buyers see Free"
+                    : undefined
             }
           />
           <Field
@@ -155,7 +160,7 @@ export function TierSheet({
             hint={
               bought
                 ? "Fixed, because some are already sold"
-                : `Works out at ${money(Math.round((Number(price) || 0) / Math.max(2, Number(people) || 2)), e.currency)} each`
+                : `Works out at ${money(toCents((price ?? 0) / Math.max(2, Number(people) || 2)), e.currency)} each`
             }
           />
         )}

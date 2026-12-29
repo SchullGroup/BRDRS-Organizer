@@ -36,6 +36,7 @@ import type { AuthUser } from "@/services/session";
 import { useAuth } from "@/stores/auth-context";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
+import { CashNotice } from "./CashNotice";
 import { PayInDialog } from "./PayInDialog";
 import { SpendDialog } from "./SpendDialog";
 import { useTripOutlet } from "./trip-outlet";
@@ -112,8 +113,9 @@ const Balance = ({ trip }: { trip: Trip }) => {
   const stats = tripStats(trip);
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const into = trip.walletBalance + trip.walletSpent + trip.walletRefunded;
-  /** From people who've since said no. The target doesn't count it. */
-  const extra = Math.round((into - stats.collected) * 100) / 100;
+  /** From people who've since said no. The target doesn't count it, but does count cash that isn't in here. */
+  const extra =
+    Math.round((into + trip.walletCash - stats.collected) * 100) / 100;
   const splits = trip.splits.filter((s) => s.fromWallet).length;
   const spentOn = [
     trip.walletBookings ? plural(trip.walletBookings, "booking") : null,
@@ -250,6 +252,7 @@ const WalletForm = ({ trip, onSaved }: { trip: Trip; onSaved: () => void }) => {
       <FormAlert message={pausing.error} />
 
       <Balance trip={trip} />
+      <CashNotice trip={trip} />
 
       {locked && (
         <Notice title="You can look, but not change anything">{locked}</Notice>

@@ -16,8 +16,9 @@ import {
   TextArea,
   Timeline,
 } from "@/kit/kit";
+import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
-import { NotYours, TripGate, type TripProps } from "./Gate";
+import { Failed, NotYours, TripGate, type TripProps } from "./Gate";
 import {
   addDays,
   day,
@@ -31,7 +32,6 @@ import {
   today,
   wallet,
 } from "./lib";
-import { edit, editPerson } from "./store";
 import type { Person } from "./types";
 
 export const RefundPick = () => (
@@ -110,7 +110,7 @@ function Find(props: TripProps) {
 
 type How = "fair" | "all" | "own";
 type Place = "offer" | "share" | "wait";
-function Form({ trip, at, path, p }: TripProps & { p: Person }) {
+function Form({ trip, path, does, p }: TripProps & { p: Person }) {
   const go = useNavigate(),
     c = trip.currency,
     lost = lostEach(trip),
@@ -125,54 +125,37 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
     [own, setOwn] = useState(""),
     [place, setPlace] = useState<Place>("offer"),
     [sure, setSure] = useState(false),
-    [busy, setBusy] = useState(false);
+    { pending, error, run } = useAction();
   const typed = Number(own.replace(/[^\d.]/g, "")) || 0,
     back = how === "fair" ? fair : how === "all" ? p.paid : typed,
     over = back > p.paid,
     short = back > balance;
-  const rest = going(trip).filter((x) => x.id !== p.id),
+  const rest = going(trip).filter((x) => x.id !== p.id && !x.exempt),
     gap = Math.max(0, p.share - (p.paid - Math.min(back, p.paid))),
     each = Math.ceil(gap / Math.max(1, rest.length));
   const [text, setText] = useState(
     `Hi ${name}, so sorry you can’t make it. We’ll miss you.`,
   );
-  const send = () => {
-    setBusy(true);
-    // TODO(backend): refund to the card or account they paid from, then record how the empty place is covered.
-    setTimeout(() => {
-      edit(at, (t) => ({
-        people: t.people.map((x) =>
-          x.id === p.id
-            ? {
-                ...x,
-                out: x.out ?? { on: today() },
-                bank: undefined,
-                ...(back > 0 && {
-                  refund: { amount: back, on: today(), state: "sent" as const },
-                }),
-              }
-            : place === "share" && !x.out
-              ? {
-                  ...x,
-                  share: x.share + each,
-                  dues: x.dues.map((d, i) =>
-                    i === x.dues.length - 1
-                      ? { ...d, amount: d.amount + each }
-                      : d,
-                  ),
-                }
-              : x,
-        ),
-      }));
-      setSure(false);
-      toast(
-        back
-          ? `${money(back, c)} is on its way to ${name}`
-          : `${name} is off the trip`,
-      );
-      if (back) scrollTo({ top: 0 });
-      else go(path("collect"), { replace: true });
-    }, 900);
+  const send = async () => {
+    const sent = await run(
+      () =>
+        does.refund(p.id, {
+          amount: back,
+          cover: place,
+          each,
+          note: text.trim(),
+        }),
+      "Nothing was sent. Try again.",
+    );
+    setSure(false);
+    if (!sent) return;
+    toast(
+      back
+        ? `${money(back, c)} is on its way to ${name}`
+        : `${name} is off the trip`,
+    );
+    if (back) scrollTo({ top: 0 });
+    else go(path("collect"), { replace: true });
   };
   return (
     <Page
@@ -207,7 +190,7 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
                   id: "fair",
                   title: "What hasn’t been spent",
                   note: gone
-                    ? "Nobody else is out of pocket"
+                    ? "Their part of what’s already gone stays in"
                     : "All of it can be returned",
                   end: money(fair, c),
                 },
@@ -263,7 +246,7 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
 
       <Card
         title={`What happens to ${name}’s place?`}
-        note={`It leaves ${money(gap, c)} to cover.`}
+        note={`Their share still has ${money(gap, c)} missing after this refund.`}
       >
         <PickOne<Place>
           label="Their place"
@@ -299,6 +282,7 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
           hint="Sent with the refund details. You can leave it empty."
         />
       </Card>
+      <Failed>{error}</Failed>
       <div className="flex flex-wrap gap-2.5">
         <Btn
           disabled={over || short || (how === "own" && own.trim() === "")}
@@ -313,8 +297,8 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
       <Confirm
         open={sure}
         onClose={() => setSure(false)}
-        busy={busy}
-        onConfirm={send}
+        busy={pending}
+        onConfirm={() => void send()}
         title={
           back
             ? `Send ${money(back, c)} to ${name}?`
@@ -334,7 +318,7 @@ function Form({ trip, at, path, p }: TripProps & { p: Person }) {
 
 function Sent({
   trip,
-  at,
+  does,
   path,
   p,
   stuck,
@@ -408,8 +392,20 @@ function Sent({
             disabled={asked}
             onClick={() => {
               setAsked(true);
-              editPerson(at, p.id, () => ({}));
-              toast(`${name} has been asked for new details`);
+              does
+                .remind([
+                  {
+                    id: p.id,
+                    text: `Hi ${name}, your refund for ${trip.name} didn’t go through. Send us new account details and we’ll try again.`,
+                  },
+                ])
+                .then(
+                  () => toast(`${name} has been asked for new details`),
+                  () => {
+                    setAsked(false);
+                    toast("We couldn’t ask them. Try again.");
+                  },
+                );
             }}
           >
             {asked ? "Asked for new details" : `Ask ${name} for new details`}

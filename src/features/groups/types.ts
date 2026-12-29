@@ -12,6 +12,8 @@ export interface Person {
   contact: string;
   role: "organiser" | "co" | "member";
   you?: boolean;
+  /** Excused from paying. */
+  exempt?: boolean;
   share: number;
   /** In the group wallet. */
   paid: number;
@@ -60,13 +62,20 @@ export interface GroupTrip {
   fee: number;
   /** Everyone is reminded three days before, on the day and three days after. */
   autoRemind: boolean;
+  /** The group wallet has no payment dates yet, so nothing can be late. */
+  noDates?: boolean;
   /** Co-organisers who haven't answered yet. */
-  asked: { contact: string; can: Can[] }[];
+  asked: { id?: string; name?: string; contact: string; can: Can[] }[];
   cancelled?: { on: string; why: string };
   /** After the trip: what was sent to everyone. */
   thanks?: { on: string; text: string };
   reviews?: { asked: string; done: string[] };
   returned?: boolean;
+  /** Counts towards people's shares, but an organiser is holding it. */
+  cash?: number;
+  /** The plan and checklist in words, for saving as a template. */
+  plan?: { day: string; plans: string[] }[];
+  jobs?: string[];
 }
 export interface Template {
   id: string;
@@ -74,8 +83,9 @@ export interface Template {
   note: string;
   img: string;
   days: { day: string; plans: string[] }[];
-  /** Per person, in US dollars, as a guide. */
+  /** Per person, as a guide. In US dollars unless it says otherwise. */
   each: number;
+  currency?: Currency;
   people: string;
   payments: string[];
   jobs: string[];

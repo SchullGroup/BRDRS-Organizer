@@ -48,7 +48,7 @@ export class ApiError extends Error {
 }
 
 const NETWORK_MESSAGE =
-  "We can't reach BRDRS right now. Check your connection and try again.";
+  "We can’t reach BRDRS right now. Check your connection and try again.";
 const SESSION_ENDED_MESSAGE = "Your session has ended. Sign in again.";
 
 /**

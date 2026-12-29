@@ -6,6 +6,16 @@ export const INVITE_HOST = "brdrs.app/join";
 export const inviteUrl = (trip: Trip) =>
   `https://${INVITE_HOST}/${trip.inviteCode}`;
 
+/** What's typed for the end of the link, as it will look: "Old Girls 27!" → "old-girls-27". */
+export const cleanCode = (typed: string) =>
+  typed
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-/, "")
+    .slice(0, 30);
+
 /** The last day the invite link works, YYYY-MM-DD, or null if it always does. */
 export function inviteEndsOn(trip: Trip): string | null {
   const expiry = trip.inviteExpiry;

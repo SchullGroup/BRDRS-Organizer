@@ -42,7 +42,7 @@ const Switcher = ({ e }: { e: Ev }) => {
         <Cover e={e} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{e.name}</span>
-          <span className="block truncate text-xs text-slate-500">
+          <span className="block truncate text-xs text-(--soft)">
             {when(e)}
           </span>
         </span>
@@ -65,7 +65,7 @@ const Switcher = ({ e }: { e: Ev }) => {
             <Cover e={item} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{item.name}</span>
-              <span className="block truncate text-xs text-slate-500">
+              <span className="block truncate text-xs text-(--soft)">
                 {when(item)}
               </span>
             </span>
@@ -119,7 +119,7 @@ export const EventsMenu = () => {
         {EVENT_NAV.map((group) => (
           <div key={group.label ?? "home"} className="mt-4 first-of-type:mt-3">
             {group.label && (
-              <p className="px-4 pb-1 text-sm font-semibold text-slate-500">
+              <p className="px-4 pb-1 text-sm font-semibold text-(--soft)">
                 {group.label}
               </p>
             )}
@@ -145,7 +145,7 @@ export const EventsMenu = () => {
             </ul>
           </div>
         ))}
-        <div className="mt-auto flex flex-col gap-1 pt-6 text-sm text-slate-500">
+        <div className="mt-auto flex flex-col gap-1 pt-6 text-sm text-(--soft)">
           {[
             { to: eventPath(e.id, "details"), name: "Event details" },
             { to: eventPath(e.id, "team"), name: "Team and roles" },

@@ -102,12 +102,12 @@ const soca = blank({
   end: "2027-02-06T09:00",
   city: "Port of Spain",
   venue: "Poui Tree Grounds",
-  address: "Hillside Road, St Ann's, Port of Spain",
+  address: "Hillside Road, St Ann’s, Port of Spain",
   at: [10.6805, -61.5012],
   cover: PHOTOS.road,
   blurb: "Come in the dark. Leave in the light.",
   age: "18",
-  ageNote: "Bring photo ID, even if you're clearly not eighteen.",
+  ageNote: "Bring photo ID, even if you’re clearly not eighteen.",
   mas: true,
   gates: ["Main gate", "Cooler lane"],
   rooms: ["Main stage", "Under the tree"],
@@ -334,7 +334,7 @@ const socaPage: PageDesign = {
   paper: "#0b0508",
   glow: ["#ff5a1f", "#ff2f7d"],
   about:
-    "A dawn fete on the grass below the hills. Gates open at three, the sun joins us just before half past six, and you're eating doubles by nine. Bring a cooler, bring your people, wear shoes you don't love.",
+    "A dawn fete on the grass below the hills. Gates open at three, the sun joins us just before half past six, and you’re eating doubles by nine. Bring a cooler, bring your people, wear shoes you don’t love.",
   notes: socaParts.notes,
   order: [
     "people",
@@ -479,7 +479,7 @@ const summit = blank({
     {
       id: "n1",
       title: "The programme is up",
-      body: "Three days, three rooms. Save the sessions you want and we'll remind you before each one.",
+      body: "Three days, three rooms. Save the sessions you want and we’ll remind you before each one.",
       to: "everyone",
       by: ["push", "email"],
       at: "2026-12-14T09:00",
@@ -876,7 +876,7 @@ const blockParty = blank({
     after: "1d",
     questions: plainSurvey.questions,
     answers: {
-      sent: 488,
+      sent: 484,
       replies: 171,
       tally: { q1: [94, 51, 18, 6, 2], q2: [139, 26, 6] },
       notes: [
@@ -1046,7 +1046,7 @@ const ask = (e: Ev, at: number, why: string) => {
 };
 ask(soca, 6, "My flight now lands on the Sunday.");
 ask(soca, 31, "I bought General twice by mistake.");
-ask(summit, 12, "My visa won't come through in time.");
+ask(summit, 12, "My visa won’t come through in time.");
 for (const e of [soca, summit])
   for (const p of e.promos)
     p.used ||= e.orders.filter((o) => o.promo === p.code).length;
@@ -1056,6 +1056,66 @@ market.guests.forEach((g, i) => {
   if (gate)
     (gate === "Yard gate" ? market.door[2] : market.door[i % 2]).scans++;
 });
+
+// Shirts sold, split across the sizes they come in.
+for (const e of [soca, summit, market, blockParty])
+  for (const m of e.merch) {
+    if (!m.sizes.length || !m.sold) continue;
+    const pull: Record<string, number> = { S: 3, M: 5, L: 5, XL: 3, "2XL": 1 };
+    const all = m.sizes.reduce((n, z) => n + (pull[z] ?? 1), 0);
+    let rest = m.sold;
+    m.bySize = {};
+    m.sizes.forEach((z, i) => {
+      const n =
+        i === m.sizes.length - 1
+          ? rest
+          : Math.round((m.sold * (pull[z] ?? 1)) / all);
+      rest -= n;
+      m.bySize![z] = n;
+    });
+  }
+
+// Who bought each thing in the shop: people with a ticket. What's sold for a party that's over has been picked up.
+for (const e of [soca, summit, market, blockParty]) {
+  const paid = e.orders.filter((o) => o.state === "paid" && !o.free);
+  if (!paid.length) continue;
+  e.merch.forEach((m, at) => {
+    const sizes = Object.entries(m.bySize ?? {}).flatMap(([z, n]) =>
+      Array<string>(n).fill(z),
+    );
+    m.sales = Array.from({ length: m.sold }, (_, i) => {
+      const { buyer, email } = paid[(i * 7 + at * 3) % paid.length];
+      return {
+        id: `${m.id}-${i + 1}`,
+        name: buyer,
+        email,
+        size: sizes[(i * 11) % sizes.length] ?? null,
+        collected:
+          e === blockParty ? i % 15 !== 4 : e === market && i % 3 === 0,
+      };
+    });
+  });
+}
+
+// Tonight, some of the people inside have called at the stands and gone to the first set.
+{
+  const here = market.guests.filter((g) => Object.keys(g.in).length);
+  const some = (every: number, from: number) =>
+    Object.fromEntries(
+      here
+        .filter((_, i) => i % every === 0)
+        .map((g, i) => [
+          g.code,
+          `${String(from + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`,
+        ]),
+    );
+  market.went = {
+    "session:s1": some(3, 18),
+    "stand:v1": some(4, 18),
+    "stand:v2": some(6, 18),
+    "stand:v3": some(9, 19),
+  };
+}
 
 export const SAMPLES: Ev[] = [
   market,

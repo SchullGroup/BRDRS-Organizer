@@ -149,8 +149,8 @@ html[data-theme="dark"] .ev-map .tiles {
 .ev-map .zoom button {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: var(--surface);
   color: var(--text);
@@ -217,6 +217,11 @@ html[data-theme="dark"] .ev-map .tiles {
 }
 .ev-sort .grip:focus-visible {
   outline: 3px solid var(--ink);
+}
+@media (pointer: coarse) {
+  .ev-sort .grip {
+    width: 44px;
+  }
 }
 @media (hover: hover) {
   .ev-sort .grip:hover {
@@ -532,6 +537,7 @@ html[data-theme="dark"] .ev-map .tiles {
     flex-wrap: nowrap;
     margin-inline: -16px;
     padding-inline: 16px;
+    position: relative;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1127,12 +1133,22 @@ html[data-theme="light"] .ev-mas {
   border-radius: 99px;
   font-size: 15px;
 }
+@media (pointer: coarse) {
+  .ev-inline select {
+    font-size: 16px;
+  }
+}
 
 /* ---------- Merch ---------- */
 .ev-merch-art {
   display: block;
   width: 100%;
   height: auto;
+}
+.ev-merch-art.own {
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--r-md);
 }
 .ev-merch-art text {
   font-family: var(--display);
@@ -1162,7 +1178,8 @@ html[data-theme="light"] .ev-mas {
 html[data-theme="light"] .ev-shop .art {
   box-shadow: 0 0 0 1px var(--line);
 }
-.ev-shop .art svg {
+.ev-shop .art svg,
+.ev-shop .art img {
   transition: transform 500ms var(--out);
 }
 .ev-shop .k-status {
@@ -1183,7 +1200,8 @@ html[data-theme="light"] .ev-shop .art {
   font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
-.ev-shop [data-off] .art svg {
+.ev-shop [data-off] .art svg,
+.ev-shop [data-off] .art img {
   opacity: 0.45;
 }
 .ev-shop button:focus-visible {
@@ -1203,7 +1221,8 @@ html[data-theme="light"] .ev-shop .art {
   border-radius: var(--r-lg);
   background: var(--raise);
 }
-.ev-artbox svg {
+.ev-artbox svg,
+.ev-artbox img {
   max-width: 280px;
   margin: auto;
 }
@@ -1449,6 +1468,18 @@ html[data-theme="light"] .ev-shop .art {
 }
 .ev-tags button:focus-visible {
   outline: 3px solid var(--ink);
+}
+@media (pointer: coarse) {
+  .ev-tags li {
+    min-height: 44px;
+  }
+  .ev-tags li:has(button) {
+    padding-right: 0;
+  }
+  .ev-tags button {
+    width: 44px;
+    height: 44px;
+  }
 }
 @media (hover: hover) {
   .ev-tags button:hover {
@@ -1775,7 +1806,7 @@ html[data-theme="light"] .ev-block[data-bad] {
   position: relative;
   aspect-ratio: 100/120;
   border-radius: var(--r-lg);
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
 }
 .ev-plan > svg {
@@ -1853,6 +1884,17 @@ html[data-theme="light"] .ev-block[data-bad] {
   outline-offset: 3px;
   z-index: 2;
 }
+/* The one that's picked is easy to grab again, however small it is. */
+.ev-plan > button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  width: 100%;
+  min-width: 48px;
+  height: 100%;
+  min-height: 48px;
+}
 .ev-plan .none {
   position: absolute;
   inset: 0;
@@ -1908,6 +1950,11 @@ html[data-theme="light"] .ev-block[data-bad] {
 .ev-ranges input {
   accent-color: var(--ink);
   width: 100%;
+}
+@media (pointer: coarse) {
+  .ev-ranges input {
+    height: 44px;
+  }
 }
 @media (max-width: 900px) {
   .ev-plan-wrap {
@@ -2081,6 +2128,12 @@ html[data-theme="light"] .ev-block[data-bad] {
   height: 38px;
   margin: 0;
   background: none;
+}
+@media (pointer: coarse) {
+  .ev-q > .k-x {
+    width: 44px;
+    height: 44px;
+  }
 }
 .ev-q .edit {
   grid-column: 1/-1;

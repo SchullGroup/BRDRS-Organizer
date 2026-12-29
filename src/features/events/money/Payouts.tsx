@@ -17,10 +17,11 @@ import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
 import { eventPath } from "@/config/navigation";
+import { showMistake } from "@/lib/showMistake";
 import { day, money, shortDay, useShow, useTitle } from "../lib";
 import { Head } from "../parts/bits";
 import { useEv } from "../parts/useEv";
-import { totals } from "../stats";
+import { holding, totals } from "../stats";
 import type { Payout } from "../types";
 
 const STATE: Record<Payout["state"], { tone: Tone; name: string }> = {
@@ -46,7 +47,7 @@ function AccountSheet({
     holder: !holder.trim() ? "Enter the name on the account" : undefined,
     bank: !bank.trim() ? "Enter the bank" : undefined,
     number: number.length < 6 ? "Check the account number" : undefined,
-    again: again !== number ? "These don't match" : undefined,
+    again: again !== number ? "These don’t match" : undefined,
   };
   const err = (k: keyof typeof bad) => (tried ? bad[k] : undefined);
   const digits = (s: string) => s.replace(/\D/g, "").slice(0, 20);
@@ -59,6 +60,7 @@ function AccountSheet({
         <Btn
           onClick={() => {
             setTried(true);
+            showMistake();
             if (!Object.values(bad).some(Boolean)) onSave(number.slice(-4));
           }}
         >
@@ -68,7 +70,7 @@ function AccountSheet({
     >
       <div className="k-form gap-5!">
         <p className="k-soft leading-relaxed">
-          It has to be in your name or your company's. We check it before the
+          It has to be in your name or your company’s. We check it before the
           first payout.
         </p>
         <Field
@@ -121,9 +123,7 @@ export function Payouts() {
   );
   const [editing, setEditing] = useState(false);
   const t = totals(e);
-  const costumes = e.masquerade.reduce((n, m) => n + m.paid, 0);
-  const merch = e.merch.reduce((n, m) => n + m.sold * m.price, 0);
-  const total = t.net + costumes + merch;
+  const { costumes, merch, fees, total } = holding(e);
   const payouts: Payout[] =
     show === "failed"
       ? [
@@ -148,7 +148,7 @@ export function Payouts() {
       onSave={(last4) => {
         setAccount({ last4, checking: true });
         setEditing(false);
-        toast("Account saved. We're checking it now");
+        toast("Account saved. We’re checking it now");
       }}
     />
   );
@@ -196,21 +196,21 @@ export function Payouts() {
             </Btn>
           }
         >
-          The money is safe with us. The name or number didn't match. Fix the
-          details and we'll send it again.
+          The money is safe with us. The name or number didn’t match. Fix the
+          details and we’ll send it again.
         </Notice>
       )}
       {!account && (
         <Notice
           tone="warn"
-          title="We don't know where to pay you"
+          title="We don’t know where to pay you"
           actions={
             <Btn small kind="white" onClick={() => setEditing(true)}>
               Add your bank account
             </Btn>
           }
         >
-          Add it now and it's one less thing to do after the event.
+          Add it now and it’s one less thing to do after the event.
         </Notice>
       )}
       <div className="ev-owed">
@@ -241,6 +241,9 @@ export function Payouts() {
                 : []),
               ...(merch
                 ? [{ label: "Merch", value: money(merch, e.currency) }]
+                : []),
+              ...(fees
+                ? [{ label: "Vendor fees", value: money(fees, e.currency) }]
                 : []),
               {
                 label: "Refunds",
@@ -273,7 +276,7 @@ export function Payouts() {
                     {account.checking
                       ? "Being checked"
                       : failed
-                        ? "Your bank didn't accept it"
+                        ? "Your bank didn’t accept it"
                         : "Checked and ready"}
                   </p>
                 </div>

@@ -130,7 +130,7 @@ export const EVENT_NAV: { label: string | null; items: EventNavItem[] }[] = [
     ],
   },
   {
-    label: "What's on",
+    label: "What’s on",
     items: [
       { label: "Programme", icon: CalendarDays, section: "programme" },
       { label: "Line-up", icon: Mic, section: "lineup" },

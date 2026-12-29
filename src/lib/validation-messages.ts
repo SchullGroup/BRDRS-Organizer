@@ -8,7 +8,7 @@
  */
 
 const REQUIRED = "This field is required";
-const INVALID = "This value isn't valid";
+const INVALID = "This value isn’t valid";
 
 /** The parts of a Zod issue the wording depends on. */
 interface IssueLike {
@@ -131,7 +131,7 @@ function describeIssue(issue: IssueLike): string {
         case "e164":
           return "Enter a phone number with its country code, like +1 246 555 0100";
         default:
-          return "This isn't in the right format";
+          return "This isn’t in the right format";
       }
 
     case "not_multiple_of":

@@ -2,7 +2,8 @@
    TODO(backend): each function here becomes a call to the events API. */
 import { useSyncExternalStore } from "react";
 import { SAMPLES } from "./data";
-import { TODAY } from "./lib";
+import { eventDays, toCents, TODAY } from "./lib";
+import { holding } from "./stats";
 import type { Ev, Guest, Order, PageDesign } from "./types";
 
 interface State {
@@ -80,17 +81,34 @@ export const postpone = (
     change: { was: e.change?.was ?? e.start, reason, refundsUntil },
   }));
 
-/** New dates move the tickets, sessions and check-in days with them. */
+/**
+ * New dates move the tickets, sessions and check-in days with them. Tickets made before there were any dates, or left on
+ * a day that's gone, work on every day: a ticket that works on none would turn people away at the door.
+ */
 function moveTo(e: Ev, to: { start: string; end: string }): Partial<Ev> {
   const from = Date.parse(`${(e.start ?? to.start).slice(0, 10)}T12:00Z`);
   const by = Date.parse(`${to.start.slice(0, 10)}T12:00Z`) - from;
   const move = (iso: string) =>
     new Date(Date.parse(`${iso}T12:00Z`) + by).toISOString().slice(0, 10);
+  const had = eventDays(e);
+  const days = eventDays({ ...e, ...to });
   return {
     start: to.start,
     end: to.end,
-    tiers: e.tiers.map((t) => ({ ...t, days: t.days.map(move) })),
-    sessions: e.sessions.map((s) => ({ ...s, day: move(s.day) })),
+    tiers: e.tiers.map((t) => {
+      const all = t.days.length >= had.length;
+      const kept = t.days.map(move).filter((d) => days.includes(d));
+      return {
+        ...t,
+        days: all || !kept.length ? days : kept,
+        // Selling can't carry on after the doors open.
+        closes: t.closes && days[0] && t.closes > days[0] ? days[0] : t.closes,
+      };
+    }),
+    sessions: e.sessions.map((s) => {
+      const day = move(s.day);
+      return { ...s, day: days.includes(day) ? day : days[days.length - 1] };
+    }),
   };
 }
 export const setDates = (id: string, to: { start: string; end: string }) =>
@@ -99,13 +117,26 @@ export const setDates = (id: string, to: { start: string; end: string }) =>
 export const cancel = (id: string, reason: string) =>
   edit(id, (e) => ({
     status: "cancelled",
-    change: { was: e.start, reason, refundsUntil: null },
+    change: {
+      was: e.start,
+      reason,
+      refundsUntil: null,
+      returned: holding(e).total,
+    },
     orders: e.orders.map((o) =>
       o.state === "paid" || o.state === "part"
         ? { ...o, state: "refunded", refunded: o.total, asked: null }
-        : o,
+        : { ...o, asked: null },
     ),
     guests: e.guests.map((g) => ({ ...g, state: "refunded" as const })),
+    // Everything BRDRS is holding goes back: costumes, merch and stands as well as tickets.
+    masquerade: e.masquerade.map((m) => ({ ...m, paid: 0, released: true })),
+    merch: e.merch.map((m) => ({ ...m, sold: 0, sales: [], on: false })),
+    stands: e.stands.map((s) =>
+      s.state === "confirmed" && !s.direct ? { ...s, state: "unpaid" } : s,
+    ),
+    waiting: [],
+    news: e.news.filter((n) => n.state !== "scheduled"),
     payouts: [],
   }));
 
@@ -120,9 +151,7 @@ export function refund(id: string, ref: string, codes: string[]) {
     const all = !e.guests.some(
       (g) => g.order === ref && g.state === "valid" && !gone.has(g.code),
     );
-    const back = Math.round(
-      (order.total / order.qty) * (codes.length / people),
-    );
+    const back = toCents((order.total / order.qty) * (codes.length / people));
     return {
       orders: e.orders.map((o): Order =>
         o.ref === ref
@@ -232,6 +261,21 @@ export const undoCheckIn = (id: string, code: string, day: string) =>
           }
         : g,
     ),
+  }));
+
+/** Someone scanned at a session or a stand. */
+export const visit = (id: string, spot: string, code: string, at: string) =>
+  edit(id, (e) => ({
+    went: { ...e.went, [spot]: { ...e.went[spot], [code]: at } },
+  }));
+export const undoVisit = (id: string, spot: string, code: string) =>
+  edit(id, (e) => ({
+    went: {
+      ...e.went,
+      [spot]: Object.fromEntries(
+        Object.entries(e.went[spot] ?? {}).filter(([c]) => c !== code),
+      ),
+    },
   }));
 
 /* ---------- Page ---------- */

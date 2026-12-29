@@ -4,9 +4,35 @@ const DAY_MS = 86_400_000;
 
 export const CURRENCY_SYMBOLS: Record<Currency, string> = {
   NGN: "₦",
+  GHS: "GH₵",
+  KES: "KSh",
+  ZAR: "R",
+  RWF: "FRw",
+  TTD: "TT$",
+  JMD: "J$",
+  BBD: "Bds$",
+  XCD: "EC$",
   USD: "$",
   GBP: "£",
   EUR: "€",
+  CAD: "CA$",
+};
+
+/** For choosing from a list, where a code on its own means little. */
+export const CURRENCY_NAMES: Record<Currency, string> = {
+  NGN: "Nigerian naira",
+  GHS: "Ghanaian cedi",
+  KES: "Kenyan shilling",
+  ZAR: "South African rand",
+  RWF: "Rwandan franc",
+  TTD: "Trinidad and Tobago dollar",
+  JMD: "Jamaican dollar",
+  BBD: "Barbados dollar",
+  XCD: "East Caribbean dollar",
+  USD: "US dollar",
+  GBP: "British pound",
+  EUR: "Euro",
+  CAD: "Canadian dollar",
 };
 
 const wholeNumber = new Intl.NumberFormat("en-US", {

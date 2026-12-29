@@ -2,6 +2,10 @@
 <html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <!-- The order styles win in. Finished builds load some style files before the main one, which would otherwise undo their spacing. -->
+    <style>
+      @layer properties, theme, base, components, utilities;
+    </style>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BRDRS for organisers</title>
     <meta
@@ -19,24 +23,50 @@
       property="og:description"
       content="Run group trips and events on BRDRS: invite people, collect money, sell tickets and work the door."
     />
-    <meta property="og:image" content="https://brdrs-organizer.vercel.app/og-image.png" />
+    <meta
+      property="og:image"
+      content="https://brdrs-organizer.vercel.app/og-image.png"
+    />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Friends dancing at night, with the words Get everyone there. Plan a group trip together, from first invite to settle-up." />
+    <meta
+      property="og:image:alt"
+      content="Friends dancing at night, with the words Get everyone there. Plan a group trip together, from first invite to settle-up."
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="BRDRS for organisers" />
     <meta
       name="twitter:description"
       content="Run group trips and events on BRDRS: invite people, collect money, sell tickets and work the door."
     />
-    <meta name="twitter:image" content="https://brdrs-organizer.vercel.app/og-image.png" />
+    <meta
+      name="twitter:image"
+      content="https://brdrs-organizer.vercel.app/og-image.png"
+    />
     <script>
       // Set the theme before the first paint: dark unless the person chose light.
-      try { document.documentElement.dataset.theme = localStorage.getItem("brdrs-theme") === "light" ? "light" : "dark"; } catch { document.documentElement.dataset.theme = "dark"; }
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("brdrs-theme") === "light" ? "light" : "dark";
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
     </script>
-    <link rel="preload" href="/fonts/PlusJakartaSans.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/Inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="/fonts/PlusJakartaSans.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/Inter.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
 
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />

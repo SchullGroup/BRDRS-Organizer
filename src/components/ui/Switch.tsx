@@ -21,7 +21,7 @@ export const Switch = ({
     aria-checked={checked}
     onClick={() => onCheckedChange(!checked)}
     className={cn(
-      "shrink-0 cursor-pointer rounded-full focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--ink) disabled:cursor-not-allowed disabled:opacity-45",
+      "tap shrink-0 cursor-pointer rounded-full focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-(--ink) disabled:cursor-not-allowed disabled:opacity-45",
       className,
     )}
     {...props}

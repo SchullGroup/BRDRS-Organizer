@@ -32,7 +32,7 @@ export function BadgeCard({
         <div className="in">
           {b.back === "programme" && (
             <>
-              <b className="ttl">{days.length > 1 ? "What's on" : when(e)}</b>
+              <b className="ttl">{days.length > 1 ? "What’s on" : when(e)}</b>
               <div className="days">
                 {days.map((x) => (
                   <div key={x}>

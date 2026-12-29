@@ -1,7 +1,11 @@
 type Cell = string | number;
 
 const cell = (value: Cell) => {
-  const text = String(value);
+  // A name like "=SUM(…)" would run as a formula when the file is opened.
+  const text =
+    typeof value === "string" && /^[=+\-@\t\r]/.test(value)
+      ? `'${value}`
+      : String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 

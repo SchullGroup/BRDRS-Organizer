@@ -133,7 +133,7 @@ export function Summary() {
           {
             label: "Turned up",
             value: `${pct(came, due)}%`,
-            note: `${many(due - came, "person", "people")} didn't`,
+            note: `${many(due - came, "person", "people")} didn’t`,
           },
           ...(score
             ? [
@@ -171,7 +171,7 @@ export function Summary() {
       <div className="ev-next3">
         <section>
           <h2>Say thank you</h2>
-          <p>Everyone's still talking about it. Send a note while they are.</p>
+          <p>Everyone’s still talking about it. Send a note while they are.</p>
           <div className="k-acts">
             <Btn kind="soft" to={eventPath(e.id, "announcements?new=1")}>
               Write a thank you

@@ -29,6 +29,7 @@ import type {
 import type {
   InviteInput,
   InviteResult,
+  LossShare,
   ReminderInput,
   ReminderPreview,
   TripInput,
@@ -88,7 +89,11 @@ export interface TripsContextValue {
    * Refunds what's left in the wallet, tells everyone, and closes the trip
    * to changes. Organizer only.
    */
-  cancelTrip: (tripId: string, reason?: string) => Promise<void>;
+  cancelTrip: (
+    tripId: string,
+    reason?: string,
+    shareLoss?: LossShare,
+  ) => Promise<void>;
   /**
    * Deletes a draft or cancelled trip that never had money or splits, and
    * takes it off the list. A 409 otherwise.
@@ -125,6 +130,8 @@ export interface TripsContextValue {
    */
   removeMember: (tripId: string, memberId: string) => Promise<void>;
   setInviteExpiry: (tripId: string, expiry: InviteExpiry) => Promise<void>;
+  /** Changes the end of the link. A 409 when another trip already has it. */
+  setInviteCode: (tripId: string, code: string) => Promise<void>;
   /** The old link stops working straight away. */
   resetInviteLink: (tripId: string) => Promise<void>;
   /** Resolves to how many people it went to. */
@@ -282,6 +289,8 @@ export interface TripsContextValue {
    * taken from it, in `input.currency`.
    */
   payIn: (tripId: string, input: PayInInput) => Promise<number>;
+  /** Pays in the cash people gave you, from your BRDRS Wallet. */
+  addCash: (tripId: string, pin: string) => Promise<void>;
   /** Records a booking or cost paid for out of the group wallet. */
   recordSpend: (tripId: string, input: SpendInput) => Promise<void>;
   /**

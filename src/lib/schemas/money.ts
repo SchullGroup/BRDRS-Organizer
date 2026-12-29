@@ -110,7 +110,7 @@ export const walletSchema = (trip: Trip) => {
         .regex(/^\d*$/, "Enter numbers only")
         .refine(
           (value) => Number(value || 0) <= 1_000_000_000,
-          "That's more than the wallet can hold",
+          "That’s more than the wallet can hold",
         ),
       autoCharge: z.boolean(),
       autoReminders: z.boolean(),
@@ -291,7 +291,7 @@ export const splitSchema = (trip: Trip) => {
         ),
       paidBy: z.string().min(1, "Choose who paid"),
       method: z.enum(["even", "custom"]),
-      memberIds: z.array(z.string()).min(1, "Choose who's splitting it"),
+      memberIds: z.array(z.string()).min(1, "Choose who’s splitting it"),
       custom: z.record(z.string(), z.string()),
       spentOn: z
         .string()
@@ -329,8 +329,8 @@ export const splitSchema = (trip: Trip) => {
           issue(
             "custom",
             assigned < values.amount
-              ? `${money(values.amount - assigned)} still to assign`
-              : `That's ${money(assigned - values.amount)} more than the total`,
+              ? `${money(values.amount - assigned)} still to share`
+              : `That’s ${money(assigned - values.amount)} more than the total`,
           );
         }
       }
@@ -391,7 +391,7 @@ export const payInSchema = (trip: Trip, owes: number) => {
       currency: z
         .enum(CURRENCIES)
         .refine((currency) => trip.currencies.includes(currency), {
-          message: "This trip doesn't take that currency",
+          message: "This trip doesn’t take that currency",
         }),
       pin: pinSchema,
     })
@@ -474,13 +474,13 @@ export function spendProblem(trip: Trip, amount: number) {
   const limit = trip.wallet?.coOrganizerSpendLimit ?? null;
   if (limit !== null && amount > limit) {
     return limit
-      ? `Co-organizers can spend up to ${money(limit)}. Ask the organizer to record this.`
-      : "Co-organizers can't spend from the wallet on this trip. Ask the organizer to record this.";
+      ? `Co-organisers can spend up to ${money(limit)}. Ask the organiser to record this.`
+      : "Co-organisers can’t spend from the wallet on this trip. Ask the organiser to record this.";
   }
   if (trip.approvalThreshold !== null && amount > trip.approvalThreshold) {
     return trip.approvalThreshold
-      ? `Anything over ${money(trip.approvalThreshold)} needs the organizer. Ask them to record this.`
-      : "The organizer approves every spend on this trip. Ask them to record this.";
+      ? `Anything over ${money(trip.approvalThreshold)} needs the organiser. Ask them to record this.`
+      : "The organiser approves every spend on this trip. Ask them to record this.";
   }
   return null;
 }

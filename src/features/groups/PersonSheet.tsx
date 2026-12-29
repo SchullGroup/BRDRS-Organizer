@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAction } from "@/hooks/useAction";
 import {
   Btn,
   Field,
@@ -25,25 +26,27 @@ import {
   today,
   waiting,
 } from "./lib";
-import { editPerson } from "./store";
+import type { Actions } from "./actions";
+import { Failed } from "./Gate";
 import type { GroupTrip, Person } from "./types";
 
 type View = "look" | "change" | "record";
 /** One person's payments, beside the list. */
 export function PersonSheet({
   trip,
-  at,
+  does,
   id,
   onClose,
   onRemind,
   refundTo,
 }: {
   trip: GroupTrip;
-  at: string;
+  does: Actions;
   id: string | null;
   onClose: () => void;
   onRemind: (id: string) => void;
-  refundTo: (id: string) => string;
+  /** Left out for co-organisers, who can't send money back. */
+  refundTo?: (id: string) => string;
 }) {
   const [view, setView] = useState<View>("look"),
     p = trip.people.find((x) => x.id === id);
@@ -68,9 +71,9 @@ export function PersonSheet({
     >
       {p &&
         (view === "change" ? (
-          <Change {...{ trip, at, p }} onDone={() => setView("look")} />
+          <Change {...{ trip, does, p }} onDone={() => setView("look")} />
         ) : view === "record" ? (
-          <Record {...{ trip, at, p }} onDone={() => setView("look")} />
+          <Record {...{ trip, does, p }} onDone={() => setView("look")} />
         ) : (
           <Look
             {...{ trip, p }}
@@ -79,7 +82,7 @@ export function PersonSheet({
               close();
               onRemind(p.id);
             }}
-            refund={refundTo(p.id)}
+            refund={refundTo?.(p.id)}
           />
         ))}
     </Sheet>
@@ -97,7 +100,7 @@ function Look({
   p: Person;
   go: (v: View) => void;
   onRemind: () => void;
-  refund: string;
+  refund?: string;
 }) {
   const c = trip.currency,
     s = standing(p),
@@ -136,6 +139,7 @@ function Look({
           tone="warn"
           title={`${first(p)} can’t make it`}
           actions={
+            refund &&
             !p.refund &&
             p.paid > 0 && (
               <Btn small to={refund}>
@@ -146,7 +150,9 @@ function Look({
         >
           {p.out.said ? `“${p.out.said}”` : `Told us on ${day(p.out.on)}.`}
           {p.refund &&
-            ` ${money(p.refund.amount, c)} went back on ${day(p.refund.on)}.`}
+            (p.refund.amount
+              ? ` ${money(p.refund.amount, c)} went back on ${day(p.refund.on)}.`
+              : " You agreed no refund.")}
         </Notice>
       )}
       <Lines
@@ -201,11 +207,17 @@ function Look({
       )}
       {!p.out && !p.you && (
         <p className="k-soft text-[15px]">
-          Reach them on {p.contact}. If they can’t come any more,{" "}
-          <KitLink className="k-link" to={refund}>
-            take them off and refund them
-          </KitLink>
-          .
+          Reach them on {p.contact}.
+          {refund && (
+            <>
+              {" "}
+              If they can’t come any more,{" "}
+              <KitLink className="k-link" to={refund}>
+                take them off and refund them
+              </KitLink>
+              .
+            </>
+          )}
         </p>
       )}
     </div>
@@ -225,12 +237,12 @@ const GAPS = [
 /** More time, or smaller payments. */
 function Change({
   trip,
-  at,
+  does,
   p,
   onDone,
 }: {
   trip: GroupTrip;
-  at: string;
+  does: Actions;
   p: Person;
   onDone: () => void;
 }) {
@@ -241,7 +253,6 @@ function Change({
     [n, setN] = useState<(typeof COUNTS)[number]["id"]>("3"),
     [gap, setGap] = useState<(typeof GAPS)[number]["id"]>("14");
   const left = owed(p),
-    sent = p.paid + waiting(p),
     dues =
       how === "time"
         ? [{ on: start, amount: left }]
@@ -252,12 +263,13 @@ function Change({
     last = dues[dues.length - 1];
   const early = !start || daysTo(start) < 1,
     over = daysTo(last.on) > daysTo(trip.start) - 7;
-  const save = () => {
-    // TODO(backend): save the plan and tell them the new dates.
-    editPerson(at, p.id, () => ({
-      dues: [...(sent ? [{ on: today(), amount: sent }] : []), ...dues],
-      onPlan: how === "pieces",
-    }));
+  const { pending, error, run } = useAction();
+  const save = async () => {
+    const saved = await run(
+      () => does.setDues(p.id, dues, how === "pieces"),
+      "We couldn’t save the new dates. Try again.",
+    );
+    if (!saved) return;
     toast(`${first(p)} has the new dates`);
     onDone();
   };
@@ -310,10 +322,12 @@ function Change({
           {day(trip.start)}. Final bookings usually need paying a week before.
         </Notice>
       )}
+      <Failed>{error}</Failed>
       <div className="flex flex-wrap gap-2.5">
         <Btn
+          busy={pending}
           disabled={early || (over && daysTo(last.on) >= daysTo(trip.start))}
-          onClick={save}
+          onClick={() => void save()}
         >
           Save and tell {first(p)}
         </Btn>
@@ -332,12 +346,12 @@ const HOWS = [
 ] as const;
 function Record({
   trip,
-  at,
+  does,
   p,
   onDone,
 }: {
   trip: GroupTrip;
-  at: string;
+  does: Actions;
   p: Person;
   onDone: () => void;
 }) {
@@ -347,10 +361,21 @@ function Record({
     [on, setOn] = useState(today()),
     n = Number(text.replace(/[^\d.]/g, "")) || 0;
   const bad = !n
-    ? "Type how much they gave you."
-    : n > left
-      ? `They only owe ${money(left, trip.currency)}.`
-      : undefined;
+      ? "Type how much they gave you."
+      : n > left
+        ? `They only owe ${money(left, trip.currency)}.`
+        : undefined,
+    later = !on || daysTo(on) > 0;
+  const { pending, error, run } = useAction();
+  const save = async () => {
+    const saved = await run(
+      () => does.record(p.id, { amount: n, how, on }),
+      "We couldn’t record the payment. Try again.",
+    );
+    if (!saved) return;
+    toast(`${money(n, trip.currency)} recorded for ${first(p)}`);
+    onDone();
+  };
   return (
     <div className="k-form">
       <p className="k-soft">
@@ -372,19 +397,14 @@ function Record({
         max={today()}
         value={on}
         onChange={(e) => setOn(e.target.value)}
+        error={later ? "Choose today or an earlier day." : undefined}
       />
+      <Failed>{error}</Failed>
       <div className="flex flex-wrap gap-2.5">
         <Btn
-          disabled={!!bad || !on}
-          onClick={() => {
-            editPerson(at, p.id, (x) => ({
-              paid: x.paid + n,
-              bank: x.bank?.state === "returned" ? undefined : x.bank,
-              history: [...x.history, { on, amount: n, how }],
-            }));
-            toast(`${money(n, trip.currency)} recorded for ${first(p)}`);
-            onDone();
-          }}
+          busy={pending}
+          disabled={!!bad || later}
+          onClick={() => void save()}
         >
           Record {n && !bad ? money(n, trip.currency) : "it"}
         </Btn>

@@ -8,11 +8,15 @@ const MAPS = /^https:\/\/([a-z]\.)?tile\.openstreetmap\.org\//;
 const text = (body) => (typeof body === "string" ? body : JSON.stringify(body));
 const kind = (body) => (typeof body === "string" ? "text/csv; charset=utf-8" : "application/json");
 
-export function startDemo({ load }) {
+/** `photos`: where each picture in the samples ended up in this build, by its place in the project. */
+export function startDemo({ load, photos = {} }) {
   if (globalThis.__brdrsDemo) return;
   globalThis.__brdrsDemo = true;
   const realFetch = globalThis.fetch.bind(globalThis), RealXHR = globalThis.XMLHttpRequest;
   let table; const samples = () => (table ??= load().then((parts) => Object.assign({}, ...parts.map((p) => p.default))));
+  const byName = Object.fromEntries(Object.entries(photos).map(([at, url]) => [at.split("/").pop(), url]));
+  // The samples point at pictures on the computer they were written on.
+  const shown = (said) => said.replace(/http:\/\/localhost:46\d\d(\/[^"'\s)\\<&]*)?/g, (_, at = "/") => photos[`..${at}`] ?? byName[at.split("/").pop()] ?? at);
   const files = new Map(); // what was uploaded, so previews show it
 
   const full = (url) => new URL(typeof url === "string" ? url : (url.url ?? String(url)), location.href);
@@ -30,7 +34,7 @@ export function startDemo({ load }) {
       got.body.data.Location = URL.createObjectURL(new Blob(parts, { type: parts[0]?.type })); files.delete(key);
     }
     if (got.missed) console.info("Demo has no sample for", got.missed);
-    return JSON.parse(JSON.stringify(got)); // a fresh copy, so pages can't change the samples
+    return JSON.parse(shown(JSON.stringify(got))); // a fresh copy, so pages can't change the samples
   }
 
   globalThis.fetch = async (input, init = {}) => {
@@ -82,15 +86,21 @@ export function startDemo({ load }) {
 /** A small note, so nobody mistakes the demo for the real thing. */
 function note() {
   const KEY = "brdrs-demo-note"; let hide; try { hide = sessionStorage.getItem(KEY); } catch { hide = null; }
-  if (hide) return;
   const put = () => {
     const el = document.createElement("div"); el.setAttribute("role", "note");
-    el.style.cssText = "position:fixed;z-index:2147483000;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));translate:-50% 0;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);padding:6px 6px 6px 18px;border-radius:99px;background:#fff;color:#0b0c10;font:600 13.5px/1.35 Inter,system-ui,sans-serif;box-shadow:0 8px 30px rgb(0 0 0/.35)";
+    el.style.cssText = "position:fixed;z-index:2147483000;left:50%;bottom:calc(14px + env(safe-area-inset-bottom));translate:-50% 0;display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100vw - 24px);padding:6px 6px 6px 18px;border-radius:26px;background:#fff;color:#0b0c10;font:600 13.5px/1.35 Inter,system-ui,sans-serif;box-shadow:0 8px 30px rgb(0 0 0/.35)";
     const t = document.createElement("span"); t.textContent = "Demo with made-up data. Any email and password will sign you in, so don’t use your real one.";
     const b = document.createElement("button"); b.type = "button"; b.textContent = "Got it";
     b.style.cssText = "flex:none;min-height:36px;padding:0 16px;border:0;border-radius:99px;background:#0b0c10;color:#fff;font:inherit;cursor:pointer";
-    b.onclick = () => { try { sessionStorage.setItem(KEY, "1"); } catch { /* it just shows again */ } el.remove(); };
-    el.append(t, b); document.body.append(el);
+    // The full note would cover buttons at the foot of a page, so it folds into a tab on the left edge at the first press or after eight seconds.
+    const tab = document.createElement("button"); tab.type = "button"; tab.textContent = "Demo"; tab.setAttribute("aria-label", "This is a demo with made-up data. Show the note");
+    tab.style.cssText = "position:fixed;z-index:2147483000;left:0;top:62%;padding:12px 4px;border:0;border-radius:0 9px 9px 0;background:#fff;color:#0b0c10;font:700 12px/1 Inter,system-ui,sans-serif;writing-mode:vertical-rl;rotate:180deg;cursor:pointer;box-shadow:0 4px 16px rgb(0 0 0/.3)";
+    tab.style.borderRadius = "9px 0 0 9px"; // turned round, so the rounded side faces the page
+    let timer = 0;
+    const fold = (e) => { if (e?.target instanceof Node && el.contains(e.target)) return; clearTimeout(timer); removeEventListener("pointerdown", fold, true); el.remove(); document.body.append(tab); try { sessionStorage.setItem(KEY, "1"); } catch { /* it just shows again */ } };
+    const open = () => { tab.remove(); document.body.append(el); timer = setTimeout(fold, 8000); addEventListener("pointerdown", fold, true); };
+    b.onclick = () => fold(); tab.onclick = open;
+    el.append(t, b); if (hide) document.body.append(tab); else open();
   };
   if (document.readyState === "complete") setTimeout(put, 600); else addEventListener("load", () => setTimeout(put, 600), { once: true });
 }

@@ -38,7 +38,7 @@ export function PeoplePicker<P extends Person>({
       data-field={field}
       tabIndex={-1}
       className={cn(
-        "o-list max-h-80 overflow-y-auto rounded-(--r) bg-(--raise) focus:outline-none",
+        "o-list relative max-h-80 overflow-y-auto rounded-(--r) bg-(--raise) focus:outline-none",
         className,
       )}
     >

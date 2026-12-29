@@ -131,8 +131,8 @@ export const inviteSchema = (trip: Trip) =>
         const spots = Math.max(0, maxGroupSize - members.length);
         issue(
           spots
-            ? `This trip is limited to ${maxGroupSize} people, so there's room for ${plural(spots, "more person", "more people")}`
-            : `This trip is full: it's limited to ${maxGroupSize} people`,
+            ? `This trip is limited to ${maxGroupSize} people, so there’s room for ${plural(spots, "more person", "more people")}`
+            : `This trip is full: it’s limited to ${maxGroupSize} people`,
         );
       }
     })

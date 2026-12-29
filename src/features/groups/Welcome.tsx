@@ -4,6 +4,7 @@ import { Btn, Field, PickOne, Steps } from "@/kit/kit";
 import { Mascot } from "@/kit/Mascot";
 import { firstName } from "@/lib/format";
 import { useAuth } from "@/stores/auth-context";
+import { showMistake } from "@/lib/showMistake";
 import { TEMPLATES } from "./data";
 import party from "./media/party.jpg";
 import "./groups.css";
@@ -31,6 +32,7 @@ export function Welcome() {
   const ok = [true, !!kind, !!pay, !!name.trim(), true][step],
     next = () => {
       setTried(true);
+      showMistake();
       if (ok) to(step + 1);
     },
     t = TEMPLATES.find((x) => x.id === kind);

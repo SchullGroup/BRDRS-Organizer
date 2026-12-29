@@ -1,6 +1,7 @@
 import { clock, day as dayName } from "../lib";
 import { guestName, tierName } from "../stats";
 import type { Ev, Guest } from "../types";
+import { stamp, type Spot, type Stamp } from "./spots";
 
 export type Verdict =
   "valid" | "used" | "wrong-day" | "wrong-event" | "refunded" | "not-found";
@@ -8,12 +9,14 @@ export interface Result {
   verdict: Verdict;
   code: string;
   guest: Guest | null;
+  /** What to do, in the biggest words on the screen. */
+  say: string;
   /** The one thing door staff need to know, in a few words. */
   why: string;
 }
-export type Seen = Record<string, { at: string; gate: string }>;
+export type Seen = Record<string, Stamp>;
 
-export const WORDS: Record<Verdict, string> = {
+const WORDS: Record<Verdict, string> = {
   valid: "Let them in",
   used: "Already used",
   "wrong-day": "Wrong day",
@@ -29,7 +32,25 @@ export function look(
   typed: string,
   day: string,
   seen: Seen,
+  spot: Spot,
 ): Result {
+  const r = judge(e, others, typed, day, seen, spot);
+  const say =
+    spot.kind !== "gate" && r.verdict === "used"
+      ? "Already counted"
+      : spot.kind === "stand" && r.verdict === "valid"
+        ? "Visit counted"
+        : WORDS[r.verdict];
+  return { ...r, say };
+}
+function judge(
+  e: Ev,
+  others: Ev[],
+  typed: string,
+  day: string,
+  seen: Seen,
+  spot: Spot,
+): Omit<Result, "say"> {
   const code = typed.trim().toUpperCase();
   const guest = e.guests.find((g) => g.code === code) ?? null;
   if (!guest) {
@@ -47,7 +68,7 @@ export function look(
           verdict: "not-found",
           code,
           guest: null,
-          why: "There's no ticket with this code. Try finding them by name.",
+          why: "There’s no ticket with this code. Try finding them by name.",
         };
   }
   if (guest.state === "refunded")
@@ -65,13 +86,16 @@ export function look(
       guest,
       why: `This ticket works on ${tier.days.map((d) => dayName(d)).join(" and ")}.`,
     };
-  const was = seen[code] ?? guest.in[day];
+  const was = seen[code] ?? stamp(e, spot, guest, day);
   if (was)
     return {
       verdict: "used",
       code,
       guest,
-      why: `Came in at ${clock(was.at)}, ${was.gate}.`,
+      why:
+        spot.kind === "gate"
+          ? `Came in at ${clock(was.at)}, ${was.gate}.`
+          : `Scanned here at ${clock(was.at)}.`,
     };
   return { verdict: "valid", code, guest, why: tierName(e, guest.tier) };
 }

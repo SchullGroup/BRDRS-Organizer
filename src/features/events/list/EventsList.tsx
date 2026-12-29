@@ -36,7 +36,9 @@ function Next({ e }: { e: Ev }) {
       </div>
       <div className="words">
         <p className="k-hot">
-          {live ? "Tonight" : e.start && countdown(e.start)}
+          {live
+            ? "Tonight"
+            : e.start && e.status !== "postponed" && countdown(e.start)}
         </p>
         <h2>
           <KitLink to={eventPath(e.id)}>{e.name}</KitLink>
@@ -85,7 +87,7 @@ export function EventsList() {
     return (
       <Outcome
         mood="oops"
-        title="We couldn't load your events"
+        title="We couldn’t load your events"
         actions={
           <Btn onClick={() => location.assign("/events")}>Try again</Btn>
         }

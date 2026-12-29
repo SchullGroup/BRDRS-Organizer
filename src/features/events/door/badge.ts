@@ -61,7 +61,9 @@ export function wearers(e: Ev, which: Batch[]): Wearer[] {
           .map((p) => ({
             id: p.id,
             name: p.name,
-            kind: e.kind === "Summit" ? "Speaker" : "Artist",
+            kind: ["Summit", "Conference"].includes(e.kind)
+              ? "Speaker"
+              : "Artist",
             role: p.role,
             img: p.img,
             days,

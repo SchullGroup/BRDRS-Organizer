@@ -20,7 +20,7 @@ export function EventGate() {
     return (
       <Outcome
         mood="oops"
-        title="We couldn't load this event"
+        title="We couldn’t load this event"
         actions={
           <>
             <Btn onClick={() => location.assign(location.pathname)}>
@@ -39,10 +39,10 @@ export function EventGate() {
     return (
       <Outcome
         mood="waiting"
-        title="This page isn't part of your role"
+        title="This page isn’t part of your role"
         actions={<Btn to="/events">All events</Btn>}
       >
-        The event's owner chooses who sees what. Ask them to change your role if
+        The event’s owner chooses who sees what. Ask them to change your role if
         you need this page.
       </Outcome>
     );
@@ -50,7 +50,7 @@ export function EventGate() {
     return (
       <Outcome
         mood="lost"
-        title="We can't find that event"
+        title="We can’t find that event"
         actions={
           <>
             <Btn to="/events">All events</Btn>

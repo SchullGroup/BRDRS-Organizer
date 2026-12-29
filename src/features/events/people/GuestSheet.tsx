@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Btn, Field, Lines, Notice, Sheet } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
+import { showMistake } from "@/lib/showMistake";
 import { clock, day, isEmail, shortDay } from "../lib";
 import { QR } from "../parts/bits";
 import { useEv } from "../parts/useEv";
@@ -44,6 +45,7 @@ export function GuestSheet({
   };
   const save = () => {
     setTried(true);
+    showMistake();
     if (bad.name || bad.email) return;
     if (doing === "edit") {
       editGuest(e.id, g.code, { name: name.trim(), email: email.trim() });

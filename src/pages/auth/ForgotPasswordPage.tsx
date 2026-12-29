@@ -30,7 +30,7 @@ export const ForgotPasswordPage = () => {
     try {
       await authService.requestPasswordReset(data);
       const state: ResetLocationState = {
-        message: `If ${data.email} has an account, we've sent it a 6-digit code.`,
+        message: `If ${data.email} has an account, we’ve sent it a 6-digit code.`,
       };
       navigate(`/reset-password?email=${encodeURIComponent(data.email)}`, {
         state,
@@ -39,7 +39,7 @@ export const ForgotPasswordPage = () => {
       setFailure(
         errorMessage(
           error,
-          "We couldn't send the code. Try again in a moment.",
+          "We couldn’t send the code. Try again in a moment.",
         ),
       );
       setIsSubmitting(false);
@@ -51,7 +51,7 @@ export const ForgotPasswordPage = () => {
       <BackLink to="/login">Back to sign in</BackLink>
       <AuthHeading
         title="Forgot your password?"
-        subtitle="Enter your email and we'll send you a code to reset it."
+        subtitle="Enter your email and we’ll send you a code to reset it."
       />
       <form className="mt-8 space-y-5" noValidate onSubmit={onSubmit}>
         <FormAlert message={failure} />

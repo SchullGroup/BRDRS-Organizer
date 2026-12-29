@@ -105,8 +105,8 @@ export const canBeAsked = (member: Member) =>
 
 /** Why someone missing a document can't be asked for it, if they can't. */
 export function cantAskReason(member: Member) {
-  if (member.isYou) return "That's you";
-  if (!member.hasAccount) return "Hasn't joined";
+  if (member.isYou) return "That’s you";
+  if (!member.hasAccount) return "Hasn’t joined";
   if (member.rsvp !== "going") return "Not going yet";
   return null;
 }

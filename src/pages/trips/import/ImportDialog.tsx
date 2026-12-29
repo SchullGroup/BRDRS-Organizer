@@ -191,7 +191,7 @@ const SourceList = ({
     );
   }
   return (
-    <fieldset className="min-w-0 grid max-h-88 gap-2.5 overflow-y-auto">
+    <fieldset className="relative min-w-0 grid max-h-88 gap-2.5 overflow-y-auto">
       <legend className="sr-only">Your plans</legend>
       {sources.map((source) => {
         const booked = source.allUsed

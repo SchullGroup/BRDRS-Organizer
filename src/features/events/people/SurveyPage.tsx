@@ -349,7 +349,7 @@ export function SurveyPage() {
       ) : done ? (
         <>
           <Notice title="This survey has gone out">
-            Changing it now won't change what people already answered.
+            Changing it now won’t change what people already answered.
           </Notice>
           <Builder />
         </>

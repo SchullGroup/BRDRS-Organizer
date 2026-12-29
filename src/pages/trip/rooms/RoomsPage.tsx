@@ -5,6 +5,7 @@ import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { useAction } from "@/hooks/useAction";
@@ -117,7 +118,7 @@ export const RoomsPage = () => {
           !hasRooms
             ? "Add the rooms you’ve booked, then choose who sleeps where."
             : waiting
-              ? `${plural(waiting, "person", "people")} still ${waiting === 1 ? "needs" : "need"} a bed. You have ${beds ? plural(beds, "bed") : "none"} free.`
+              ? `${plural(waiting, "person", "people")} who ${waiting === 1 ? "is going still needs" : "are going still need"} a bed. You have ${beds ? plural(beds, "bed") : "none"} free.`
               : `Everyone who’s going has a bed${beds ? `, with ${beds} to spare` : ""}.`
         }
         actions={
@@ -307,6 +308,13 @@ const Pool = ({
 }) => {
   const { setRoomSplit } = useTrips();
   const { error, run } = useAction();
+  const [asking, setAsking] = useState(false);
+  // What the switch moves: the price of every room with someone in it.
+  const cost = trip.rooms.reduce(
+    (sum, room) => sum + (room.occupantIds.length ? roomTotal(trip, room) : 0),
+    0,
+  );
+  const money = (amount: number) => formatMoney(amount, trip.currency);
   return (
     <div className="grid gap-5 xl:sticky xl:top-5">
       <SectionCard
@@ -374,6 +382,8 @@ const Pool = ({
           }
           checked={trip.roomSplit}
           onChange={async (on) => {
+            // It changes what everyone owes, so say by how much first.
+            if (cost > 0) return setAsking(true);
             const done = await run(
               () => setRoomSplit(trip.id, on),
               "We couldn’t save that. Try again.",
@@ -383,6 +393,32 @@ const Pool = ({
         />
         <FormAlert message={error} />
       </SectionCard>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={
+          trip.roomSplit
+            ? "Take rooms off people’s shares?"
+            : "Add rooms to people’s shares?"
+        }
+        description={
+          trip.roomSplit
+            ? `People will owe ${money(cost)} less between them. Rooms become part of what the group pays for together.`
+            : `People will owe ${money(cost)} more between them, on top of their share of the trip. If that share already covers rooms, leave this off or they’ll pay for them twice.`
+        }
+        confirmLabel={
+          trip.roomSplit ? "Take rooms off" : `Add ${money(cost)} to shares`
+        }
+        onConfirm={async () => {
+          await setRoomSplit(trip.id, !trip.roomSplit);
+          toast(
+            trip.roomSplit
+              ? "Rooms are off people’s shares"
+              : "Rooms are on people’s shares",
+          );
+        }}
+        errorMessage="We couldn’t save that. Try again."
+      />
     </div>
   );
 };

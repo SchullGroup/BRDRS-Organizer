@@ -65,3 +65,4 @@
 }
 @media(max-width:480px){.si-choose header p span{display:none}}
 @media(prefers-reduced-motion:reduce){.si-doors,.si-door,.si-door .si-media img,.si-go.k-btn{transition:none}.si-door[data-on] .si-media img{transform:none}.si-media video{display:none}}
+@media(pointer:coarse){.si-choose footer a,.si-side footer a,.si-choose header a:not(.k-btn){display:inline-flex;align-items:center;min-height:44px;padding-block:0}}

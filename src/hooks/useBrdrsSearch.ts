@@ -38,7 +38,7 @@ export function useBrdrsSearch(tripId: string, search: BrdrsSearch) {
           setResult({
             key,
             offerings: [],
-            error: errorMessage(error, "We couldn't search BRDRS. Try again."),
+            error: errorMessage(error, "We couldn’t search BRDRS. Try again."),
           });
         });
     }, DEBOUNCE_MS);

@@ -75,7 +75,7 @@ export function memberStatus(member: Member) {
   if (member.rsvp === "going") return "Going";
   if (member.rsvp === "declined") return "Not coming";
   if (member.rsvp === "pending") {
-    return member.lastActiveAt ? "Hasn't replied" : "Invite pending";
+    return member.lastActiveAt ? "Hasn’t replied" : "Invite pending";
   }
   return `RSVP ${member.rsvp}`;
 }

@@ -29,7 +29,7 @@ export const resetPasswordSchema = z
   })
   .refine((v) => v.newPassword === v.confirmPassword, {
     path: ["confirmPassword"],
-    message: "The passwords don't match",
+    message: "The passwords don’t match",
   });
 
 export const verifyEmailSchema = z.object({

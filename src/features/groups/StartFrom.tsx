@@ -1,10 +1,14 @@
 import { useState } from "react";
+import { tripPath } from "@/config/navigation";
 import { Btn, Field, Outcome } from "@/kit/kit";
+import { showMistake } from "@/lib/showMistake";
 import { addDays, daysTo, span, today } from "./lib";
 
 export interface Basics {
   name: string;
   start: string;
+  /** Once it’s been made. */
+  id?: string;
 }
 /** Name and first day: all a copy or a template needs before it becomes a trip. */
 export function BasicsForm({
@@ -38,6 +42,7 @@ export function BasicsForm({
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);
+        showMistake();
         if (!bad.name && !bad.start) onMake(f);
       }}
     >
@@ -72,7 +77,6 @@ export function BasicsForm({
     </form>
   );
 }
-/** TODO(backend): link straight to the new trip once it has an address. */
 export const Made = ({
   b,
   nights,
@@ -89,7 +93,9 @@ export const Made = ({
     title={`${b.name} is ready`}
     actions={
       <>
-        <Btn to="/trips">Open my trips</Btn>
+        <Btn to={b.id ? tripPath(b.id) : "/trips"}>
+          {b.id ? "Open the draft" : "Open my trips"}
+        </Btn>
         <Btn kind="soft" onClick={again}>
           Make another
         </Btn>
@@ -101,6 +107,6 @@ export const Made = ({
     {people
       ? ` and the ${people} people you copied haven’t been asked yet`
       : ""}
-    . Check the prices, then send the invitations.
+    . Check the prices, then publish it to send the invitations.
   </Outcome>
 );

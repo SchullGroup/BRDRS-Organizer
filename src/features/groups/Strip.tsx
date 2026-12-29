@@ -15,12 +15,13 @@ export const Strip = ({
   <div className="groups-strip" role="group" aria-label="Who has paid">
     {people.map((p) => {
       const s = standing(p),
-        part = p.paid / p.share,
-        sent = part + waiting(p) / p.share,
+        part = p.share ? p.paid / p.share : 1,
+        sent = part + (p.share ? waiting(p) / p.share : 0),
         late = s === "late" || s === "returned",
         next = toCome(p)[0];
-      const note =
-        s === "paid"
+      const note = !p.share
+        ? "Not paying"
+        : s === "paid"
           ? "Paid"
           : s === "waiting"
             ? "On its way"

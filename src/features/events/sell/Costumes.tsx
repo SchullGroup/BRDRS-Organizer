@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Btn,
   Card,
+  Confirm,
   Empty,
   Field,
   Lines,
@@ -17,7 +18,10 @@ import {
   Timeline,
   Toggle,
 } from "@/kit/kit";
+import { Switch } from "@/components/ui/Switch";
 import { toast } from "@/kit/toast";
+import { downloadCsv } from "@/lib/csv";
+import { showMistake } from "@/lib/showMistake";
 import {
   addDays,
   daysTo,
@@ -27,19 +31,20 @@ import {
   num,
   pct,
   shortDay,
-  sign,
   useShow,
   useTitle,
 } from "../lib";
 import { PHOTOS } from "../media";
 import { Meter, PhotoPick } from "../parts/bits";
+import { MoneyField } from "../parts/MoneyField";
+import { Off } from "../parts/Off";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
-import { costume, owes, taken } from "../stats";
+import { costume, isOver, owes, taken } from "../stats";
 import { edit } from "../store";
 import type { CostumeTier, MasSection, Masquerader, Size } from "../types";
 
-const TABS = ["sections", "owing", "payments"] as const;
+const TABS = ["sections", "people", "owing", "payments"] as const;
 const SIZES: Size[] = ["XS", "S", "M", "L", "XL", "2XL"];
 const digits = (s: string) => s.replace(/\D/g, "");
 const made = (t: CostumeTier) =>
@@ -71,8 +76,10 @@ function SectionRow({ s, onOpen }: { s: MasSection; onOpen: () => void }) {
             <p>
               <b>{t.name}</b>
               <span>
-                {money(t.price, e.currency)}, {money(t.deposit, e.currency)} to
-                hold it
+                {money(t.price, e.currency)},{" "}
+                {t.deposit
+                  ? `${money(t.deposit, e.currency)} to hold it`
+                  : "all paid at once"}
               </span>
             </p>
             <ul aria-label={`${t.name} sizes`}>
@@ -152,6 +159,7 @@ function SectionSheet({
   });
   const save = () => {
     setTried(true);
+    showMistake();
     if (
       !s.name.trim() ||
       s.tiers.some((t) => Object.values(wrong(t)).some(Boolean))
@@ -217,23 +225,20 @@ function SectionSheet({
                   value={t.includes}
                   onChange={(x) => tier(t.id, { includes: x.target.value })}
                 />
-                <Field
-                  label={`Full price (${sign(e.currency)})`}
-                  inputMode="numeric"
-                  value={t.price || ""}
-                  onChange={(x) =>
-                    tier(t.id, { price: Number(digits(x.target.value)) })
-                  }
+                <MoneyField
+                  label="Full price"
+                  currency={e.currency}
+                  value={t.price || null}
+                  onValue={(n) => tier(t.id, { price: n ?? 0 })}
                   error={bad.price}
                 />
-                <Field
-                  label={`Deposit (${sign(e.currency)})`}
-                  inputMode="numeric"
-                  value={t.deposit || ""}
-                  onChange={(x) =>
-                    tier(t.id, { deposit: Number(digits(x.target.value)) })
-                  }
+                <MoneyField
+                  label="Deposit"
+                  currency={e.currency}
+                  value={t.deposit || null}
+                  onValue={(n) => tier(t.id, { deposit: n ?? 0 })}
                   error={bad.deposit}
+                  hint="Leave empty to take it all at once"
                 />
               </div>
               <div className="ev-sizes">
@@ -262,7 +267,7 @@ function SectionSheet({
                 </p>
               ) : (
                 <p className="k-soft text-[14px]">
-                  {num(made(t))} in all. Leave a size empty if you don't make
+                  {num(made(t))} in all. Leave a size empty if you don’t make
                   it.
                 </p>
               )}
@@ -294,6 +299,188 @@ function SectionSheet({
         />
       </div>
     </Sheet>
+  );
+}
+
+/** Everyone in costume, with the counts and the list a maker needs. */
+function People() {
+  const e = useEv();
+  const [q, setQ] = useState("");
+  const [section, setSection] = useState("all");
+  const [all, setAll] = useState(false);
+  const [owing, setOwing] = useState<Masquerader | null>(null);
+  const inAll = e.masquerade.filter((m) => !m.released);
+  const got = inAll.filter((m) => m.collected).length;
+  const hand = (m: Masquerader, collected: boolean) => {
+    edit(e.id, (x) => ({
+      masquerade: x.masquerade.map((o) =>
+        o.id === m.id ? { ...o, collected } : o,
+      ),
+    }));
+    toast(
+      collected
+        ? `${m.name} has their costume`
+        : `${m.name}’s costume is back with you`,
+    );
+  };
+  const sectionOf = (m: Masquerader) =>
+    e.sections.find((s) => s.id === m.section)?.name ?? "";
+  const rows = inAll
+    .filter(
+      (m) =>
+        (section === "all" || m.section === section) &&
+        `${m.name} ${m.email}`.toLowerCase().includes(q.toLowerCase().trim()),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const save = () => {
+    downloadCsv(`${e.id}-costumes.csv`, [
+      [
+        "Name",
+        "Email",
+        "Section",
+        "Costume",
+        "Size",
+        `Paid (${e.currency})`,
+        `Owes (${e.currency})`,
+        "Collected",
+      ],
+      ...inAll.map((m) => [
+        m.name,
+        m.email,
+        sectionOf(m),
+        costume(e, m)?.name ?? "",
+        m.size,
+        m.paid,
+        owes(e, m),
+        m.collected ? "Yes" : "No",
+      ]),
+    ]);
+    toast("Costume list exported");
+  };
+  if (!inAll.length)
+    return (
+      <Empty title="Nobody in costume yet">
+        People show here with their size once they’ve paid their deposit.
+      </Empty>
+    );
+  return (
+    <>
+      <Card
+        title="What to make"
+        note="By size, for everyone who has paid a deposit or more"
+        action={
+          <Btn small kind="soft" onClick={save}>
+            Export the list
+          </Btn>
+        }
+      >
+        <Lines
+          rows={e.sections.flatMap((s) =>
+            s.tiers
+              .filter((t) => taken(e, s.id, t.id))
+              .map((t) => ({
+                label: `${s.name}, ${t.name}`,
+                value: SIZES.filter((z) => taken(e, s.id, t.id, z))
+                  .map((z) => `${taken(e, s.id, t.id, z)}\u00a0${z}`)
+                  .join(", "),
+              })),
+          )}
+          total={{ label: "In all", value: many(inAll.length, "costume") }}
+        />
+      </Card>
+      <div className="k-bar">
+        <SearchBox label="Search by name or email" value={q} onChange={setQ} />
+        <div className="ev-inline">
+          <Select
+            label="Section"
+            value={section}
+            onChange={(x) => setSection(x.target.value)}
+          >
+            <option value="all">Every section</option>
+            {e.sections.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <span className="k-soft">
+          {num(got)} of {num(inAll.length)} collected
+        </span>
+      </div>
+      {rows.length ? (
+        <div className="k-card flush">
+          <Table
+            label="People in costume"
+            rows={all ? rows : rows.slice(0, 12)}
+            keyOf={(m) => m.id}
+            columns={[
+              {
+                head: "Name",
+                cell: (m) => (
+                  <>
+                    <b>{m.name}</b>
+                    <small>{m.email}</small>
+                  </>
+                ),
+              },
+              {
+                head: "Costume",
+                cell: (m) => `${sectionOf(m)}, ${costume(e, m)?.name}`,
+              },
+              { head: "Size", cell: (m) => m.size },
+              {
+                head: "Payment",
+                cell: (m) =>
+                  owes(e, m) ? (
+                    <Status tone="warn">
+                      Owes {money(owes(e, m), e.currency)}
+                    </Status>
+                  ) : (
+                    <Status tone="good">Paid in full</Status>
+                  ),
+              },
+              {
+                head: "Collected",
+                cell: (m) => (
+                  <Switch
+                    aria-label={`${m.name} has collected their costume`}
+                    checked={!!m.collected}
+                    onCheckedChange={(on) =>
+                      on && owes(e, m) ? setOwing(m) : hand(m, on)
+                    }
+                  />
+                ),
+                end: true,
+              },
+            ]}
+          />
+          {!all && rows.length > 12 && (
+            <div className="k-more">
+              <span>12 of {num(rows.length)}</span>
+              <Btn small kind="soft" onClick={() => setAll(true)}>
+                Show all
+              </Btn>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="k-soft">Nobody matches that.</p>
+      )}
+      <Confirm
+        open={!!owing}
+        onClose={() => setOwing(null)}
+        title={`Hand over ${owing?.name}’s costume?`}
+        action="Yes, they have it"
+        onConfirm={() => {
+          if (owing) hand(owing, true);
+          setOwing(null);
+        }}
+      >
+        They still owe {owing && money(owes(e, owing), e.currency)}. They stay
+        on the list of who owes until they’ve paid.
+      </Confirm>
+    </>
   );
 }
 
@@ -421,20 +608,33 @@ function Owing() {
               <Btn onClick={() => remind([live])}>
                 {live.reminded ? "Remind again" : "Send a reminder"}
               </Btn>
-              <Btn
-                kind="ghost"
-                onClick={() => {
-                  edit(e.id, (x) => ({
-                    masquerade: x.masquerade.map((m) =>
-                      m.id === live.id ? { ...m, released: true } : m,
-                    ),
-                  }));
-                  toast(`Costume released. Size ${live.size} is back on sale`);
-                  setOpen(null);
-                }}
-              >
-                Release costume
-              </Btn>
+              {!live.collected && (
+                <Btn
+                  kind="ghost"
+                  onClick={() => {
+                    edit(e.id, (x) => ({
+                      masquerade: x.masquerade.map((m) =>
+                        m.id === live.id ? { ...m, released: true } : m,
+                      ),
+                    }));
+                    toast(
+                      `Costume released. Size ${live.size} is back on sale`,
+                      {
+                        label: "Undo",
+                        run: () =>
+                          edit(e.id, (x) => ({
+                            masquerade: x.masquerade.map((m) =>
+                              m.id === live.id ? { ...m, released: false } : m,
+                            ),
+                          })),
+                      },
+                    );
+                    setOpen(null);
+                  }}
+                >
+                  Release costume
+                </Btn>
+              )}
             </>
           )
         }
@@ -474,13 +674,18 @@ function Owing() {
                   note: e.balanceDue ? shortDay(e.balanceDue) : "No date set",
                   state: "now",
                 },
-                { title: "Costume collected" },
+                {
+                  title: "Costume collected",
+                  state: live.collected ? "done" : undefined,
+                },
               ]}
             />
-            <Notice tone="warn" title="Releasing gives up the costume">
-              It goes back on sale straight away. Whether you return the deposit
-              is up to your own terms, so tell them first.
-            </Notice>
+            {!live.collected && (
+              <Notice tone="warn" title="Releasing gives up the costume">
+                It goes back on sale straight away. Whether you return the
+                deposit is up to your own terms, so tell them first.
+              </Notice>
+            )}
           </div>
         )}
       </Sheet>
@@ -527,7 +732,7 @@ function Payments() {
               {
                 title:
                   due && !bad ? `${shortDay(due)}: balance due` : "Balance due",
-                note: "Anyone who hasn't paid moves to the top of Who owes",
+                note: "Anyone who hasn’t paid moves to the top of Who owes",
                 state: "now",
               },
             ]}
@@ -611,7 +816,7 @@ export function Costumes() {
       <Page title="Costumes">
         <Empty
           title="No sections yet"
-          actions={<Btn onClick={add}>Add a section</Btn>}
+          actions={!isOver(e) && <Btn onClick={add}>Add a section</Btn>}
         >
           Each section has its own costumes, sizes and prices. People pay a
           deposit now and the rest by a date you choose.
@@ -622,14 +827,22 @@ export function Costumes() {
   return (
     <Page
       title="Costumes"
-      actions={tab === "sections" && <Btn onClick={add}>New section</Btn>}
+      actions={
+        tab === "sections" && !isOver(e) && <Btn onClick={add}>New section</Btn>
+      }
     >
+      <Off e={e} />
       <Tabs
         label="Costumes"
         value={tab}
         onPick={pick}
         items={[
           { id: "sections", name: "Sections", count: sections.length },
+          {
+            id: "people",
+            name: "In costume",
+            count: e.masquerade.filter((m) => !m.released).length,
+          },
           {
             id: "owing",
             name: "Who owes",
@@ -645,6 +858,7 @@ export function Costumes() {
           ))}
         </div>
       )}
+      {tab === "people" && <People />}
       {tab === "owing" && <Owing />}
       {tab === "payments" && <Payments />}
       {sheet}

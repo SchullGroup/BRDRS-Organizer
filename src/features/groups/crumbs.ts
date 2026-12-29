@@ -1,6 +1,6 @@
 import { tripPath } from "@/config/navigation";
 import type { Crumb, RouteHandle } from "@/routes/route-handle";
-import { findTrip } from "./store";
+import type { TripBasics } from "@/types/trip";
 
 const LABELS: Record<string, string> = {
   collect: "Collect money",
@@ -10,19 +10,15 @@ const LABELS: Record<string, string> = {
   copy: "Copy this trip",
   finished: "Final accounts",
 };
-/** The top bar may not have this trip loaded, so read it from the address. */
-const here = () => {
-  const [, , id = "", section = ""] = location.pathname.split("/");
-  return { id, trip: findTrip(id), section };
-};
 const search: RouteHandle["search"] = {
   placeholder: "Search members…",
-  path: () => tripPath(here().id, "members"),
+  path: (trip) => (trip ? tripPath(trip.id, "members") : "/trips"),
 };
-const crumbs = (): Crumb[] => {
-  const { id, trip, section } = here();
+/** The page is the part of the address after the trip. */
+const crumbs = (trip: TripBasics | undefined): Crumb[] => {
+  const [, , id = "", section = ""] = location.pathname.split("/");
   return [
-    { label: trip?.name ?? "Trip", to: tripPath(id) },
+    { label: trip?.name ?? "Trip", to: tripPath(trip?.id ?? id) },
     { label: LABELS[section] ?? "Page" },
   ];
 };

@@ -86,4 +86,24 @@
   .dashboard-card {
     @apply border border-slate-200 bg-white p-6 shadow-sm transition-all hover:shadow-md;
   }
+
+  /* On a touch screen, small controls answer to a thumb's worth of space around them. Links inside a sentence stay as they are. */
+  @media (pointer: coarse) {
+    .tap,
+    :not(p) > .k-link {
+      position: relative;
+    }
+    .tap::after,
+    :not(p) > .k-link::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 100%;
+      min-width: 44px;
+      height: 100%;
+      min-height: 44px;
+      translate: -50% -50%;
+    }
+  }
 }

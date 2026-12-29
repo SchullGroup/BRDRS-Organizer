@@ -50,6 +50,11 @@
   font-size: 13.5px;
   white-space: nowrap;
 }
+.ev-studio .back small > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ev-studio .back small::before {
   content: "";
   flex: none;
@@ -140,8 +145,8 @@
   margin: 16px 24px 0;
   padding: 14px 16px;
   border-radius: 14px;
-  background: var(--bad-bg);
-  color: var(--bad);
+  background: var(--raise);
+  color: var(--text);
   font-weight: 600;
   font-size: 14.5px;
   line-height: 1.45;
@@ -178,6 +183,7 @@
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 9px;
+  max-width: 440px;
 }
 .ev-swatches > * {
   position: relative;
@@ -187,6 +193,12 @@
   border-radius: 50%;
   cursor: pointer;
   transition: transform 160ms var(--out);
+}
+/* A finger needs more room than the dot gives it. */
+.ev-swatches > *::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 .ev-swatches > *:active {
   transform: scale(0.94);
@@ -410,6 +422,17 @@
 }
 .ev-pagerow button:focus-visible {
   outline: 3px solid var(--ink);
+}
+@media (pointer: coarse) {
+  .ev-pagerow input {
+    margin-top: -8px;
+    padding-block: 14px 9px;
+  }
+  .ev-pagerow button,
+  .ev-note .k-x {
+    width: 44px;
+    height: 44px;
+  }
 }
 .ev-sort > li:has(.ev-pagerow[data-active]) {
   box-shadow: inset 0 0 0 2px var(--ink);

@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes } from "react";
+import { useState, type InputHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 import { inputClass } from "./Field";
 
@@ -20,33 +20,36 @@ export const AffixInput = ({
   onChange,
   className,
   ...props
-}: AffixInputProps) => (
-  <div className="relative">
-    {prefix && (
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-(--soft)"
-      >
-        {prefix}
-      </span>
-    )}
-    <input
-      {...props}
-      onChange={(e) => onChange(e.target.value)}
-      className={cn(
-        inputClass,
-        prefix && "pl-8.5",
-        suffix && "pr-20",
-        className,
+}: AffixInputProps) => {
+  // Room for the text in front: ₦ is narrow, a web address isn't.
+  const [room, setRoom] = useState(0);
+  return (
+    <div className="relative">
+      {prefix && (
+        <span
+          ref={(el) => {
+            if (el) setRoom(el.offsetWidth);
+          }}
+          aria-hidden
+          className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-(--soft)"
+        >
+          {prefix}
+        </span>
       )}
-    />
-    {suffix && (
-      <span
-        aria-hidden
-        className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[15px] text-(--soft)"
-      >
-        {suffix}
-      </span>
-    )}
-  </div>
-);
+      <input
+        {...props}
+        onChange={(e) => onChange(e.target.value)}
+        style={prefix ? { paddingLeft: room + 22 } : undefined}
+        className={cn(inputClass, suffix && "pr-20", className)}
+      />
+      {suffix && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-[15px] text-(--soft)"
+        >
+          {suffix}
+        </span>
+      )}
+    </div>
+  );
+};

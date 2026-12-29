@@ -93,7 +93,7 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal) {
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new UploadError(
-      "We couldn't reach the upload service. Check your connection.",
+      "We couldn’t reach the upload service. Check your connection.",
     );
   }
   const data = (await response.json().catch(() => null)) as
@@ -132,7 +132,7 @@ function putPart(
         // The bucket's CORS rules must expose ETag for multipart to work.
         reject(
           new UploadError(
-            "Upload part succeeded but its ETag wasn't readable.",
+            "Upload part succeeded but its ETag wasn’t readable.",
           ),
         );
       } else {
@@ -184,7 +184,7 @@ export async function uploadFile(
     signal,
   );
   if (!fileId || !fileKey)
-    throw new UploadError("The upload couldn't be started.");
+    throw new UploadError("The upload couldn’t be started.");
 
   const partCount = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
   const { parts } = await postJson<{
@@ -270,7 +270,7 @@ export async function getSignedUrl(key: string, signal?: AbortSignal) {
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new UploadError(
-      "We couldn't reach the file service. Check your connection.",
+      "We couldn’t reach the file service. Check your connection.",
     );
   }
   const data = (await response.json().catch(() => null)) as {
@@ -280,7 +280,7 @@ export async function getSignedUrl(key: string, signal?: AbortSignal) {
   if (response.status === 404)
     throw new UploadError("That file no longer exists.");
   if (!response.ok || !data?.signed_url) {
-    throw new UploadError(data?.message || "We couldn't open that file.");
+    throw new UploadError(data?.message || "We couldn’t open that file.");
   }
   return data.signed_url;
 }

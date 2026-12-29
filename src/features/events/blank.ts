@@ -12,14 +12,14 @@ import type {
 
 export const PAGES: Record<PageId, { name: string; what: string }> = {
   people: { name: "Line-up", what: "Speakers or performers" },
-  programme: { name: "Programme", what: "What's on, by day and room" },
+  programme: { name: "Programme", what: "What’s on, by day and room" },
   tickets: { name: "Tickets", what: "Prices and checkout" },
   map: { name: "Map", what: "The venue and how to get around it" },
   band: { name: "Play mas", what: "Sections and costumes" },
   merch: { name: "Merch", what: "Your shop" },
   vendors: { name: "Vendors", what: "Stalls and exhibitors" },
   meet: { name: "Meet people", what: "Networking directory" },
-  badge: { name: "My badge", what: "Each person's badge on their phone" },
+  badge: { name: "My badge", what: "Each person’s badge on their phone" },
   updates: { name: "Updates", what: "Your announcements" },
   survey: { name: "Survey", what: "Opens when the event ends" },
   stay: { name: "Where to stay", what: "BRDRS stays near the venue" },
@@ -166,6 +166,7 @@ export function blank(known: Partial<Ev> & Pick<Ev, "name">): Ev {
     payouts: [],
     tell: { sale: false, milestone: true, soldOut: true, summary: true },
     page: { saved: {} as PageDesign, live: null, at: null },
+    went: {},
     change: null,
     ...known,
   };

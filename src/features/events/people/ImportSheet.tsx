@@ -166,7 +166,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
         />
         {fileBad && (
           <p className="font-semibold text-(--bad)" role="alert">
-            We can't read that file. In your spreadsheet choose Download, then
+            We can’t read that file. In your spreadsheet choose Download, then
             CSV.
           </p>
         )}

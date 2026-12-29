@@ -291,14 +291,14 @@ const ChatPanel = ({ trip, chat }: { trip: Trip; chat: TripChat }) => {
       {error && (
         <p
           role="alert"
-          className="bg-(--bad-bg) px-5 py-3 text-[15px] font-semibold text-(--bad) sm:px-6"
+          className="bg-(--raise) px-5 py-3 text-[15px] font-semibold sm:px-6"
         >
           {error}
         </p>
       )}
 
       {pinned && !query && (
-        <div className="flex items-start gap-3 bg-(--tint) py-3 pr-3 pl-5 sm:pl-6">
+        <div className="flex items-start gap-3 bg-(--raise) py-3 pr-3 pl-5 sm:pl-6">
           <Pin
             aria-hidden
             className="mt-0.5 size-4.5 shrink-0 rotate-45 text-(--ink)"
@@ -442,7 +442,7 @@ const MessageList = ({
 
   if (!rows.length) {
     return (
-      <div className="grid flex-1 place-items-center overflow-y-auto">
+      <div className="relative grid flex-1 place-items-center overflow-y-auto">
         {searching ? (
           <Empty title="No messages match">Try a different word.</Empty>
         ) : (
@@ -460,7 +460,7 @@ const MessageList = ({
       ref={scrollRef}
       role="log"
       aria-label="Messages"
-      className="flex flex-1 flex-col gap-1 overflow-y-auto px-5 py-6 sm:px-6"
+      className="relative flex flex-1 flex-col gap-1 overflow-y-auto px-5 py-6 sm:px-6"
     >
       {earlier && (
         <Button
@@ -533,7 +533,7 @@ const MessageMenu = ({
   const pinned = actions.pinnedId === message.id;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="o-icon size-9 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
+      <DropdownMenuTrigger className="o-icon tap size-9 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100">
         <EllipsisVertical aria-hidden />
         <span className="sr-only">Message actions</span>
       </DropdownMenuTrigger>
@@ -951,6 +951,7 @@ const Composer = ({ trip }: { trip: Trip }) => {
   const text = draft.trim();
   const cancelled = trip.status === "cancelled";
 
+  const [dropping, setDropping] = useState(false);
   const shareFile = (file: File | undefined) => {
     if (!file) return;
     if (file.size > MAX_CHAT_FILE_MB * 1024 * 1024) {
@@ -967,6 +968,24 @@ const Composer = ({ trip }: { trip: Trip }) => {
 
   return (
     <form
+      // Anywhere on the message bar: its file input has no box of its own to drop on.
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDropping(false);
+        shareFile(e.dataTransfer.files[0]);
+      }}
+      data-over={dropping ? "" : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         if (!text || cancelled) return;
@@ -1005,9 +1024,7 @@ const Composer = ({ trip }: { trip: Trip }) => {
       </DropdownMenu>
       <input
         aria-label="Message the group"
-        placeholder={
-          cancelled ? "This trip was cancelled" : "Message the group"
-        }
+        placeholder={cancelled ? "Trip cancelled" : "Message the group"}
         disabled={cancelled}
         value={draft}
         maxLength={2000}

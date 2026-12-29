@@ -12,12 +12,16 @@ export function MerchArt({
   colour,
   name,
   label,
+  photo,
 }: {
   art: Kind;
   colour: string;
   name: string;
   label?: string;
+  photo?: string;
 }) {
+  if (photo)
+    return <img className="ev-merch-art own" src={photo} alt={label ?? ""} />;
   const n = parseInt(colour.slice(1), 16);
   const bright =
     (n >> 16) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 140;

@@ -17,12 +17,14 @@ import { Mascot } from "@/kit/Mascot";
 import { KitLink } from "@/kit/link";
 import { PickOne, Sheet } from "@/kit/kit";
 import { eventPath } from "@/config/navigation";
+import { useAuth } from "@/stores/auth-context";
 import { day as dayName, many, num, useShow, useTitle } from "../lib";
 import { QR } from "../parts/bits";
 import { useEv } from "../parts/useEv";
-import { expected, guestName, tierName } from "../stats";
+import { doorDay, expected, guestName, tierName } from "../stats";
 import type { Guest } from "../types";
-import { crew, WORDS, type Verdict } from "./scan";
+import { crew, type Verdict } from "./scan";
+import { findSpot, gates, sessions, stands } from "./spots";
 import { useDoor, type Link } from "./useDoor";
 import "./door.css";
 
@@ -76,10 +78,15 @@ export function Scanner() {
   useTitle(`Door, ${e.name}`);
   const show = useShow();
   const [params] = useSearchParams();
-  const asked = params.get("gate");
-  const [gate, setGate] = useState(
-    asked && e.gates.includes(asked) ? asked : e.gates[0],
-  );
+  const { user } = useAuth();
+  // Door staff have no account, so closing takes them back to their own link, never to a sign-in page.
+  const mine = params.get("for");
+  const home =
+    user && !mine
+      ? eventPath(e.id, "check-in")
+      : eventPath(e.id, mine ? `door?for=${mine}` : "door");
+  const [at, setAt] = useState(params.get("gate") ?? "");
+  const spot = findSpot(e, at) ?? gates(e)[0];
   const [picking, setPicking] = useState(show === "gate");
   const [mode, setMode] = useState<"camera" | "type" | "find">(
     show === "type" ? "type" : show === "search" ? "find" : "camera",
@@ -89,7 +96,7 @@ export function Scanner() {
   const [held, setHeld] = useState<Verdict>("valid");
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState(params.get("q") ?? "");
-  const d = useDoor(e, gate, show);
+  const d = useDoor(e, spot, show);
   const { result, clear } = d;
 
   // A good scan clears itself, so the next person can step up. Anything else waits for a tap.
@@ -116,7 +123,14 @@ export function Scanner() {
     setMode("camera");
   };
   const words = q.toLowerCase().trim();
-  const isIn = (g: Guest) => !!(d.seen[g.code] ?? g.in[d.day]);
+  const isIn = (g: Guest) => !!d.was(g);
+  const rooms = sessions(e, spot.day ?? doorDay(e));
+  const booths = stands(e);
+  const places = [
+    { name: "Gates", items: gates(e) },
+    { name: "Sessions", items: rooms },
+    { name: "Stands", items: booths },
+  ].filter((x) => x.items.length);
   const found =
     words.length > 1
       ? expected(e, d.day)
@@ -132,7 +146,7 @@ export function Scanner() {
 
   if (!e.guests.length)
     return (
-      <div className="dr">
+      <main className="dr">
         <div className="dr-note">
           <Mascot mood="asleep" size={170} />
           <h1>No tickets to scan yet</h1>
@@ -140,85 +154,92 @@ export function Scanner() {
             Come back once people have bought. The scanner opens by itself with
             the list ready.
           </p>
-          <KitLink className="dr-big" to={eventPath(e.id, "check-in")}>
-            Back to check-in
+          <KitLink className="dr-big" to={home}>
+            {user && !mine ? "Back to check-in" : "Back to your invite"}
           </KitLink>
         </div>
-      </div>
+      </main>
     );
 
   if (result) {
     const Glyph = GLYPH[result.verdict];
     const group =
-      result.guest && result.verdict !== "not-found"
+      spot.kind === "gate" && result.guest && result.verdict !== "not-found"
         ? crew(e, result.guest, d.day, d.seen)
         : null;
     const good = result.verdict === "valid";
     return (
-      <div
-        className="dr dr-result"
-        data-tone={TONE[result.verdict]}
-        role="alert"
-      >
-        <button
-          type="button"
-          className="dr-tapaway"
-          onClick={clear}
-          aria-label="Next ticket"
-          tabIndex={-1}
-        />
-        <div className="say">
-          <Glyph aria-hidden className="glyph" />
-          <h1>{WORDS[result.verdict]}</h1>
-          {result.guest && <p className="who">{guestName(result.guest)}</p>}
-          <p className="why">{result.why}</p>
-          {group && (
-            <p className="crew">
-              {group.in} of {group.of} from this ticket{" "}
-              {group.in === 1 ? "is" : "are"} in
-            </p>
-          )}
-          {!result.guest && <p className="code">{result.code}</p>}
-        </div>
-        <div className="do">
-          {good ? (
-            <button type="button" className="dr-big soft" onClick={d.undo}>
-              <Undo2 aria-hidden />
-              Undo
+      <main>
+        <div
+          className="dr dr-result"
+          data-tone={
+            spot.kind !== "gate" && result.verdict === "used"
+              ? "warn"
+              : TONE[result.verdict]
+          }
+          role="alert"
+          onClickCapture={(x) => {
+            if (d.fresh()) x.stopPropagation();
+          }}
+        >
+          <button
+            type="button"
+            className="dr-tapaway"
+            onClick={clear}
+            aria-label="Next ticket"
+            tabIndex={-1}
+          />
+          <div className="say">
+            <Glyph aria-hidden className="glyph" />
+            <h1>{result.say}</h1>
+            {result.guest && <p className="who">{guestName(result.guest)}</p>}
+            <p className="why">{result.why}</p>
+            {group && (
+              <p className="crew">
+                {group.in} of {group.of} from this ticket{" "}
+                {group.in === 1 ? "is" : "are"} in
+              </p>
+            )}
+            {!result.guest && <p className="code">{result.code}</p>}
+          </div>
+          <div className="do">
+            {good ? (
+              <button type="button" className="dr-big soft" onClick={d.undo}>
+                <Undo2 aria-hidden />
+                Undo
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="dr-big soft"
+                onClick={() => {
+                  clear();
+                  setMode("find");
+                }}
+              >
+                <Search aria-hidden />
+                Find name
+              </button>
+            )}
+            <button type="button" className="dr-big" onClick={clear} autoFocus>
+              Next ticket
             </button>
-          ) : (
-            <button
-              type="button"
-              className="dr-big soft"
-              onClick={() => {
-                clear();
-                setMode("find");
-              }}
-            >
-              <Search aria-hidden />
-              Find name
-            </button>
-          )}
-          <button type="button" className="dr-big" onClick={clear} autoFocus>
-            Next ticket
-          </button>
+          </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="dr" data-light={light ? "" : undefined}>
+    <main className="dr" data-light={light ? "" : undefined}>
+      <h1 className="sr-only">Scanner for {e.name}</h1>
       <header className="dr-top">
-        <KitLink
-          to={eventPath(e.id, "check-in")}
-          className="x"
-          aria-label="Close the scanner"
-        >
+        <KitLink to={home} className="x">
+          <span className="sr-only">Close the scanner</span>
           <X aria-hidden />
         </KitLink>
         <button type="button" className="gate" onClick={() => setPicking(true)}>
-          <b>{gate}</b>
+          <b>{spot.name}</b>
           <small>
             {dayName(d.day)}, {e.name}
           </small>
@@ -262,7 +283,7 @@ export function Scanner() {
           <CameraOff aria-hidden className="big" />
           <h1>The camera is blocked</h1>
           <p>
-            Open your browser's settings for this page and allow the camera. You
+            Open your browser’s settings for this page and allow the camera. You
             can type codes until then.
           </p>
           <button
@@ -320,7 +341,7 @@ export function Scanner() {
           />
           <ul>
             {found.map((g) => {
-              const inAlready = d.seen[g.code] ?? g.in[d.day];
+              const inAlready = isIn(g);
               return (
                 <li key={g.code}>
                   <button
@@ -341,7 +362,13 @@ export function Scanner() {
                       </small>
                     </span>
                     <em data-in={inAlready ? "" : undefined}>
-                      {inAlready ? "In" : "Check in"}
+                      {spot.kind === "gate"
+                        ? inAlready
+                          ? "In"
+                          : "Check in"
+                        : inAlready
+                          ? "Counted"
+                          : "Count them"}
                     </em>
                   </button>
                 </li>
@@ -350,8 +377,8 @@ export function Scanner() {
           </ul>
           {words.length > 1 && !found.length && (
             <p className="none">
-              No one called "{q}" for today. Check the spelling, or ask for the
-              email they paid with.
+              No one called “{q}” for {d.practice ? "that day" : "today"}. Check
+              the spelling, or ask for the email they paid with.
             </p>
           )}
         </div>
@@ -360,7 +387,7 @@ export function Scanner() {
       <footer className="dr-foot">
         {mode === "camera" && !blocked && (
           <div className="dr-try" role="group" aria-label="Practice tickets">
-            {TRY.map((t) => (
+            {TRY.filter((t) => d.has(t.kind)).map((t) => (
               <button
                 key={t.kind}
                 type="button"
@@ -385,8 +412,12 @@ export function Scanner() {
               <b>{num(d.count)}</b>
               <span>
                 {d.practice
-                  ? "practice scans. These don't count"
-                  : `of ${num(d.total)} in`}
+                  ? "practice scans. These don’t count"
+                  : spot.kind === "gate"
+                    ? `of ${num(d.total)} in`
+                    : spot.kind === "session"
+                      ? "in this session"
+                      : "visits so far"}
               </span>
             </p>
             {d.last && (
@@ -435,18 +466,34 @@ export function Scanner() {
       <Sheet
         open={picking}
         onClose={() => setPicking(false)}
-        title="Which gate are you on?"
+        title={
+          places.length > 1
+            ? "Where are you scanning?"
+            : "Which gate are you on?"
+        }
       >
-        <PickOne
-          label="Gate"
-          value={gate}
-          onPick={(g) => {
-            setGate(g);
-            setPicking(false);
-          }}
-          items={e.gates.map((g) => ({ id: g, title: g }))}
-        />
+        <div className="k-form gap-6!">
+          {places.map((p) => (
+            <div key={p.name} className="grid gap-3">
+              {places.length > 1 && <span className="k-legend">{p.name}</span>}
+              <PickOne
+                label={p.name}
+                value={spot.id}
+                onPick={(id) => {
+                  setAt(id);
+                  d.forget();
+                  setPicking(false);
+                }}
+                items={p.items.map((x) => ({
+                  id: x.id,
+                  title: x.name,
+                  note: x.note || undefined,
+                }))}
+              />
+            </div>
+          ))}
+        </div>
       </Sheet>
-    </div>
+    </main>
   );
 }

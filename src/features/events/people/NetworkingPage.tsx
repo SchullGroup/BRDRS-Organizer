@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import {
   Btn,
   Card,
+  Confirm,
   Empty,
   Field,
   Notice,
@@ -26,10 +27,12 @@ export function NetworkingPage() {
   useTitle(`Networking, ${e.name}`);
   const n = e.networking;
   const [place, setPlace] = useState("");
+  const [stopping, setStopping] = useState(false);
   const put = (change: Partial<Networking>) =>
     edit(e.id, { networking: { ...n, ...change } });
   const hidden = e.page.saved.off.includes("meet");
   const on = (yes: boolean) => {
+    setStopping(false);
     edit(e.id, (x) => {
       const off = yes
         ? x.page.saved.off.filter((p) => p !== "meet")
@@ -63,7 +66,10 @@ export function NetworkingPage() {
     <Page
       title="Networking"
       actions={
-        <Btn kind="soft" onClick={() => on(false)}>
+        <Btn
+          kind="soft"
+          onClick={() => (n.joined ? setStopping(true) : on(false))}
+        >
           Turn off
         </Btn>
       }
@@ -194,10 +200,23 @@ export function NetworkingPage() {
       </div>
       <Notice title="People choose what they share">
         {many(people - n.joined, "ticket holder")}{" "}
-        {people - n.joined === 1 ? "hasn't" : "haven't"} joined, and nobody can
+        {people - n.joined === 1 ? "hasn’t" : "haven’t"} joined, and nobody can
         see them. Anyone can leave the directory, block someone or report a
         message, and reports come to you.
       </Notice>
+      <Confirm
+        open={stopping}
+        onClose={() => setStopping(false)}
+        title="Turn off networking?"
+        action="Turn it off"
+        danger
+        onConfirm={() => on(false)}
+      >
+        {many(n.joined, "person has", "people have")} joined
+        {n.meetings > 0 && `, with ${many(n.meetings, "meeting")} agreed`}. They
+        won’t be able to find or message each other. If you turn it back on,
+        everything comes back.
+      </Confirm>
     </Page>
   );
 }

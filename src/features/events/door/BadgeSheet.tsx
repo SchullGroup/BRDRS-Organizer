@@ -24,11 +24,11 @@ export function BadgeSheet() {
   );
   const back = b.back !== "blank" && b.size === "a6";
   return (
-    <div className="bg-sheets" data-size={b.size}>
+    <main className="bg-sheets" data-size={b.size}>
       <style>{`@page{size:${size.sheet};margin:0}`}</style>
       <header>
         <div>
-          <b>{many(all.length, "badge")}</b>
+          <h1>{many(all.length, "badge")}</h1>
           {all.length > 0 && (
             <span>
               {many(pages.length * (back ? 2 : 1), "page")}. Print at 100%,{" "}
@@ -50,7 +50,7 @@ export function BadgeSheet() {
           title="No badges to print"
           actions={<Btn to={eventPath(e.id, "badges")}>Back to the design</Btn>}
         >
-          Choose who they're for first.
+          Choose who they’re for first.
         </Empty>
       )}
       {pages.map((page, i) => (
@@ -70,6 +70,6 @@ export function BadgeSheet() {
           )}
         </div>
       ))}
-    </div>
+    </main>
   );
 }

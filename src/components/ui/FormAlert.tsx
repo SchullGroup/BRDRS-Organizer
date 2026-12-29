@@ -5,9 +5,12 @@ export const FormAlert = ({ message }: { message: string }) =>
   message ? (
     <p
       role="alert"
-      className="flex items-start gap-3 rounded-(--r) bg-(--bad-bg) px-4.5 py-3.5 text-[15px] leading-normal font-semibold text-(--bad)"
+      className="flex items-start gap-3 rounded-(--r) bg-(--raise) px-4.5 py-3.5 text-[15px] leading-normal font-semibold"
     >
-      <CircleAlert aria-hidden className="mt-0.5 size-5 shrink-0" />
+      <CircleAlert
+        aria-hidden
+        className="mt-0.5 size-5 shrink-0 text-(--bad)"
+      />
       <span className="min-w-0">{message}</span>
     </p>
   ) : null;

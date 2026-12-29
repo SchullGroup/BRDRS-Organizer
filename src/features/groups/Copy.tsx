@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Card, Notice, Page, Timeline, Toggle } from "@/kit/kit";
-import { TripGate, type TripProps } from "./Gate";
+import { useAction } from "@/hooks/useAction";
+import { useTrips } from "@/stores/trips-context";
+import { Failed, TripGate, type TripProps } from "./Gate";
+import { groupsService, type CopyPart } from "./service";
 import {
   addDays,
   day,
@@ -13,8 +16,9 @@ import {
 } from "./lib";
 import { BasicsForm, Made, type Basics } from "./StartFrom";
 
-export const Copy = () => <TripGate>{(p) => <CopyPage {...p} />}</TripGate>;
-type Part = "plan" | "people" | "rooms" | "payments" | "docs" | "team";
+export const Copy = () => (
+  <TripGate draft>{(p) => <CopyPage key={p.at} {...p} />}</TripGate>
+);
 
 function CopyPage({ trip, path, show }: TripProps) {
   const nights = nightsOf(trip.start, trip.end),
@@ -23,7 +27,7 @@ function CopyPage({ trip, path, show }: TripProps) {
       while (daysTo(d) < 30) d = addDays(d, 364);
       return d;
     })();
-  const [on, setOn] = useState<Record<Part, boolean>>({
+  const [on, setOn] = useState<Record<CopyPart, boolean>>({
       plan: true,
       people: true,
       rooms: false,
@@ -32,7 +36,8 @@ function CopyPage({ trip, path, show }: TripProps) {
       team: true,
     }),
     [start, setStart] = useState(next),
-    [busy, setBusy] = useState(false),
+    { pending, error, run } = useAction(),
+    { reloadTrips } = useTrips(),
     [made, setMade] = useState<Basics | null>(
       show === "made" ? { name: `${trip.name} again`, start: next } : null,
     );
@@ -45,7 +50,7 @@ function CopyPage({ trip, path, show }: TripProps) {
         again={() => setMade(null)}
       />
     );
-  const parts: [Part, string, string][] = [
+  const parts: [CopyPart, string, string][] = [
     [
       "plan",
       "The plan",
@@ -100,18 +105,25 @@ function CopyPage({ trip, path, show }: TripProps) {
               name={`${trip.name} again`}
               start={next}
               nights={nights}
-              busy={busy}
+              busy={pending}
               action="Make the copy"
               onStart={setStart}
-              onMake={(b) => {
-                setBusy(true);
-                setTimeout(() => {
-                  setBusy(false);
-                  setMade(b);
+              onMake={(b) =>
+                void run(async () => {
+                  const include = parts
+                    .map(([id]) => id)
+                    .filter((id) => on[id]);
+                  const { id } = await groupsService.copy(trip.id, {
+                    ...b,
+                    include,
+                  });
+                  void reloadTrips();
+                  setMade({ ...b, id });
                   scrollTo({ top: 0 });
-                }, 900);
-              }}
+                }, "We couldn’t make the copy. Try again.")
+              }
             />
+            <Failed>{error}</Failed>
           </Card>
           {on.payments && start && (
             <Card title="When people would pay">
@@ -120,8 +132,8 @@ function CopyPage({ trip, path, show }: TripProps) {
                   tone="warn"
                   title="That’s too soon for the old payment dates"
                 >
-                  Some would already have passed. We’ll ask you for new ones on
-                  the next page.
+                  Some would already have passed, so we’ll leave them out. Set
+                  new ones in the group wallet.
                 </Notice>
               ) : (
                 <Timeline

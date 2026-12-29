@@ -23,7 +23,7 @@ export const screens: Screen[] = [
     ["All events", "/events"],
     ["No events yet", "/events?show=empty"],
     ["Loading", "/events?show=loading"],
-    ["Couldn't load", "/events?show=error"],
+    ["Couldn’t load", "/events?show=error"],
     ["Create: basics", "/events/new"],
     ["Create: dates and venue", "/events/new?step=2"],
     ["Create: line-up", "/events/new?step=3"],
@@ -48,7 +48,7 @@ export const screens: Screen[] = [
     ["Event not found", "/events/nothing-here"],
     ["Not part of your role", `${soca}?show=not-allowed`],
     ["Loading", `${soca}?show=loading`],
-    ["Couldn't load", `${soca}?show=error`],
+    ["Couldn’t load", `${soca}?show=error`],
   ]),
   ...list("Page builder", [
     ["Look", `${soca}/page`, "Full screen. Dark, photo fills the top"],
@@ -62,7 +62,7 @@ export const screens: Screen[] = [
     ],
     ["Draft page", `${draft}/page`],
     [
-      "Couldn't save",
+      "Couldn’t save",
       `${soca}/page?show=save-failed`,
       "Change something, then press Save",
     ],
@@ -85,6 +85,7 @@ export const screens: Screen[] = [
     ["Payment dates", `${soca}/costumes?tab=payments`],
     ["No sections yet", `${soca}/costumes?show=empty`],
     ["Merch", `${summit}/merch`],
+    ["Who bought what", `${summit}/merch?tab=buyers`],
     ["New item", `${summit}/merch?new=1`],
     ["No merch yet", `${summit}/merch?show=empty`],
   ]),
@@ -113,7 +114,7 @@ export const screens: Screen[] = [
     ["Survey results", `${over}/survey`],
     ["Survey, no answers yet", `${summit}/survey?tab=results`],
   ]),
-  ...list("What's on", [
+  ...list("What’s on", [
     ["Programme, three days", `${summit}/programme`],
     ["Programme, one night", `${soca}/programme`],
     ["New session", `${summit}/programme?new=1`],

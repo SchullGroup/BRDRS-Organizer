@@ -1,93 +1,138 @@
 /** Fields shared by the create-trip form and a trip's settings. */
-import { useRef, useState, type DragEvent } from "react";
-import { ImagePlus, Plus, X } from "lucide-react";
-import { Chip, Field } from "@/components/form/Field";
-import { Button } from "@/components/ui/Button";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
+import { ImagePlus, X } from "lucide-react";
+import { Field, inputClass } from "@/components/form/Field";
+import { Select } from "@/components/form/Select";
 import { textLinkClass } from "@/components/ui/link-styles";
 import { COVER_TYPES } from "@/lib/schemas/trip";
+import { CURRENCY_NAMES, CURRENCY_SYMBOLS } from "@/components/format";
 import { cn } from "@/lib/utils";
+import { CURRENCIES, type Currency } from "@/types/trip";
 
-const DEFAULT_CITIES = ["Lagos", "Accra", "Abuja", "Caribbean"];
-
-export const DestinationPicker = ({
+/** Anywhere at all: groups go to places we don't list. */
+export const DestinationField = ({
   value,
   error,
   onChange,
 }: {
   value: string;
   error?: string;
-  onChange: (city: string) => void;
+  onChange: (place: string) => void;
+}) => (
+  <Field
+    label="Where to?"
+    hint="A city, an island or a whole country"
+    error={error}
+  >
+    {(control) => (
+      <input
+        {...control}
+        data-field="destination"
+        value={value}
+        maxLength={80}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Zanzibar"
+        autoComplete="off"
+        className={inputClass}
+      />
+    )}
+  </Field>
+);
+
+const nameOf = (currency: Currency) =>
+  `${CURRENCY_NAMES[currency]} (${CURRENCY_SYMBOLS[currency]})`;
+
+/** What the trip's amounts are in. */
+export const CurrencyField = ({
+  value,
+  disabled,
+  hint,
+  onChange,
+}: {
+  value: Currency;
+  disabled?: boolean;
+  hint?: ReactNode;
+  onChange: (currency: Currency) => void;
+}) => (
+  <Field label="Prices are in" hint={hint}>
+    {(control) => (
+      <Select
+        {...control}
+        data-field="currency"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value as Currency)}
+      >
+        {CURRENCIES.map((currency) => (
+          <option key={currency} value={currency}>
+            {nameOf(currency)}
+          </option>
+        ))}
+      </Select>
+    )}
+  </Field>
+);
+
+/** What people can pay in. The trip's own currency always counts. */
+export const PayInField = ({
+  own,
+  value,
+  error,
+  disabled,
+  onChange,
+}: {
+  own: Currency;
+  value: Currency[];
+  error?: string;
+  disabled?: boolean;
+  onChange: (currencies: Currency[]) => void;
 }) => {
-  const [cities, setCities] = useState(
-    !value || DEFAULT_CITIES.includes(value)
-      ? DEFAULT_CITIES
-      : [...DEFAULT_CITIES, value],
-  );
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState("");
-
-  const addCity = () => {
-    const city = draft.trim().replace(/\s+/g, " ").slice(0, 40);
-    if (!city) return setAdding(false);
-    const existing = cities.find((c) => c.toLowerCase() === city.toLowerCase());
-    if (!existing) setCities([...cities, city]);
-    onChange(existing ?? city);
-    setDraft("");
-    setAdding(false);
-  };
-
+  const others = value.filter((c) => c !== own),
+    left = CURRENCIES.filter((c) => c !== own && !value.includes(c));
   return (
-    <Field group label="Where to?" error={error}>
+    <Field
+      group
+      label="What else can people pay in?"
+      hint={
+        others.length
+          ? `We turn it into ${CURRENCY_NAMES[own]} for the group wallet.`
+          : `Only ${CURRENCY_NAMES[own]} for now. Add one if people live somewhere else.`
+      }
+      error={error}
+    >
       {() => (
-        <div className="flex flex-wrap gap-2">
-          {cities.map((city, index) => (
-            <Chip
-              key={city}
-              data-field={index === 0 ? "destination" : undefined}
-              selected={value === city}
-              onClick={() => onChange(city)}
-            >
-              {city}
-            </Chip>
-          ))}
-          {adding ? (
-            <div className="flex items-center gap-2">
-              <input
-                autoFocus
-                aria-label="City name"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addCity();
-                  } else if (e.key === "Escape") {
-                    setAdding(false);
-                  }
-                }}
-                placeholder="City or country"
-                className="o-input small w-44"
-              />
-              <Button type="button" size="sm" onClick={addCity}>
-                Add
-              </Button>
-              <button
-                type="button"
-                className="o-icon"
-                onClick={() => setAdding(false)}
-              >
-                <X aria-hidden />
-                <span className="sr-only">Cancel</span>
-              </button>
-            </div>
-          ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {others.map((currency) => (
             <button
+              key={currency}
               type="button"
-              onClick={() => setAdding(true)}
+              disabled={disabled}
+              onClick={() => onChange(value.filter((c) => c !== currency))}
               className="k-pill inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Plus aria-hidden className="size-4" /> Somewhere else
+              {nameOf(currency)}
+              <X aria-hidden className="size-4" />
+              <span className="sr-only">, take it off</span>
             </button>
+          ))}
+          {left.length > 0 && (
+            <Select
+              aria-label="Add a currency people can pay in"
+              className="small w-auto"
+              data-field="currencies"
+              value=""
+              disabled={disabled}
+              onChange={(e) => onChange([...value, e.target.value as Currency])}
+            >
+              <option value="" disabled>
+                Add a currency
+              </option>
+              {left.map((currency) => (
+                <option key={currency} value={currency}>
+                  {nameOf(currency)}
+                </option>
+              ))}
+            </Select>
           )}
         </div>
       )}

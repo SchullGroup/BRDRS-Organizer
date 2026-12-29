@@ -207,9 +207,13 @@ function StateNotice({ e }: { e: Ev }) {
           </>
         }
       >
-        {sentence(e.change?.reason)} Sales are paused.{" "}
-        {many(totals(e).people, "person", "people")} still{" "}
-        {totals(e).people === 1 ? "has a ticket" : "have tickets"}, and{" "}
+        {sentence(e.change?.reason)}{" "}
+        {e.change?.was && `It was due on ${day(e.change.was, true)}. `}
+        Sales are paused. {many(
+          totals(e).people,
+          "person",
+          "people",
+        )} still {totals(e).people === 1 ? "has a ticket" : "have tickets"}, and{" "}
         {asked
           ? `${many(asked, "order")} ${asked === 1 ? "has" : "have"} asked for a refund`
           : "nobody has asked for a refund"}
@@ -230,8 +234,12 @@ function StateNotice({ e }: { e: Ev }) {
         }
       >
         {sentence(e.change?.reason)}{" "}
-        {many(e.orders.filter((o) => o.refunded).length, "order")} refunded,{" "}
-        {money(back, e.currency)} in all. The codes no longer work.
+        {many(e.orders.filter((o) => o.refunded).length, "order")} refunded.{" "}
+        {money(Math.max(back, e.change?.returned ?? 0), e.currency)} went back
+        in all
+        {(e.change?.returned ?? 0) > back &&
+          ", with costumes, merch and stands"}
+        . The codes no longer work.
       </Notice>
     );
   if (e.status === "unpublished")
@@ -245,8 +253,13 @@ function StateNotice({ e }: { e: Ev }) {
           </Btn>
         }
       >
-        Nobody new can buy. {many(totals(e).people, "person", "people")} with
-        tickets still have them.
+        Nobody new can buy.{" "}
+        {many(
+          totals(e).people,
+          "person still has a ticket",
+          "people still have tickets",
+        )}
+        .
       </Notice>
     );
   if (e.change?.was && e.status === "onsale")
@@ -276,7 +289,7 @@ export function EventHome() {
     toast(
       (await copy(liveUrl(e)))
         ? "Link copied"
-        : "We couldn't copy the link. Open the live page and copy it there",
+        : "We couldn’t copy the link. Open the live page and copy it there",
     );
   const selling =
     e.status === "onsale" ||
@@ -294,16 +307,20 @@ export function EventHome() {
           <h1 tabIndex={-1}>{e.name}</h1>
           <p>
             {when(e)}
-            {e.start && `, from ${clock(e.start.slice(11))}`}
+            {e.start &&
+              e.status !== "postponed" &&
+              `, from ${clock(e.start.slice(11))}`}
           </p>
           <p>{whereabouts(e)}</p>
         </div>
-        {n !== null && n > 0 && e.status !== "cancelled" && (
-          <p className="days">
-            <b>{n}</b>
-            {n === 1 ? "day to go" : "days to go"}
-          </p>
-        )}
+        {n !== null &&
+          n > 0 &&
+          !["cancelled", "postponed"].includes(e.status) && (
+            <p className="days">
+              <b>{n}</b>
+              {n === 1 ? "day to go" : "days to go"}
+            </p>
+          )}
       </header>
 
       <div className="ev-doing">
@@ -380,7 +397,7 @@ export function EventHome() {
           <div className="ev-gap">
             {e.status !== "finished" && e.status !== "live" && <Jobs e={e} />}
             {(e.status === "live" || e.status === "finished") && (
-              <Card title="What's on">
+              <Card title="What’s on">
                 <Lines
                   rows={
                     e.sessions.length

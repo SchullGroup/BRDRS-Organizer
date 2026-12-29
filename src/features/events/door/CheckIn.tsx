@@ -6,7 +6,6 @@ import {
   Card,
   Confirm,
   Field,
-  Notice,
   Page,
   Pills,
   RowLink,
@@ -16,8 +15,10 @@ import {
   Toggle,
   type Tone,
 } from "@/kit/kit";
+import { downloadCsv } from "@/lib/csv";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
+import { showMistake } from "@/lib/showMistake";
 import {
   clock,
   copy,
@@ -45,6 +46,14 @@ import {
 } from "../stats";
 import { edit } from "../store";
 import type { DoorHand } from "../types";
+import {
+  gates as gatesOf,
+  sessions as sessionsOf,
+  spotName,
+  stands as standsOf,
+  visits,
+  type Spot,
+} from "./spots";
 
 const STATE: Record<DoorHand["state"], { tone: Tone; name: string }> = {
   invited: { tone: "warn", name: "Not answered" },
@@ -52,6 +61,123 @@ const STATE: Record<DoorHand["state"], { tone: Tone; name: string }> = {
   scanning: { tone: "info", name: "Scanning now" },
   removed: { tone: "plain", name: "Removed" },
 };
+
+/** Gates first, then anywhere else badges get scanned. */
+function SpotOptions() {
+  const e = useEv();
+  const rooms = sessionsOf(e);
+  const booths = standsOf(e);
+  const list = (items: Spot[]) =>
+    items.map((s) => (
+      <option key={s.id} value={s.id}>
+        {s.day ? `${s.name}, ${dayName(s.day)}` : s.name}
+      </option>
+    ));
+  if (!rooms.length && !booths.length) return list(gatesOf(e));
+  return (
+    <>
+      <optgroup label="Gates">{list(gatesOf(e))}</optgroup>
+      {rooms.length > 0 && <optgroup label="Sessions">{list(rooms)}</optgroup>}
+      {booths.length > 0 && <optgroup label="Stands">{list(booths)}</optgroup>}
+    </>
+  );
+}
+
+/** Who went to which session, and how many called at each stand. */
+function Visits({ day }: { day: string }) {
+  const e = useEv();
+  const [all, setAll] = useState(false);
+  const rooms = sessionsOf(e, day);
+  const booths = standsOf(e).sort((a, b) => visits(e, b) - visits(e, a));
+  if (!rooms.length && !booths.length) return null;
+  const row = (s: Spot) => {
+    const n = visits(e, s);
+    return (
+      <RowLink
+        key={s.id}
+        {...(!isOver(e) && {
+          to: eventPath(e.id, `scan?gate=${encodeURIComponent(s.id)}`),
+        })}
+        title={s.name}
+        note={s.note}
+        end={
+          <span className={n ? "font-bold tabular-nums" : "k-soft"}>
+            {n
+              ? s.kind === "session"
+                ? `${num(n)} in`
+                : many(n, "visit")
+              : "None yet"}
+          </span>
+        }
+      />
+    );
+  };
+  const any = [...sessionsOf(e), ...booths].filter((s) => visits(e, s));
+  const save = () => {
+    downloadCsv(`${e.id}-sessions-and-stands.csv`, [
+      ["Where", "Type", "Day", "Time", "Name", "Email", "Ticket", "Code"],
+      ...any.flatMap((s) =>
+        Object.entries(e.went[s.id]).map(([code, at]) => {
+          const g = e.guests.find((x) => x.code === code);
+          return [
+            s.name,
+            s.kind === "session" ? "Session" : "Stand",
+            s.day ?? "",
+            at,
+            g?.name ?? "",
+            g?.email ?? "",
+            g ? tierName(e, g.tier) : "",
+            code,
+          ];
+        }),
+      ),
+    ]);
+    toast("Sessions and stands exported");
+  };
+  return (
+    <section className="ev-gap">
+      <Head
+        title={
+          rooms.length && booths.length
+            ? "Sessions and stands"
+            : rooms.length
+              ? "Sessions"
+              : "Stands"
+        }
+        note="Scan badges at the door of a session or at a stand to see how busy each one was. It’s separate from letting people in."
+        action={
+          any.length > 0 && (
+            <Btn small kind="soft" onClick={save}>
+              Export
+            </Btn>
+          )
+        }
+      />
+      <div className="ev-two">
+        {rooms.length > 0 && (
+          <Card title="Sessions" flush>
+            <div className="px-3 pb-3">{rooms.map(row)}</div>
+          </Card>
+        )}
+        {booths.length > 0 && (
+          <Card title="Stands" flush>
+            <div className="px-3 pb-3">
+              {(all ? booths : booths.slice(0, 6)).map(row)}
+            </div>
+            {!all && booths.length > 6 && (
+              <div className="k-more">
+                <span>6 of {num(booths.length)}</span>
+                <Btn small kind="soft" onClick={() => setAll(true)}>
+                  Show all
+                </Btn>
+              </div>
+            )}
+          </Card>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function InviteSheet({ onClose }: { onClose: () => void }) {
   const e = useEv();
@@ -68,6 +194,7 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
   };
   const send = () => {
     setTried(true);
+    showMistake();
     if (bad.name || bad.phone) return;
     edit(e.id, (x) => ({
       door: [
@@ -114,14 +241,12 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
           autoComplete="off"
         />
         <Select
-          label="Gate"
+          label="Where they’ll scan"
           value={gate}
           onChange={(x) => setGate(x.target.value)}
-          hint="They can switch gates on the night"
+          hint="They can switch on the night"
         >
-          {e.gates.map((g) => (
-            <option key={g}>{g}</option>
-          ))}
+          <SpotOptions />
         </Select>
       </div>
     </Sheet>
@@ -134,7 +259,7 @@ function Door({ onInvite }: { onInvite: () => void }) {
   const [asking, setAsking] = useState(false);
   const team = e.door.filter((d) => d.state !== "removed");
   const hand = team.find((d) => d.id === open);
-  const link = `${location.origin}${eventPath(e.id, "door")}`;
+  const link = `${location.origin}${eventPath(e.id, `door?for=${open}`)}`;
   return (
     <Card
       title="Door staff"
@@ -154,7 +279,11 @@ function Door({ onInvite }: { onInvite: () => void }) {
               key={d.id}
               onClick={() => setOpen(d.id)}
               title={d.name}
-              note={d.scans ? `${d.gate}, ${many(d.scans, "scan")}` : d.gate}
+              note={
+                d.scans
+                  ? `${spotName(e, d.gate)}, ${many(d.scans, "scan")}`
+                  : spotName(e, d.gate)
+              }
               end={
                 <Status tone={STATE[d.state].tone}>
                   {STATE[d.state].name}
@@ -186,7 +315,7 @@ function Door({ onInvite }: { onInvite: () => void }) {
                     toast(
                       ok
                         ? "Link copied"
-                        : "Couldn't copy. Send the invite again instead",
+                        : "Couldn’t copy. Send the invite again instead",
                     ),
                   );
                 }}
@@ -215,7 +344,7 @@ function Door({ onInvite }: { onInvite: () => void }) {
           <div className="k-form gap-5!">
             <p className="k-soft">{hand.phone}</p>
             <Select
-              label="Gate"
+              label="Where they’ll scan"
               value={hand.gate}
               onChange={(x) =>
                 edit(e.id, (o) => ({
@@ -225,9 +354,7 @@ function Door({ onInvite }: { onInvite: () => void }) {
                 }))
               }
             >
-              {e.gates.map((g) => (
-                <option key={g}>{g}</option>
-              ))}
+              <SpotOptions />
             </Select>
           </div>
         )}
@@ -243,12 +370,12 @@ function Door({ onInvite }: { onInvite: () => void }) {
                 d.id === hand?.id ? { ...d, state: "removed" } : d,
               ),
             }));
-            toast(`${hand?.name} can't scan any more`);
+            toast(`${hand?.name} can’t scan any more`);
             setAsking(false);
             setOpen(null);
           }}
         >
-          Their scanner stops working straight away. People they've already let
+          Their scanner stops working straight away. People they’ve already let
           in stay checked in.
         </Confirm>
       </Sheet>
@@ -374,7 +501,7 @@ export function CheckIn() {
             <p className="small">
               <span>
                 {isOver(e)
-                  ? `${many(due - here.length, "person", "people")} didn't come`
+                  ? `${many(due - here.length, "person", "people")} didn’t come`
                   : `${num(due - here.length)} still to come`}
               </span>
               <span>{pct(here.length, due)}%</span>
@@ -434,9 +561,13 @@ export function CheckIn() {
             </p>
             <p className="small">
               <span>
-                {e.start
-                  ? `Doors open ${dayName(day)}${doors && day === days[0] ? `, ${clock(doors)}` : ""}. ${countdown(day)}.`
-                  : "Set your dates and the door list fills in."}
+                {e.status === "cancelled"
+                  ? "This event was cancelled, so no tickets work at the door."
+                  : e.status === "postponed"
+                    ? "Waiting for a new date. Everyone’s ticket carries over to it."
+                    : e.start
+                      ? `Doors open ${dayName(day)}${doors && day === days[0] ? `, ${clock(doors)}` : ""}. ${countdown(day)}.`
+                      : "Set your dates and the door list fills in."}
               </span>
             </p>
           </div>
@@ -467,23 +598,19 @@ export function CheckIn() {
           </ol>
         </>
       )}
+      <Visits day={day} />
       <div className="grid max-w-2xl gap-3">
         <Toggle
-          title="Email me a summary when it's over"
-          note="Who came, who didn't, and how each gate did"
+          title="Email me a summary when it’s over"
+          note="Who came, who didn’t, and how each gate did"
           on={e.tell.summary}
           onChange={(summary) => {
             edit(e.id, { tell: { ...e.tell, summary } });
-            toast(summary ? "We'll email you the summary" : "No summary email");
+            toast(summary ? "We’ll email you the summary" : "No summary email");
           }}
         />
       </div>
       {started && !isOver(e) && e.gates.length > 1 && <Gates />}
-      {e.status === "cancelled" && (
-        <Notice tone="bad" title="This event was cancelled">
-          No tickets work at the door.
-        </Notice>
-      )}
       {adding && <InviteSheet onClose={close} />}
     </Page>
   );

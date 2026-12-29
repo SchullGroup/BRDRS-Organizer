@@ -95,7 +95,7 @@ export const AGES: { id: Ev["age"]; title: string; note: string }[] = [
   {
     id: "16",
     title: "16 and over",
-    note: "Door staff ask for ID if they're unsure",
+    note: "Door staff ask for ID if they’re unsure",
   },
   {
     id: "18",
@@ -108,3 +108,11 @@ export const AGES: { id: Ev["age"]; title: string; note: string }[] = [
     note: "Buyers confirm their age at checkout",
   },
 ];
+
+/** Where the map starts for a town we don't have: the middle of the continent, or of the Caribbean. */
+export const FAR: Record<"detty" | "mash", [number, number]> = {
+  detty: [4, 14],
+  mash: [15, -66],
+};
+export const noPin = (at: [number, number]) =>
+  Object.values(FAR).some((f) => f[0] === at[0] && f[1] === at[1]);

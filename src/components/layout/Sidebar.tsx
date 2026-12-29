@@ -181,7 +181,7 @@ export const Sidebar = ({ trip, headerAction, className }: SidebarProps) => {
   return (
     <aside
       className={cn(
-        "flex h-full w-66 shrink-0 flex-col gap-3 overflow-y-auto bg-(--canvas) px-4 py-3",
+        "relative flex h-full w-66 shrink-0 flex-col gap-3 overflow-y-auto bg-(--canvas) px-4 py-3",
         className,
       )}
     >

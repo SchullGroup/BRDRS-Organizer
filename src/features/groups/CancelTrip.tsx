@@ -11,10 +11,11 @@ import {
   Table,
   TextArea,
 } from "@/kit/kit";
+import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
-import { NotYours, TripGate, type TripProps } from "./Gate";
+import { downloadCsv } from "@/lib/csv";
+import { Failed, NotYours, TripGate, type TripProps } from "./Gate";
 import { day, first, going, money, sharesBack, some, today } from "./lib";
-import { edit } from "./store";
 import type { Cost, Person } from "./types";
 
 export const CancelTrip = () => (
@@ -25,11 +26,11 @@ export const CancelTrip = () => (
   </TripGate>
 );
 
-function Form({ trip, at, path, co }: TripProps) {
+function Form({ trip, path, co, does }: TripProps) {
   const [how, setHow] = useState<"part" | "even">("part"),
     [why, setWhy] = useState(""),
     [sure, setSure] = useState(false),
-    [busy, setBusy] = useState(false);
+    { pending, error, run } = useAction();
   const c = trip.currency,
     r = sharesBack(trip, how === "even"),
     paidCosts = trip.costs.filter((x) => x.paid);
@@ -64,26 +65,15 @@ function Form({ trip, at, path, co }: TripProps) {
         </Notice>
       </Page>
     );
-  const go = () => {
-    setBusy(true);
-    // TODO(backend): cancel each booking, then refund each person to the card or account they paid from.
-    setTimeout(() => {
-      edit(at, (t) => ({
-        status: "cancelled",
-        cancelled: { on: today(), why: why.trim() },
-        people: t.people.map((p) => {
-          const back = r.rows.find((x) => x.person.id === p.id)?.back;
-          return back
-            ? {
-                ...p,
-                refund: { amount: back, on: today(), state: "sent" as const },
-              }
-            : p;
-        }),
-      }));
-      toast("Trip cancelled and everyone told");
-      scrollTo({ top: 0 });
-    }, 1100);
+  const go = async () => {
+    const done = await run(
+      () => does.cancel({ evenly: how === "even", why: why.trim() }),
+      "The trip is still on and nobody was told. Try again.",
+    );
+    setSure(false);
+    if (!done) return;
+    toast("Trip cancelled and everyone told");
+    scrollTo({ top: 0 });
   };
   return (
     <Page
@@ -223,6 +213,7 @@ function Form({ trip, at, path, co }: TripProps) {
           }
         />
       </Card>
+      <Failed>{error}</Failed>
       <div className="flex flex-wrap gap-2.5">
         <Btn kind="danger" onClick={() => setSure(true)}>
           Cancel the trip
@@ -235,8 +226,8 @@ function Form({ trip, at, path, co }: TripProps) {
         danger
         open={sure}
         onClose={() => setSure(false)}
-        busy={busy}
-        onConfirm={go}
+        busy={pending}
+        onConfirm={() => void go()}
         title="Cancel for good?"
         action="Yes, cancel it"
       >
@@ -248,7 +239,7 @@ function Form({ trip, at, path, co }: TripProps) {
   );
 }
 
-function Cancelled({ trip, at, path }: TripProps) {
+function Cancelled({ trip, path, does }: TripProps) {
   const c = trip.currency,
     back = trip.people.filter((p) => p.refund),
     total = back.reduce((n, p) => n + (p.refund?.amount ?? 0), 0),
@@ -279,7 +270,20 @@ function Cancelled({ trip, at, path }: TripProps) {
               disabled={asked}
               onClick={() => {
                 setAsked(true);
-                toast(`${first(p)} has been asked for new details`);
+                does
+                  .remind([
+                    {
+                      id: p.id,
+                      text: `Hi ${first(p)}, your refund for ${trip.name} didn’t go through. Send us new account details and we’ll try again.`,
+                    },
+                  ])
+                  .then(
+                    () => toast(`${first(p)} has been asked for new details`),
+                    () => {
+                      setAsked(false);
+                      toast("We couldn’t ask them. Try again.");
+                    },
+                  );
               }}
             >
               {asked ? "Asked for new details" : "Ask for new details"}
@@ -342,13 +346,16 @@ function Cancelled({ trip, at, path }: TripProps) {
         You can still read the plan, messages and documents.{" "}
         <button
           type="button"
-          className="k-link"
+          className="k-link tap"
           onClick={() => {
-            edit(at, (t) => ({ ...t }));
-            toast("The refund list is on its way to your email");
+            downloadCsv(`${trip.id}-refunds.csv`, [
+              ["Name", `Paid (${c})`, `Going back (${c})`],
+              ...back.map((p) => [p.name, p.paid, p.refund?.amount ?? 0]),
+            ]);
+            toast("Refund list downloaded");
           }}
         >
-          Email me the refund list
+          Download the refund list
         </button>
       </p>
     </Page>

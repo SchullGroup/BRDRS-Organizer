@@ -6,7 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { toast } from "@/kit/toast";
 import { goingMembers } from "@/lib/schemas/itinerary";
+import { depositSchedule } from "@/lib/schemas/trip";
 import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
 import { chatService } from "@/services/chat";
@@ -94,7 +96,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         },
         (error) =>
           setTripsError(
-            errorMessage(error, "We couldn't load your trips. Try again."),
+            errorMessage(error, "We couldn’t load your trips. Try again."),
           ),
       )
       .finally(() => {
@@ -355,14 +357,44 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     void Promise.resolve(listRequest.current).then(reloadTrips);
   }, [reloadTrips]);
 
+  /**
+   * Turns on the group wallet for a trip that has just gone live with a
+   * deposit, so the payment dates people were promised are already there.
+   */
+  const startWallet = useCallback(
+    async (tripId: string, input: TripInput) => {
+      const schedule = depositSchedule(input);
+      if (!schedule || !input.budgetPerPerson) return;
+      try {
+        const { members } = await tripsService.get(tripId, userId);
+        await moneyService.saveWallet(tripId, {
+          mode: "same",
+          perPerson: input.budgetPerPerson,
+          required: members.map((m) => m.id),
+          schedule,
+          // Nobody has agreed to be charged without asking.
+          autoCharge: false,
+          autoReminders: true,
+        });
+      } catch {
+        // The trip itself is saved, and the wallet page asks for this again.
+        toast(
+          "The trip is live, but the deposit wasn’t saved. Set it in the group wallet.",
+        );
+      }
+    },
+    [userId],
+  );
+
   const createTrip = useCallback(
     async (input: TripInput, draft: boolean) => {
       const id = await tripsService.create(input, draft);
+      if (!draft) await startWallet(id, input);
       setSelectedId(id);
       refreshList();
       return id;
     },
-    [refreshList],
+    [refreshList, startWallet],
   );
 
   const value = useMemo<TripsContextValue>(() => {
@@ -424,12 +456,13 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       saveTrip: async (trip, input, publish = false) => {
         await tripsService.update(trip, input, publish);
+        if (publish && !trip.wallet) await startWallet(trip.id, input);
         refreshList();
         await refresh(trip.id);
       },
 
-      cancelTrip: async (tripId, reason) => {
-        await tripsService.cancel(tripId, reason);
+      cancelTrip: async (tripId, reason, shareLoss) => {
+        await tripsService.cancel(tripId, reason, shareLoss);
         refreshList();
         await refresh(tripId);
       },
@@ -507,6 +540,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       setInviteExpiry: async (tripId, expiry) => {
         const link = await tripsService.setInviteExpiry(tripId, expiry);
+        updateTrip(tripId, (trip) => ({ ...trip, ...link }));
+      },
+
+      setInviteCode: async (tripId, code) => {
+        const link = await tripsService.setInviteCode(tripId, code);
         updateTrip(tripId, (trip) => ({ ...trip, ...link }));
       },
 
@@ -835,6 +873,11 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         return debited;
       },
 
+      addCash: async (tripId, pin) => {
+        await moneyService.addCash(tripId, pin);
+        await refresh(tripId);
+      },
+
       recordSpend: async (tripId, input) => {
         await moneyService.spend(tripId, input);
         await refresh(tripId);
@@ -895,6 +938,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
     reloadTrips,
     loadTrip,
     createTrip,
+    startWallet,
     refresh,
     refreshList,
     updateTrip,

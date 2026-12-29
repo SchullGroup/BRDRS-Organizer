@@ -74,6 +74,7 @@ function focusFirstError(keys: string[]) {
           ? -1
           : 1,
       );
-    fields[0]?.focus();
+    fields[0]?.focus({ preventScroll: true });
+    fields[0]?.scrollIntoView({ block: "center" });
   });
 }

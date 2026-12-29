@@ -76,6 +76,8 @@ interface BackendTrip extends BackendTripBasics {
   cities: string[];
   note: string | null;
   budgetPerPerson: BackendDecimal;
+  /** TODO(backend): not on the trip yet; a draft needs somewhere to keep it. */
+  depositAmount?: BackendDecimal;
   maxGroupSize: number | null;
   rsvpDeadline: string | null;
   approvalThreshold: BackendDecimal;
@@ -129,6 +131,8 @@ interface BackendMember {
   roomShare: number;
   /** Their own RSVP date; null when the trip's deadline applies. */
   rsvpBy: string | null;
+  /** TODO(backend): when they were added, so payments they missed can move to the next date. */
+  addedAt?: string | null;
   lastActiveAt: string | null;
 }
 
@@ -298,6 +302,7 @@ function toMember(
     share: ownShare ? agreed : undefined,
     roomShare: member.isExempt ? 0 : member.roomShare,
     rsvpBy: member.rsvpBy && toDay(member.rsvpBy),
+    addedAt: member.addedAt ? toDay(member.addedAt) : null,
     lastActiveAt: member.lastActiveAt,
     hasAccount: member.userId !== null,
     isYou: member.userId === userId,
@@ -436,7 +441,11 @@ export interface TripInput {
   rsvpDeadline: string | null;
   note: string;
   coverImageUrl?: string;
+  /** What every amount is in. It can't change once there's money in the trip. */
+  currency: Currency;
   budgetPerPerson: number | null;
+  /** What holds a place. The wallet's payment dates are worked out from it. */
+  deposit: number | null;
   maxGroupSize: number | null;
   approvalThreshold: number | null;
   currencies: Currency[];
@@ -457,7 +466,9 @@ const toTripBody = (input: TripInput) => ({
   rsvpDeadline: input.rsvpDeadline,
   note: input.note || null,
   coverImageUrl: input.coverImageUrl ?? null,
+  currency: input.currency,
   budgetPerPerson: input.budgetPerPerson,
+  depositAmount: input.deposit,
   maxGroupSize: input.maxGroupSize,
   approvalThreshold: input.approvalThreshold,
   acceptedCurrencies: input.currencies,
@@ -477,7 +488,9 @@ const savedBody = (trip: Trip): TripBody => ({
   rsvpDeadline: trip.rsvpDeadline,
   note: trip.note || null,
   coverImageUrl: trip.coverImageUrl ?? null,
+  currency: trip.currency,
   budgetPerPerson: trip.budgetPerPerson || null,
+  depositAmount: trip.deposit,
   maxGroupSize: trip.maxGroupSize,
   approvalThreshold: trip.approvalThreshold,
   acceptedCurrencies: trip.currencies,
@@ -509,6 +522,12 @@ function tripChanges(input: TripInput, trip: Trip) {
     ),
   );
 }
+
+/**
+ * How a cancelled trip shares what can't be got back: by what each person
+ * paid, or the same amount from everyone.
+ */
+export type LossShare = "by-amount" | "evenly";
 
 /** An invitee's email or phone number; each is reached by what they have. */
 export type Invitee =
@@ -685,6 +704,7 @@ export const tripsService = {
       rsvpDeadline: trip.rsvpDeadline && toDay(trip.rsvpDeadline),
       note: trip.note ?? "",
       budgetPerPerson,
+      deposit: Number(trip.depositAmount ?? 0) || null,
       maxGroupSize: trip.maxGroupSize,
       cities: trip.cities,
       approvalThreshold:
@@ -707,8 +727,7 @@ export const tripsService = {
   },
 
   /**
-   * Returns the new trip's id. Its amounts are in naira. A draft needs only
-   * its name; a trip that goes live needs a destination and dates too.
+   * Returns the new trip's id. A draft needs only its name; a trip that goes live needs a destination and dates too.
    */
   create: async (input: TripInput, isDraft: boolean): Promise<string> => {
     const body = Object.fromEntries(
@@ -716,7 +735,6 @@ export const tripsService = {
     );
     const trip = await api.post<{ id: string }>("/group-trips", {
       ...body,
-      currency: "NGN",
       isDraft,
     });
     return trip.id;
@@ -740,8 +758,12 @@ export const tripsService = {
    * Refunds what's left in the wallet in proportion to what each paid,
    * tells everyone, and closes the trip to changes. Organizer only.
    */
-  cancel: async (tripId: string, reason?: string) => {
-    await api.post(tripUrl(tripId, "/cancel"), { reason: reason || undefined });
+  cancel: async (tripId: string, reason?: string, shareLoss?: LossShare) => {
+    // TODO(backend): it always shares by what each paid; take `shareLoss`.
+    await api.post(tripUrl(tripId, "/cancel"), {
+      reason: reason || undefined,
+      shareLoss: shareLoss === "evenly" ? "EVENLY" : undefined,
+    });
   },
 
   /**
@@ -833,6 +855,18 @@ export const tripsService = {
               ? "RSVP_DEADLINE"
               : "NEVER",
         expiresAt: expiry.kind === "date" ? endOfDay(expiry.day) : null,
+      }),
+    ),
+
+  /**
+   * The organizer's own words at the end of the link. The old one stops
+   * working. TODO(backend): take `code` here, and answer 409 when another
+   * trip has it.
+   */
+  setInviteCode: async (tripId: string, code: string) =>
+    toInviteLink(
+      await api.patch<BackendInviteShare>(tripUrl(tripId, "/invite-link"), {
+        code,
       }),
     ),
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { Btn, Lines, Notice, Sheet } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import { many, money } from "../lib";
+import { many, money, toCents } from "../lib";
 import { useEv } from "../parts/useEv";
 import { guestName, tierName } from "../stats";
 import { refund } from "../store";
@@ -34,7 +34,7 @@ export function RefundSheet({
     return at >= 0 ? [at] : tickets.map((_, i) => i);
   });
   const [busy, setBusy] = useState(false);
-  const back = Math.round((order.total / order.qty) * picked.length);
+  const back = toCents((order.total / order.qty) * picked.length);
   const used = picked.some((i) =>
     tickets[i].some((g) => Object.keys(g.in).length),
   );

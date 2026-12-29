@@ -151,16 +151,16 @@ function OrderSheet({
             tone="warn"
             title={`${o.buyer.split(" ")[0]} asked for a refund`}
           >
-            "{o.asked}"
+            “{o.asked}”
           </Notice>
         )}
         {o.state === "pending" && (
-          <Notice tone="warn" title="The money isn't in yet">
+          <Notice tone="warn" title="The money isn’t in yet">
             Their tickets are held until it arrives. Codes go out once it does.
           </Notice>
         )}
         {o.state === "failed" && (
-          <Notice tone="bad" title="The payment didn't go through">
+          <Notice tone="bad" title="The payment didn’t go through">
             No money was taken and no tickets were sent.
           </Notice>
         )}
@@ -254,7 +254,7 @@ export function Orders() {
           actions={<Btn to={eventPath(e.id, "tickets")}>See your tickets</Btn>}
         >
           Each time someone buys, the order lands here with what they paid and
-          who's coming.
+          who’s coming.
         </Empty>
       </Page>
     );

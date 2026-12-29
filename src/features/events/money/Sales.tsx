@@ -226,20 +226,20 @@ export function Sales() {
               tell(
                 { sale },
                 sale
-                  ? "We'll tell you about every sale"
+                  ? "We’ll tell you about every sale"
                   : "No message for each sale",
               )
             }
           />
           <Toggle
-            title="I'm halfway, or nearly there"
+            title="I’m halfway, or nearly there"
             note="At 50% and 90% of tickets sold"
             on={e.tell.milestone}
             onChange={(milestone) =>
               tell(
                 { milestone },
                 milestone
-                  ? "We'll tell you at 50% and 90%"
+                  ? "We’ll tell you at 50% and 90%"
                   : "No milestone messages",
               )
             }
@@ -251,7 +251,7 @@ export function Sales() {
               tell(
                 { soldOut },
                 soldOut
-                  ? "We'll tell you when one sells out"
+                  ? "We’ll tell you when one sells out"
                   : "No sold out messages",
               )
             }

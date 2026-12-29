@@ -68,7 +68,7 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
     const talks = /summit|conference/i.test(e.kind);
     return (
       <div className="wrap">
-        <h2>{talks ? "Who's speaking" : "Who's playing"}</h2>
+        <h2>{talks ? "Who’s speaking" : "Who’s playing"}</h2>
         {!people.length ? (
           <Soon text="Names you add to your line-up appear here once they confirm." />
         ) : talks ? (
@@ -211,6 +211,7 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
                 <li key={m.id}>
                   <MerchArt
                     art={m.art}
+                    photo={m.photo}
                     colour={m.colours[i % m.colours.length].hex}
                     name={d.title || e.name}
                   />
@@ -225,7 +226,7 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
   return (
     <div className="wrap">
       <h2>Sleep near {e.venue || "the venue"}</h2>
-      <Soon text="BRDRS adds places to stay near your venue. There's nothing for you to set up." />
+      <Soon text="BRDRS adds places to stay near your venue. There’s nothing for you to set up." />
     </div>
   );
 }
@@ -301,7 +302,7 @@ export function LivePage({ e, d, onEdit, onPart, active, phone }: Props) {
               block
               lines
               label="About the event"
-              hint="Tell people what the day feels like, who it's for and what to bring."
+              hint="Tell people what the day feels like, who it’s for and what to bring."
               value={d.about}
               onChange={onEdit && ((about) => onEdit({ about }))}
             />

@@ -93,7 +93,8 @@ export const spent = (t: GroupTrip) => t.costs.reduce((n, c) => n + c.paid, 0);
 /** Everyone's money, including people who have since dropped out. */
 export const taken = (t: GroupTrip) =>
   sum(t.people, (p) => p.paid - (p.refund?.amount ?? 0));
-export const wallet = (t: GroupTrip) => Math.max(0, taken(t) - spent(t));
+export const wallet = (t: GroupTrip) =>
+  Math.max(0, taken(t) - spent(t) - (t.cash ?? 0));
 /** What one person's part of each booking would lose: money already paid that a business won't return. */
 export const lostEach = (t: GroupTrip) =>
   t.costs
@@ -107,7 +108,10 @@ export const lostEach = (t: GroupTrip) =>
 export function sharesBack(t: GroupTrip, even: boolean) {
   const payers = t.people.filter((p) => p.paid > 0 && !p.refund),
     paid = sum(payers, (p) => p.paid),
-    pot = Math.min(paid, wallet(t) + t.costs.reduce((n, c) => n + c.back, 0));
+    pot = Math.min(
+      paid,
+      wallet(t) + (t.cash ?? 0) + t.costs.reduce((n, c) => n + c.back, 0),
+    );
   let back = payers.map((p) =>
     even ? 0 : Math.floor((p.paid * pot) / (paid || 1)),
   );
@@ -117,7 +121,7 @@ export function sharesBack(t: GroupTrip, even: boolean) {
       open = payers.map((_, i) => i);
     back = payers.map((p) => p.paid);
     while (loss > 0 && open.length) {
-      const each = Math.ceil(loss / open.length);
+      const each = Math.max(1, Math.floor(loss / open.length));
       open.forEach((i) => {
         const cut = Math.min(each, back[i], loss);
         back[i] -= cut;
@@ -125,7 +129,15 @@ export function sharesBack(t: GroupTrip, even: boolean) {
       });
       open = open.filter((i) => back[i] > 0);
     }
-  } else if (back.length) back[0] += pot - back.reduce((a, b) => a + b, 0);
+  } else {
+    // The odd ones left by rounding down go round one each, not all to one person.
+    let odd = Math.round((pot - back.reduce((a, b) => a + b, 0)) * 100) / 100;
+    for (let i = 0; odd > 0 && back.length; i = (i + 1) % back.length) {
+      const one = Math.min(1, odd);
+      back[i] += one;
+      odd = Math.round((odd - one) * 100) / 100;
+    }
+  }
   return {
     paid,
     pot,

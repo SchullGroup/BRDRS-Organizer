@@ -60,8 +60,9 @@ export function QR({
       className={`ev-qr ${className}`}
       viewBox="-2 -2 25 25"
       shapeRendering="crispEdges"
-      role="img"
-      aria-label={label}
+      {...(label
+        ? { role: "img", "aria-label": label }
+        : { "aria-hidden": true })}
     >
       <rect x="-2" y="-2" width="25" height="25" fill="#fff" />
       <path d={d} />
@@ -81,7 +82,7 @@ export function PhotoPick({
   const own = !LIBRARY.some((p) => p.src === value);
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="ev-photos" role="radiogroup" aria-label="Cover photo">
+    <div className="ev-photos" role="radiogroup" aria-label="Photo">
       <button
         type="button"
         className="add"

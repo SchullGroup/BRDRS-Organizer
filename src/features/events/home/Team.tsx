@@ -12,6 +12,7 @@ import {
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
+import { showMistake } from "@/lib/showMistake";
 import { isEmail, many, newId, useTitle } from "../lib";
 import { Head } from "../parts/bits";
 import { useEv } from "../parts/useEv";
@@ -53,6 +54,8 @@ export function Team() {
   const { adding, add, close } = useTab(["team"] as const);
   const [open, setOpen] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  /** The role picked for the person who’s open. It counts once it’s saved. */
+  const [next, setNext] = useState<keyof typeof ROLES | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<keyof typeof ROLES>("manager");
@@ -70,10 +73,11 @@ export function Team() {
   const badEmail = !isEmail(email)
     ? "Enter their email"
     : e.team.some((m) => m.email.toLowerCase() === email.trim().toLowerCase())
-      ? "They're already on the team"
+      ? "They’re already on the team"
       : undefined;
   const send = () => {
     setTried(true);
+    showMistake();
     if (!name.trim() || badEmail) return;
     edit(e.id, (x) => ({
       team: [
@@ -104,7 +108,10 @@ export function Team() {
         {e.team.map((m) => (
           <RowLink
             key={m.id}
-            onClick={() => setOpen(m.id)}
+            onClick={() => {
+              setNext(null);
+              setOpen(m.id);
+            }}
             icon={<Avatar name={m.name} />}
             title={m.id === "me" ? `${m.name} (you)` : m.name}
             note={
@@ -202,7 +209,20 @@ export function Team() {
           mate &&
           !last && (
             <>
-              {mate.state === "invited" && (
+              {next && next !== mate.role && (
+                <Btn
+                  onClick={() => {
+                    put(mate.id, { role: next });
+                    toast(
+                      `${mate.name} is now ${next === "owner" ? "an owner" : next === "manager" ? "a manager" : `in ${ROLES[next].name.toLowerCase()}`}`,
+                    );
+                    setOpen(null);
+                  }}
+                >
+                  Save role
+                </Btn>
+              )}
+              {mate.state === "invited" && (!next || next === mate.role) && (
                 <Btn
                   onClick={() => {
                     toast(`Invite sent again to ${mate.email}`);
@@ -222,25 +242,25 @@ export function Team() {
         {mate && (
           <div className="ev-gap">
             {last ? (
-              <Notice title={me ? "You're the only owner" : "The only owner"}>
+              <Notice title={me ? "You’re the only owner" : "The only owner"}>
                 Make someone else an owner first. Then you can change this role
                 or leave.
               </Notice>
             ) : (
-              <PickOne
-                label="Role"
-                value={mate.role === "door" ? null : mate.role}
-                onPick={(r) => {
-                  put(mate.id, { role: r });
-                  toast(
-                    `${mate.name} is now ${r === "owner" ? "an owner" : `in ${ROLES[r].name.toLowerCase()}`}`.replace(
-                      "in manager",
-                      "a manager",
-                    ),
-                  );
-                }}
-                items={pick}
-              />
+              <>
+                <PickOne
+                  label="Role"
+                  value={next ?? (mate.role === "door" ? null : mate.role)}
+                  onPick={setNext}
+                  items={pick}
+                />
+                {next === "owner" && mate.role !== "owner" && (
+                  <Notice tone="warn" title="An owner can do what you can">
+                    They’ll see your bank details, and they can cancel the event
+                    or take you off the team.
+                  </Notice>
+                )}
+              </>
             )}
           </div>
         )}
@@ -254,13 +274,13 @@ export function Team() {
             edit(e.id, (x) => ({
               team: x.team.filter((m) => m.id !== mate?.id),
             }));
-            toast(me ? "You've left the team" : `${mate?.name} removed`);
+            toast(me ? "You’ve left the team" : `${mate?.name} removed`);
             setRemoving(false);
             setOpen(null);
           }}
         >
           {me
-            ? "You won't be able to open this event any more. An owner can invite you back."
+            ? "You won’t be able to open this event any more. An owner can invite you back."
             : "They lose access straight away. Anything they made stays."}
         </Confirm>
       </Sheet>

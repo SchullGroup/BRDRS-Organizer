@@ -15,6 +15,7 @@ import { KitLink } from "@/kit/link";
 import { Mascot } from "@/kit/Mascot";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
+import { showMistake } from "@/lib/showMistake";
 import {
   addDays,
   copy,
@@ -27,7 +28,7 @@ import {
   TODAY,
   when,
 } from "../lib";
-import { blockers, jobs, totals } from "../stats";
+import { blockers, holding, jobs, totals } from "../stats";
 import { cancel, postpone, publish, removeEvent, unpublish } from "../store";
 import type { Ev } from "../types";
 
@@ -100,7 +101,7 @@ function Publish({ e, onClose }: Props) {
         }
       >
         <p className="k-soft mb-4 leading-relaxed">
-          People can't buy a ticket without{" "}
+          People can’t buy a ticket without{" "}
           {missing.length === 1 ? "this" : "these"}:
         </p>
         <ul className="ev-jobs">
@@ -194,7 +195,7 @@ function Unpublish({ e, onClose }: Props) {
         rows={[
           {
             label: "Tickets already bought",
-            value: `${many(t.people, "person", "people")} keep theirs`,
+            value: `${many(t.people, "person keeps", "people keep")} theirs`,
           },
           { label: "Their ticket and code", value: "Still in their account" },
           { label: "Message", value: "None. Send one if they should know" },
@@ -229,6 +230,7 @@ function Postpone({ e, onClose }: Props) {
   const until = window === "none" ? null : addDays(TODAY, Number(window));
   const go = () => {
     setTried(true);
+    showMistake();
     if (bad || !reason.trim()) return;
     postpone(
       e.id,
@@ -312,7 +314,7 @@ function Postpone({ e, onClose }: Props) {
           <option value="7">7 days</option>
           <option value="14">14 days</option>
           <option value="30">30 days</option>
-          <option value="none">Don't offer refunds for this</option>
+          <option value="none">Don’t offer refunds for this</option>
         </Select>
         <Holders
           rows={[
@@ -345,6 +347,14 @@ function Postpone({ e, onClose }: Props) {
 
 function Cancel({ e, onClose }: Props) {
   const t = totals(e);
+  const { costumes, merch, fees, total } = holding(e);
+  const all = [
+    ["Tickets", t.net],
+    ["Costume deposits and balances", costumes],
+    ["Merch", merch],
+    ["Vendor fees", fees],
+  ] as const;
+  const parts = all.filter(([, n]) => n > 0);
   const [reason, setReason] = useState("");
   const [typed, setTyped] = useState("");
   const [tried, setTried] = useState(false);
@@ -361,6 +371,7 @@ function Cancel({ e, onClose }: Props) {
             kind="danger"
             onClick={() => {
               setTried(true);
+              showMistake();
               if (!match || !reason.trim()) return;
               cancel(e.id, reason.trim());
               toast("Event cancelled. Refunds have started");
@@ -376,7 +387,7 @@ function Cancel({ e, onClose }: Props) {
       }
     >
       <div className="k-form ev-form">
-        <Notice tone="bad" title="This can't be undone">
+        <Notice tone="bad" title="This can’t be undone">
           If you might run it later, postpone it instead. Tickets then stay
           valid and nobody has to buy again.
         </Notice>
@@ -386,12 +397,18 @@ function Cancel({ e, onClose }: Props) {
               label: "Told now, by email and push",
               value: many(t.people, "person", "people"),
             },
-            { label: "Refunded in full", value: money(t.net, e.currency) },
+            ...(parts.length > 1
+              ? parts.map(([label, n]) => ({
+                  label: `${label}, refunded`,
+                  value: money(n, e.currency),
+                }))
+              : []),
+            {
+              label: parts.length > 1 ? "Refunded in all" : "Refunded in full",
+              value: <b>{money(total, e.currency)}</b>,
+            },
             { label: "Where it goes", value: "Back to how each person paid" },
             { label: "Their codes", value: "Stop working at the door" },
-            ...(e.mas
-              ? [{ label: "Costume deposits", value: "Refunded too" }]
-              : []),
           ]}
         />
         <TextArea
@@ -446,7 +463,7 @@ function Remove({ e, onClose }: Props) {
       }
     >
       <p className="k-soft mb-5 leading-relaxed">
-        Everything you've set up for {e.name} goes, and we can't bring it back.
+        Everything you’ve set up for {e.name} goes, and we can’t bring it back.
         Nobody has bought a ticket, so nobody is told.
       </p>
       <Toggle title="Yes, delete it for good" on={sure} onChange={setSure} />

@@ -47,7 +47,7 @@ export const LoginPage = () => {
     } catch (error) {
       if (isUnverifiedEmailError(error)) {
         const next: VerifyLocationState = {
-          message: `Verify your email to sign in. We've sent a new 6-digit code to ${data.email}.`,
+          message: `Verify your email to sign in. We’ve sent a new 6-digit code to ${data.email}.`,
           from: state?.from,
         };
         navigate(`/verify-email?email=${encodeURIComponent(data.email)}`, {
@@ -56,7 +56,7 @@ export const LoginPage = () => {
         return;
       }
       setFailure(
-        errorMessage(error, "We couldn't sign you in. Try again in a moment."),
+        errorMessage(error, "We couldn’t sign you in. Try again in a moment."),
       );
       setIsLoading(false);
     }

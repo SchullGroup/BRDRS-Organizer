@@ -145,22 +145,28 @@ export function PageBuilder() {
     : busy
       ? { tone: "", text: busy === "publish" ? "Publishing" : "Saving" }
       : dirty
-        ? { tone: "warn", text: "Unsaved changes" }
+        ? { tone: "warn", text: "Unsaved", more: " changes" }
         : behind
-          ? { tone: "warn", text: "Saved, not live yet" }
+          ? { tone: "warn", text: "Not live yet" }
           : isLive
-            ? { tone: "good", text: "Live, up to date" }
+            ? { tone: "good", text: "Live", more: ", up to date" }
             : { tone: "", text: "Draft saved" };
 
   return (
-    <div className="ev-studio" data-side={side}>
+    <main className="ev-studio" data-side={side}>
+      <h1 className="sr-only">Page builder for {e.name}</h1>
       <header className="bar">
         <KitLink to={eventPath(e.id)} className="back">
           <ArrowLeft aria-hidden />
           <span>
             <b>{e.name}</b>
             <small data-tone={status.tone} role="status">
-              {status.text}
+              <span>
+                {status.text}
+                {"more" in status && (
+                  <span className="max-[900px]:sr-only">{status.more}</span>
+                )}
+              </span>
             </small>
           </span>
         </KitLink>
@@ -219,7 +225,14 @@ export function PageBuilder() {
               busy={busy === "publish"}
               onClick={() => save(true)}
             >
-              {behind ? "Publish changes" : "Published"}
+              {behind ? (
+                <span>
+                  Publish
+                  <span className="max-[900px]:sr-only"> changes</span>
+                </span>
+              ) : (
+                "Published"
+              )}
             </Btn>
           )}
         </div>
@@ -238,7 +251,7 @@ export function PageBuilder() {
         />
         {failed && (
           <p className="failed" role="alert">
-            We couldn't save. Your changes are still here. Check your
+            We couldn’t save. Your changes are still here. Check your
             connection, then try again.
           </p>
         )}
@@ -262,7 +275,7 @@ export function PageBuilder() {
         </div>
       </aside>
 
-      <main className="stage" style={skin(design)} aria-label="Preview">
+      <section className="stage" style={skin(design)} aria-label="Preview">
         <div className="frame" data-device={device} key={device}>
           {device === "desktop" && (
             <div className="url">
@@ -295,7 +308,7 @@ export function PageBuilder() {
             </div>
           </div>
         </div>
-      </main>
+      </section>
 
       <div className="flip seg" role="group" aria-label="Edit or preview">
         <button
@@ -325,8 +338,8 @@ export function PageBuilder() {
         danger
         onConfirm={() => leave.proceed?.()}
       >
-        Your last changes to this page aren't saved.
+        Your last changes to this page aren’t saved.
       </Confirm>
-    </div>
+    </main>
   );
 }

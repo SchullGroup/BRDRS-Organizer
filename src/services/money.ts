@@ -37,6 +37,11 @@ interface BackendWallet {
   /** Doesn't count splits paid from the wallet, though `spent` does. */
   spentBookings: number;
   available: number;
+  /**
+   * Handed to an organizer, so it counts towards people's shares without
+   * being in the wallet. TODO(backend): not sent yet.
+   */
+  heldInCash?: number;
   plan: {
     contributionMode: BackendMode;
     installments: {
@@ -167,6 +172,7 @@ const toWallet = (wallet: BackendWallet): WalletPart => ({
       }
     : null,
   walletBalance: wallet.available,
+  walletCash: wallet.heldInCash ?? 0,
   walletSpent: wallet.spent,
   walletBookings: wallet.spentBookings,
   walletRefunded: roundCents(
@@ -353,6 +359,14 @@ export const moneyService = {
   /** Changes only these settings: the shares and schedule stay as they are. */
   updateWallet: async (tripId: string, patch: WalletPatch) =>
     toWallet(await api.put<BackendWallet>(tripUrl(tripId, "/wallet"), patch)),
+
+  /**
+   * The organizer pays in the cash people gave them. TODO(backend): take it
+   * from their BRDRS Wallet, with their PIN, like contribute.
+   */
+  addCash: async (tripId: string, pin: string) => {
+    await api.post(tripUrl(tripId, "/wallet/cash"), { pin });
+  },
 
   updateLedger: async (tripId: string, patch: Partial<LedgerSettings>) => {
     await api.patch(tripUrl(tripId, "/ledger/settings"), {

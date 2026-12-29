@@ -54,7 +54,7 @@ export function LiveCover({
               <div className="meta">
                 <b>{when(e)}</b>
                 <span>
-                  {e.start && (
+                  {e.start && e.status !== "postponed" && (
                     <>
                       From {clock(e.start.slice(11))}
                       <br />

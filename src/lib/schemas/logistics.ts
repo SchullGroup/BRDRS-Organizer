@@ -66,7 +66,7 @@ export const roomSchema = (trip: Trip, room?: Room) => {
           ctx.addIssue({
             code: "custom",
             path: ["name"],
-            message: `There's already a ${clash.name}`,
+            message: `There’s already a ${clash.name}`,
           });
         }
         const { checkIn, checkOut } = values;
@@ -112,7 +112,7 @@ export const requirementSchema = (required: string[]) =>
     .transform(toDocType)
     .refine((type) => type !== "", "Use letters or numbers")
     .refine((type) => type !== OTHER_DOC, "Say which document it is")
-    .refine((type) => !required.includes(type), "That's already required")
+    .refine((type) => !required.includes(type), "That’s already required")
     .refine(
       () => required.length < MAX_REQUIREMENTS,
       `You can require up to ${MAX_REQUIREMENTS} documents`,
@@ -177,7 +177,7 @@ export const checklistSchema = (trip: Trip) =>
         ctx.addIssue({
           code: "custom",
           path: ["text"],
-          message: "That's already on the list",
+          message: "That’s already on the list",
         });
       }
     })

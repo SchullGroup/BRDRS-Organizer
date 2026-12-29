@@ -4,6 +4,7 @@ import {
   Confirm,
   Empty,
   Field,
+  Notice,
   Page,
   Sheet,
   Stats,
@@ -12,17 +13,10 @@ import {
   type Tone,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import {
-  isEmail,
-  many,
-  money,
-  newId,
-  num,
-  sign,
-  useShow,
-  useTitle,
-} from "../lib";
+import { showMistake } from "@/lib/showMistake";
+import { isEmail, many, money, newId, num, useShow, useTitle } from "../lib";
 import { Head } from "../parts/bits";
+import { MoneyField } from "../parts/MoneyField";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import { edit } from "../store";
@@ -76,6 +70,7 @@ function StandSheet({
   };
   const save = () => {
     setTried(true);
+    showMistake();
     if (Object.values(bad).some(Boolean)) return;
     const next: Stand = {
       ...s,
@@ -137,14 +132,44 @@ function StandSheet({
                 small
                 kind="soft"
                 onClick={() => {
-                  setS({ ...s, state: "confirmed" });
+                  setS({ ...s, state: "confirmed", direct: true });
                   toast("Marked as paid. Save to confirm it");
                 }}
               >
-                They've paid me directly
+                They’ve paid me directly
               </Btn>
             </div>
           </div>
+        )}
+        {stand?.state === "invited" && s.state === "invited" && (
+          <Notice
+            tone="info"
+            title="They haven’t answered yet"
+            actions={
+              <>
+                <Btn
+                  small
+                  kind="white"
+                  onClick={() => {
+                    setS({ ...s, state: s.fee ? "unpaid" : "confirmed" });
+                    toast("Marked as coming. Save to confirm it");
+                  }}
+                >
+                  They’ve said yes
+                </Btn>
+                <Btn
+                  small
+                  kind="soft"
+                  onClick={() => toast(`Invite sent again to ${s.contact}`)}
+                >
+                  Send invite again
+                </Btn>
+              </>
+            }
+          >
+            They show on your page once they accept
+            {s.fee ? " and pay" : ""}.
+          </Notice>
         )}
         <Field
           label="Name"
@@ -176,14 +201,12 @@ function StandSheet({
             hint="The number or name on your map"
             autoComplete="off"
           />
-          <Field
-            label={`Fee (${sign(e.currency)})`}
-            inputMode="numeric"
-            value={s.fee || ""}
-            onChange={(x) =>
-              setS({ ...s, fee: Number(x.target.value.replace(/\D/g, "")) })
-            }
-            hint="Leave empty if it's free"
+          <MoneyField
+            label="Fee"
+            currency={e.currency}
+            value={s.fee || null}
+            onValue={(n) => setS({ ...s, fee: n ?? 0 })}
+            hint="Leave empty if it’s free"
           />
         </div>
       </div>
@@ -198,7 +221,7 @@ function StandSheet({
         {saying
           ? "We send them a polite email. They can ask again next time."
           : s.state === "confirmed" && s.fee
-            ? `They come off your page and their stand opens up. Their ${money(s.fee, e.currency)} fee isn't sent back by itself, so settle that with them.`
+            ? `They come off your page and their stand opens up. Their ${money(s.fee, e.currency)} fee isn’t sent back by itself, so settle that with them.`
             : "They come off your page and their stand opens up."}
       </Confirm>
     </Sheet>

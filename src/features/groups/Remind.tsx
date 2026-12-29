@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { useAction } from "@/hooks/useAction";
 import { Btn, Pills, Sheet, TextArea } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { day, daysTo, first, lateBy, money, names, owed, toCome } from "./lib";
-import { remind } from "./store";
-import type { GroupTrip } from "./types";
+import type { Actions } from "./actions";
+import { Failed } from "./Gate";
+import type { GroupTrip, Person } from "./types";
 
 const TONES = [
   { id: "soft", name: "Gentle" },
@@ -19,12 +21,12 @@ const TEXT: Record<Tone, string> = {
 };
 export function RemindSheet({
   trip,
-  at,
+  does,
   who,
   onClose,
 }: {
   trip: GroupTrip;
-  at: string;
+  does: Actions;
   who: string[] | null;
   onClose: () => void;
 }) {
@@ -38,54 +40,58 @@ export function RemindSheet({
           : "Send a reminder"
       }
     >
-      {who && <Remind {...{ trip, at, who, onClose }} />}
+      {who && <Remind {...{ trip, does, who, onClose }} />}
     </Sheet>
   );
 }
 function Remind({
   trip,
-  at,
+  does,
   who,
   onClose,
 }: {
   trip: GroupTrip;
-  at: string;
+  does: Actions;
   who: string[];
   onClose: () => void;
 }) {
-  const all = trip.people.filter((p) => who.includes(p.id) || lateBy(p) > 0),
+  const all = trip.people.filter(
+      (p) => !p.you && (who.includes(p.id) || lateBy(p) > 0),
+    ),
     [picked, setPicked] = useState(who),
     [tone, setTone] = useState<Tone>("soft"),
     [text, setText] = useState(TEXT.soft.replace("{trip}", trip.name)),
-    [busy, setBusy] = useState(false);
+    { pending, error, run } = useAction();
   const to = all.filter((p) => picked.includes(p.id)),
     one = to[0],
-    next = one && toCome(one)[0],
     just = to.filter((p) => p.reminded && daysTo(p.reminded) > -3);
-  const shown = one
-    ? text
-        .replaceAll("{name}", first(one))
-        .replaceAll(
-          "{amount}",
-          money(lateBy(one) || next?.amount || owed(one), trip.currency),
-        )
-        .replaceAll(
-          "{due}",
-          next
-            ? `${daysTo(next.on) < 0 ? "was" : "is"} due on ${day(next.on)}`
-            : "is still to pay",
-        )
-    : "";
-  // TODO(backend): notification G3, by push, email and text depending on what each person has.
-  const send = () => {
-    setBusy(true);
-    setTimeout(() => {
-      remind(at, picked);
-      toast(
-        `${names(to.map(first))} ${to.length === 1 ? "has" : "have"} been reminded`,
+  const fill = (p: Person) => {
+    const next = toCome(p)[0];
+    return text
+      .replaceAll("{name}", first(p))
+      .replaceAll(
+        "{amount}",
+        money(lateBy(p) || next?.amount || owed(p), trip.currency),
+      )
+      .replaceAll(
+        "{due}",
+        next
+          ? `${daysTo(next.on) < 0 ? "was" : "is"} due on ${day(next.on)}`
+          : "is still to pay",
       );
-      onClose();
-    }, 700);
+  };
+  const shown = one ? fill(one) : "";
+  // Notification G3, by push, email and text depending on what each person has.
+  const send = async () => {
+    const sent = await run(
+      () => does.remind(to.map((p) => ({ id: p.id, text: fill(p) }))),
+      "We couldn’t send the reminder. Try again.",
+    );
+    if (!sent) return;
+    toast(
+      `${names(to.map(first))} ${to.length === 1 ? "has" : "have"} been reminded`,
+    );
+    onClose();
   };
   return (
     <div className="k-form">
@@ -132,8 +138,13 @@ function Remind({
           reminded on {day(just[0].reminded ?? "")}.
         </p>
       )}
+      <Failed>{error}</Failed>
       <div className="flex flex-wrap gap-2.5">
-        <Btn busy={busy} disabled={!to.length || !text.trim()} onClick={send}>
+        <Btn
+          busy={pending}
+          disabled={!to.length || !text.trim()}
+          onClick={() => void send()}
+        >
           {to.length > 1 ? `Remind ${to.length} people` : "Send the reminder"}
         </Btn>
         <Btn kind="soft" onClick={onClose}>

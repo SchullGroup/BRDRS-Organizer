@@ -106,7 +106,7 @@ export const OfferingSearch = ({
           aria-label={`Results ${where}`}
           aria-busy={loading}
           className={cn(
-            "flex max-h-72 flex-col gap-2 overflow-y-auto transition-opacity",
+            "relative flex max-h-72 flex-col gap-2 overflow-y-auto transition-opacity",
             loading && "opacity-60",
           )}
         >

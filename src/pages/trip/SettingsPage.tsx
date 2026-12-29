@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { Users } from "lucide-react";
 import { AffixInput } from "@/components/form/AffixInput";
-import { Chip, Field, inputClass } from "@/components/form/Field";
+import { Field, inputClass } from "@/components/form/Field";
 import { ToggleRow } from "@/components/form/ToggleRow";
 import { PageHeader } from "@/components/PageHeader";
 import { SaveBar } from "@/components/SaveBar";
@@ -29,9 +29,14 @@ import {
 import { canChangeMoney } from "@/lib/trip-stats";
 import { Notice, RowLink } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import { CoverUpload, DestinationPicker } from "@/pages/trips/TripFields";
+import {
+  CoverUpload,
+  CurrencyField,
+  DestinationField,
+  PayInField,
+} from "@/pages/trips/TripFields";
 import { useTrips } from "@/stores/trips-context";
-import { CURRENCIES, type Trip } from "@/types/trip";
+import type { Trip } from "@/types/trip";
 import { useTripOutlet } from "./trip-outlet";
 import { TripEndCard } from "./TripEndActions";
 
@@ -107,9 +112,7 @@ const SettingsForm = ({
   const disabled = !!locked || pending;
 
   const submit = async () => {
-    const data = validate(
-      tripSettingsSchema(trip.currency, base, trip.members.length),
-    );
+    const data = validate(tripSettingsSchema(base, trip.members.length));
     if (!data) return;
     const { coverImage, ...rest } = data;
     const done = await run(
@@ -239,10 +242,10 @@ const DetailsCard = ({
         )}
       </Field>
 
-      <DestinationPicker
+      <DestinationField
         value={values.destination}
         error={errors.destination}
-        onChange={(city) => setValue("destination", city)}
+        onChange={(place) => setValue("destination", place)}
       />
 
       <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
@@ -377,7 +380,10 @@ const MoneyCard = ({
   errors,
   setValue,
 }: CardProps & { trip: Trip }) => {
-  const symbol = CURRENCY_SYMBOLS[trip.currency];
+  const symbol = CURRENCY_SYMBOLS[values.currency];
+  // Amounts aren't converted, so it only changes while there are none.
+  const priced =
+    !!trip.wallet || trip.splits.length > 0 || trip.figures.collected > 0;
   const organizer = trip.myRole === "organizer";
   // The backend refuses co-organizers' money changes unless they're allowed.
   const moneyLocked = !canChangeMoney(trip);
@@ -395,16 +401,31 @@ const MoneyCard = ({
   );
 
   return (
-    <SectionCard
-      title="Money"
-      action={<span className="text-(--soft)">In {trip.currency}</span>}
-    >
+    <SectionCard title="Money">
       <div className={cardClass}>
         {moneyLocked && (
           <Notice title="Only the organiser can change these">
             They can let co-organisers do it too.
           </Notice>
         )}
+        <CurrencyField
+          value={values.currency}
+          disabled={priced || moneyLocked}
+          hint={
+            priced
+              ? "Fixed now that people have amounts to pay"
+              : "Fixed once the group wallet is on"
+          }
+          onChange={(next) => {
+            setValue("currencies", [
+              next,
+              ...values.currencies.filter(
+                (c) => c !== next && c !== values.currency,
+              ),
+            ]);
+            setValue("currency", next);
+          }}
+        />
         <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
           <Field
             label="Each person pays"
@@ -424,8 +445,8 @@ const MoneyCard = ({
             )}
           </Field>
           <Field
-            label="Ask me above"
-            hint="Bookings over this wait for the organiser"
+            label="Check with me over"
+            hint="Co-organisers need your yes for a booking that costs more. Leave it empty for no limit."
             error={errors.approvalThreshold}
           >
             {(control) => (
@@ -442,38 +463,13 @@ const MoneyCard = ({
           </Field>
         </div>
 
-        <Field
-          group
-          label="What can people pay in?"
-          hint={`The wallet turns it into ${trip.currency}.`}
+        <PayInField
+          own={values.currency}
+          value={values.currencies}
           error={errors.currencies}
-        >
-          {() => (
-            <div className="flex flex-wrap gap-2">
-              {CURRENCIES.map((currency, index) => {
-                const selected = values.currencies.includes(currency);
-                return (
-                  <Chip
-                    key={currency}
-                    disabled={moneyLocked}
-                    data-field={index === 0 ? "currencies" : undefined}
-                    selected={selected}
-                    onClick={() =>
-                      setValue(
-                        "currencies",
-                        selected
-                          ? values.currencies.filter((c) => c !== currency)
-                          : [...values.currencies, currency],
-                      )
-                    }
-                  >
-                    {currency}
-                  </Chip>
-                );
-              })}
-            </div>
-          )}
-        </Field>
+          disabled={moneyLocked}
+          onChange={(currencies) => setValue("currencies", currencies)}
+        />
 
         <ToggleRow
           label="Co-organisers can change these too"

@@ -14,6 +14,7 @@ import {
   type Tone,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { showMistake } from "@/lib/showMistake";
 import {
   clock,
   day,
@@ -106,9 +107,10 @@ function Composer({
         ? `Texts can be ${LIMIT} characters. Trim ${n.body.length - LIMIT}, or turn Text off`
         : undefined,
     by: !n.by.length ? "Choose at least one way to send it" : undefined,
+    to: !to.count ? "Nobody is in this group yet" : undefined,
     date:
       later && (!date || when <= `${TODAY}T${NOW}`)
-        ? "Choose a time that hasn't passed"
+        ? "Choose a time that hasn’t passed"
         : undefined,
   };
   const keep = (change: Partial<News>) =>
@@ -119,6 +121,7 @@ function Composer({
     }));
   const go = () => {
     setTried(true);
+    showMistake();
     if (!Object.values(bad).some(Boolean)) setAsking(true);
   };
   const send = () => {
@@ -162,6 +165,7 @@ function Composer({
             label="Send to"
             value={n.to}
             onChange={(x) => setN({ ...n, to: x.target.value })}
+            error={err("to")}
             hint={`${many(to.count, "person", "people")}. Refunded tickets are left out.`}
           >
             {all.map((g) => (
@@ -271,7 +275,7 @@ function Composer({
       >
         {later
           ? `It goes to ${many(to.count, "person", "people")} on ${at(when)}. You can change or stop it until then.`
-          : "It goes out straight away and can't be called back."}
+          : "It goes out straight away and can’t be called back."}
       </Confirm>
     </Page>
   );
@@ -311,7 +315,7 @@ export function Announcements() {
             e.status !== "cancelled" && <Btn onClick={add}>Write one</Btn>
           }
         >
-          Gate changes, set times, a thank you after. It reaches people's phones
+          Gate changes, set times, a thank you after. It reaches people’s phones
           and your event page together.
         </Empty>
       </Page>
@@ -381,7 +385,7 @@ export function Announcements() {
                     {n.state === "draft" ? "Finish it" : "Edit"}
                   </Btn>
                   <Btn small kind="ghost" onClick={() => setStopping(n)}>
-                    {n.state === "draft" ? "Delete" : "Don't send"}
+                    {n.state === "draft" ? "Delete" : "Don’t send"}
                   </Btn>
                 </div>
               )}
@@ -399,7 +403,7 @@ export function Announcements() {
         title={
           stopping?.state === "draft"
             ? "Delete this draft?"
-            : "Don't send this?"
+            : "Don’t send this?"
         }
         action={
           stopping?.state === "draft" ? "Delete draft" : "Keep it as a draft"
@@ -424,7 +428,7 @@ export function Announcements() {
       >
         {stopping?.state === "draft"
           ? "Nobody has seen it."
-          : "It won't go out. You can send it another time."}
+          : "It won’t go out. You can send it another time."}
       </Confirm>
     </Page>
   );

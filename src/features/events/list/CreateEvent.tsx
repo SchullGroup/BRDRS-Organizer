@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Btn, Lines, Outcome, Steps } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
+import { useKeepTyped } from "@/hooks/useKeepTyped";
+import { showMistake } from "@/lib/showMistake";
 import { blank } from "../blank";
 import { clock, useTitle, when } from "../lib";
 import { PHOTOS } from "../media";
@@ -24,9 +26,9 @@ const STEPS = [
   { name: "Dates and venue", title: "When and where?", intro: "" },
   {
     name: "Line-up",
-    title: "Who's on?",
+    title: "Who’s on?",
     intro:
-      "Add the names you're sure of. The first one goes biggest on your page. You can skip this and add them later.",
+      "Add the names you’re sure of. The first one goes biggest on your page. You can skip this and add them later.",
   },
   { name: "Age rules", title: "Who can come?", intro: "" },
   {
@@ -100,6 +102,9 @@ export function CreateEvent() {
   const [v, setV] = useState<Known>(EMPTY);
   const [bad, setBad] = useState<Bad>({});
   const [made, setMade] = useState<string | null>(null);
+  const { ask, letGo } = useKeepTyped(
+    !made && JSON.stringify(v) !== JSON.stringify(EMPTY),
+  );
   const set = (change: Partial<Known>) => {
     setV((old) => ({ ...old, ...change }));
     setBad({});
@@ -117,6 +122,7 @@ export function CreateEvent() {
           ? { ...check(v, "when"), ...check(v, "where") }
           : {};
     setBad(wrong);
+    showMistake();
     if (!Object.keys(wrong).length) goTo(at + 1);
   };
   const save = () =>
@@ -124,7 +130,9 @@ export function CreateEvent() {
   const finishLater = () => {
     const wrong = check(v, "basics");
     setBad(wrong);
+    showMistake();
     if (Object.keys(wrong).length) return at === 1 ? undefined : goTo(1);
+    letGo();
     save();
     toast("Draft saved");
     go("/events?tab=drafts");
@@ -136,6 +144,7 @@ export function CreateEvent() {
       ...check(v, "where"),
     };
     setBad(wrong);
+    showMistake();
     if (wrong.name) return goTo(1);
     if (Object.keys(wrong).length) return goTo(2);
     setMade(save());
@@ -161,12 +170,13 @@ export function CreateEvent() {
         }
       >
         Nobody can see it yet. Set up tickets, make the page yours, then publish
-        when you're ready.
+        when you’re ready.
       </Outcome>
     );
 
   return (
     <div className="ev-make">
+      {ask}
       <div className="ev-gap">
         <Steps now={at} names={STEPS.map((s) => s.name)} />
         <header>

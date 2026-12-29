@@ -2,12 +2,10 @@ import { useState } from "react";
 import {
   Btn,
   Card,
-  Confirm,
   Field,
   Lines,
   Notice,
   Page,
-  PickOne,
   RowLink,
   Sheet,
   Status,
@@ -16,7 +14,9 @@ import {
 } from "@/kit/kit";
 import { Mascot } from "@/kit/Mascot";
 import { toast } from "@/kit/toast";
-import { TripGate, type TripProps } from "./Gate";
+import { useAction } from "@/hooks/useAction";
+import { downloadCsv } from "@/lib/csv";
+import { Failed, TripGate, type TripProps } from "./Gate";
 import {
   day,
   going,
@@ -27,20 +27,20 @@ import {
   some,
   spent,
   sum,
-  today,
 } from "./lib";
-import { edit, saveTemplate } from "./store";
+import { saveTemplate } from "./store";
 
 export const Finished = () => (
   <TripGate>{(p) => <Done key={p.at} {...p} />}</TripGate>
 );
 
-function Done({ trip, at, path }: TripProps) {
+function Done({ trip, path, does }: TripProps) {
   const c = trip.currency,
     all = going(trip),
     others = all.filter((p) => !p.you),
-    got = sum(all, (p) => p.paid),
-    out = spent(trip) + trip.fee,
+    got = sum(trip.people, (p) => p.paid),
+    out =
+      spent(trip) + trip.fee + sum(trip.people, (p) => p.refund?.amount ?? 0),
     left = got - out;
   if (trip.status !== "finished")
     return (
@@ -102,12 +102,9 @@ function Done({ trip, at, path }: TripProps) {
           </p>
         </div>
       </div>
-      <Accounts
-        {...{ trip, at, got, left, closed }}
-        each={Math.floor(Math.abs(left) / all.length)}
-      />
-      <Thanks {...{ trip, at }} count={others.length} />
-      <Reviews {...{ trip, at }} />
+      <Accounts {...{ trip, path, got, left, closed }} />
+      <Thanks {...{ trip, does }} count={others.length} />
+      <Reviews {...{ trip, does }} />
       <Next {...{ trip, path }} />
     </Page>
   );
@@ -115,144 +112,87 @@ function Done({ trip, at, path }: TripProps) {
 
 function Accounts({
   trip,
-  at,
+  path,
   got,
   left,
-  each,
   closed,
 }: {
   trip: TripProps["trip"];
-  at: string;
+  path: TripProps["path"];
   got: number;
   left: number;
-  each: number;
   closed: boolean;
 }) {
   const c = trip.currency,
-    [how, setHow] = useState<"back" | "next">("back"),
-    [sure, setSure] = useState(false),
-    [busy, setBusy] = useState(false);
-  // TODO(backend): send each person their part, or carry the balance to the next trip's wallet.
-  const go = () => {
-    setBusy(true);
-    setTimeout(() => {
-      edit(at, () => ({ returned: true }));
-      setSure(false);
-      toast(
-        left < 0
-          ? "Everyone has been asked"
-          : how === "back"
-            ? `${money(each, c)} is on its way to each person`
-            : "Kept for your next trip",
-      );
-    }, 900);
-  };
+    each = money(Math.ceil(Math.abs(left) / going(trip).length), c),
+    rows: [string, number][] = [
+      ["Everyone paid in", got],
+      ...trip.people
+        .filter((p) => p.refund?.amount)
+        .map((p): [string, number] => [
+          `Sent back to ${p.name}`,
+          -(p.refund?.amount ?? 0),
+        ]),
+      ...trip.costs
+        .filter((x) => x.paid)
+        .map((x): [string, number] => [x.title, -x.paid]),
+      ...(trip.fee
+        ? [["BRDRS service fee", -trip.fee] as [string, number]]
+        : []),
+    ];
   return (
     <Card
       title="Where the money went"
       action={closed ? <Status tone="good">Settled</Status> : undefined}
     >
       <Lines
-        rows={[
-          { label: "Everyone paid in", value: money(got, c) },
-          ...trip.costs.map((x) => ({
-            label: x.title,
-            value: less(x.paid, c),
-          })),
-          { label: "BRDRS service fee", value: less(trip.fee, c) },
-        ]}
+        rows={rows.map(([label, n]) => ({
+          label,
+          value: n < 0 ? less(-n, c) : money(n, c),
+        }))}
         total={{
-          label: left < 0 ? "Short by" : "Left over",
+          label: left < 0 ? "Short by" : closed ? "Given back" : "Left over",
           value: money(Math.abs(left), c),
         }}
       />
-      {!closed && left > 0 && (
-        <div className="mt-6">
-          <PickOne
-            label="What to do with it"
-            cols
-            value={how}
-            onPick={setHow}
-            items={[
-              {
-                id: "back",
-                title: `Give everyone ${money(each, c)}`,
-                note: "Back to the card or account they paid from",
-              },
-              {
-                id: "next",
-                title: "Keep it for the next one",
-                note: "It waits in the group wallet, in everyone’s name",
-              },
-            ]}
-          />
-        </div>
-      )}
-      {!closed && left < 0 && (
+      {!closed && (
         <p className="k-soft mt-5">
-          Someone covered the difference. Ask everyone for{" "}
-          {money(Math.ceil(-left / going(trip).length), c)} each and it comes
-          out even.
+          {left < 0
+            ? `Someone covered the difference. Ask everyone for ${each} each and it comes out even.`
+            : "Settle up sends each person their part, sorts out who still owes who, and closes the trip."}
         </p>
       )}
       <div className="mt-6 flex flex-wrap gap-2.5">
-        {!closed && (
-          <Btn onClick={() => setSure(true)}>
-            {left < 0
-              ? `Ask for ${money(Math.ceil(-left / going(trip).length), c)} each`
-              : how === "back"
-                ? "Give it back"
-                : "Keep it"}
-          </Btn>
-        )}
+        <Btn to={path("settlement")} kind={closed ? "soft" : undefined}>
+          {closed ? "See the final statement" : "Settle up"}
+        </Btn>
         <Btn
           kind="soft"
-          onClick={() =>
-            toast("The final accounts are on their way to your email")
-          }
+          onClick={() => {
+            downloadCsv(`${trip.id}-accounts.csv`, [
+              ["What", `Amount (${c})`],
+              ...rows,
+              [left < 0 ? "Short by" : "Left over", Math.abs(left)],
+            ]);
+            toast("Accounts downloaded");
+          }}
         >
-          Email me the accounts
+          Download the accounts
         </Btn>
       </div>
-      <Confirm
-        open={sure}
-        onClose={() => setSure(false)}
-        busy={busy}
-        onConfirm={go}
-        title={
-          left < 0
-            ? "Ask everyone for a bit more?"
-            : how === "back"
-              ? `Send ${money(each, c)} to each person?`
-              : "Keep it for the next trip?"
-        }
-        action={
-          left < 0 ? "Ask everyone" : how === "back" ? "Send it" : "Keep it"
-        }
-      >
-        {left < 0
-          ? "They’ll see the accounts above with the request."
-          : how === "back"
-            ? "Everyone sees the final accounts with it, so there are no questions later."
-            : "Everyone is told how much is waiting, and can ask for their part back."}
-      </Confirm>
     </Card>
   );
 }
 
 function Thanks({
   trip,
-  at,
+  does,
   count,
-}: {
-  trip: TripProps["trip"];
-  at: string;
-  count: number;
-}) {
+}: Pick<TripProps, "trip" | "does"> & { count: number }) {
   const [text, setText] = useState(
       `Thank you all for ${trip.place}. I’d do every minute of it again, except the airport.`,
     ),
-    [busy, setBusy] = useState(false);
+    { pending, error, run } = useAction();
   if (trip.thanks)
     return (
       <Card
@@ -276,17 +216,20 @@ function Thanks({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
+      <Failed>{error}</Failed>
       <div className="mt-4">
         <Btn
-          busy={busy}
+          busy={pending}
           disabled={!text.trim()}
-          onClick={() => {
-            setBusy(true);
-            setTimeout(() => {
-              edit(at, () => ({ thanks: { on: today(), text: text.trim() } }));
-              toast(`Sent to ${some(count, "person", "people")}`);
-            }, 700);
-          }}
+          onClick={() =>
+            void run(
+              () => does.thank(text.trim()),
+              "We couldn’t send it. Try again.",
+            ).then(
+              (sent) =>
+                sent && toast(`Sent to ${some(count, "person", "people")}`),
+            )
+          }
         >
           Send it to all {count}
         </Btn>
@@ -295,13 +238,20 @@ function Thanks({
   );
 }
 
-function Reviews({ trip, at }: { trip: TripProps["trip"]; at: string }) {
+function Reviews({ trip, does }: Pick<TripProps, "trip" | "does">) {
   const [off, setOff] = useState<string[]>([]),
     others = going(trip).filter((p) => !p.you),
     done = trip.reviews
       ? others.filter((p) => trip.reviews?.done.includes(p.id))
       : [],
-    places = trip.costs.filter((x) => !off.includes(x.id));
+    places = trip.costs.filter((x) => !off.includes(x.id)),
+    { pending, error, run } = useAction(),
+    ask = (ids: string[], said: string) =>
+      void run(
+        () => does.askReviews(ids),
+        "We couldn’t ask them. Try again.",
+      ).then((sent) => sent && toast(said));
+  if (!trip.costs.length) return null;
   if (trip.reviews)
     return (
       <Card
@@ -321,7 +271,13 @@ function Reviews({ trip, at }: { trip: TripProps["trip"]; at: string }) {
         <div className="mt-4 flex flex-wrap gap-2.5">
           <Btn
             kind="soft"
-            onClick={() => toast("The others have been asked again")}
+            busy={pending}
+            onClick={() =>
+              ask(
+                trip.costs.map((x) => x.id),
+                "The others have been asked again",
+              )
+            }
           >
             Ask the others again
           </Btn>
@@ -346,15 +302,17 @@ function Reviews({ trip, at }: { trip: TripProps["trip"]; at: string }) {
           />
         ))}
       </div>
+      <Failed>{error}</Failed>
       <div className="mt-5">
         <Btn
+          busy={pending}
           disabled={!places.length}
-          onClick={() => {
-            edit(at, () => ({ reviews: { asked: today(), done: [] } }));
-            toast(
+          onClick={() =>
+            ask(
+              places.map((x) => x.id),
               `${some(others.length, "person has", "people have")} been asked`,
-            );
-          }}
+            )
+          }
         >
           Ask everyone
         </Btn>
@@ -374,11 +332,14 @@ function Next({ trip, path }: Pick<TripProps, "trip" | "path">) {
       note: `From ${trip.name}`,
       img: trip.img,
       mine: true,
-      each: Math.round((trip.people[0].share * 1.27) / 50) * 50,
+      each: Math.max(...trip.people.map((p) => p.share)),
+      currency: trip.currency,
       people: `about ${trip.people.length} people`,
-      days: trip.costs.map((x) => ({ day: x.title, plans: [x.note] })),
+      days: trip.plan?.length
+        ? trip.plan
+        : trip.costs.map((x) => ({ day: x.title, plans: [x.note] })),
       payments: ["The same dates before the trip as last time"],
-      jobs: ["Your checklist, without anyone’s documents"],
+      jobs: trip.jobs?.length ? trip.jobs : ["Add your own checklist"],
     });
     setKept(true);
     setOpen(false);

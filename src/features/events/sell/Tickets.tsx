@@ -18,6 +18,8 @@ import {
   type Tone,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { tooSoon } from "@/lib/tooSoon";
+import { showMistake } from "@/lib/showMistake";
 import {
   day,
   daysTo,
@@ -29,10 +31,12 @@ import {
   pct,
   shortDay,
   sign,
+  TODAY,
   useShow,
   useTitle,
 } from "../lib";
 import { Head, Meter } from "../parts/bits";
+import { Off } from "../parts/Off";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import {
@@ -40,13 +44,14 @@ import {
   held,
   isOver,
   left,
+  offered,
   sold,
   tierName,
   tierState,
   type TierState,
 } from "../stats";
 import { edit, giveTickets } from "../store";
-import type { Promo, Tier, Waiter } from "../types";
+import type { Ev, Promo, Tier, Waiter } from "../types";
 import { TierSheet } from "./TierSheet";
 
 const TABS = ["tickets", "codes", "free", "waiting"] as const;
@@ -63,6 +68,7 @@ function Stub({ tier, onOpen }: { tier: Tier; onOpen: () => void }) {
   const state = tierState(e, tier);
   const n = sold(e, tier);
   const kept = held(e, tier);
+  const out = offered(e, tier);
   const dates = tier.closes
     ? daysTo(tier.closes) < 0
       ? `Ended ${shortDay(tier.closes)}`
@@ -88,7 +94,7 @@ function Stub({ tier, onOpen }: { tier: Tier; onOpen: () => void }) {
           </small>
           <Meter
             value={n}
-            held={kept}
+            held={kept + out}
             max={tier.capacity}
             label={`${pct(n, tier.capacity)}% sold`}
           />
@@ -98,6 +104,7 @@ function Stub({ tier, onOpen }: { tier: Tier; onOpen: () => void }) {
             </span>
             <span>
               {kept ? `${num(kept)} held back, ` : ""}
+              {out ? `${num(out)} offered, ` : ""}
               {num(left(e, tier))} left
             </span>
           </span>
@@ -129,7 +136,7 @@ function Codes({
   const n = Number(off);
   const cheapest = Math.min(
     ...e.tiers
-      .filter((t) => !tiers.length || tiers.includes(t.id))
+      .filter((t) => t.price && (!tiers.length || tiers.includes(t.id)))
       .map((t) => t.price),
   );
   const bad = {
@@ -145,10 +152,12 @@ function Codes({
         : kind === "amount" && n > cheapest
           ? `More than the cheapest ticket, ${money(cheapest, e.currency)}`
           : undefined,
+    ends: ends && ends < TODAY ? "This day has gone" : undefined,
   };
   const save = () => {
     setTried(true);
-    if (bad.code || bad.off) return;
+    showMistake();
+    if (bad.code || bad.off || bad.ends) return;
     edit(e.id, (x) => ({
       promos: [
         {
@@ -273,9 +282,9 @@ function Codes({
                 ? "Percent off"
                 : `${sign(e.currency)} off each ticket`
             }
-            inputMode="numeric"
+            inputMode="decimal"
             value={off}
-            onChange={(x) => setOff(x.target.value.replace(/\D/g, ""))}
+            onChange={(x) => setOff(x.target.value.replace(/[^\d.]/g, ""))}
             error={tried ? bad.off : undefined}
           />
           {e.tiers.length > 1 && (
@@ -311,7 +320,9 @@ function Codes({
             <Field
               label="Last day"
               type="date"
+              min={TODAY}
               value={ends}
+              error={tried ? bad.ends : undefined}
               onChange={(x) => setEnds(x.target.value)}
               hint="Leave empty to stop it yourself"
             />
@@ -353,6 +364,7 @@ function HeldAndFree({
         : undefined;
   const send = () => {
     setTried(true);
+    showMistake();
     if (badWho) return;
     giveTickets(
       e.id,
@@ -434,7 +446,7 @@ function HeldAndFree({
           label="Free tickets given"
           rows={free.slice(0, 12)}
           keyOf={(o) => o.ref}
-          empty={<p className="k-soft p-6">You haven't given any away yet.</p>}
+          empty={<p className="k-soft p-6">You haven’t given any away yet.</p>}
           columns={[
             {
               head: "Sent to",
@@ -562,23 +574,53 @@ const WAIT: Record<Waiter["state"], { tone: Tone; name: string }> = {
 function Waiting() {
   const e = useEv();
   const next = e.waiting.filter((w) => w.state === "waiting");
-  const offer = (ids: string[]) => {
-    edit(e.id, (x) => ({
-      waiting: x.waiting.map((w) =>
-        ids.includes(w.id) ? { ...w, state: "offered" as const } : w,
-      ),
-    }));
-    toast(`${many(ids.length, "offer")} sent`);
+  /** Room for them: in what they asked for, or in another ticket that's still selling. */
+  const room = (x: Ev, w: Waiter) => {
+    const fits = (t: Tier) => left(x, t) >= w.count;
+    const own = x.tiers.find((t) => t.id === w.tier);
+    return own && fits(own) && tierState(x, own) !== "ended"
+      ? own
+      : x.tiers.find(
+          (t) => t.people === 1 && tierState(x, t) === "onsale" && fits(t),
+        );
   };
+  const offer = (ids: string[]) => {
+    // The button moves on to the next people, so a second press would reach further down the list.
+    if (tooSoon()) return;
+    let sent = 0;
+    // One at a time, so an offer never promises a ticket the one before it took.
+    for (const id of ids)
+      edit(e.id, (x) => {
+        const w = x.waiting.find((o) => o.id === id);
+        const t = w && room(x, w);
+        if (!w || !t) return {};
+        sent++;
+        return {
+          waiting: x.waiting.map((o) =>
+            o.id === id
+              ? {
+                  ...o,
+                  state: "offered" as const,
+                  offer: t.id === o.tier ? undefined : t.id,
+                }
+              : o,
+          ),
+        };
+      });
+    toast(
+      sent ? `${many(sent, "offer")} sent` : "There’s nothing left to offer",
+    );
+  };
+  const ready = next.filter((w) => room(e, w)).slice(0, 3);
   return (
     <>
       <Head
         title="Waiting list"
         note="When a ticket sells out, people can leave their email. Offers go out in the order they joined."
         action={
-          next.length > 0 && (
-            <Btn small onClick={() => offer(next.slice(0, 3).map((w) => w.id))}>
-              Offer to the next {Math.min(3, next.length)}
+          ready.length > 0 && (
+            <Btn small onClick={() => offer(ready.map((w) => w.id))}>
+              Offer to the next {ready.length}
             </Btn>
           )
         }
@@ -593,6 +635,12 @@ function Waiting() {
           }}
         />
       </div>
+      {next.length > 0 && !ready.length && (
+        <Notice tone="warn" title="Nothing left to offer them">
+          Release some you’ve held back, or raise how many tickets there are.
+          Then you can offer them here.
+        </Notice>
+      )}
       <div className="k-card flush">
         <Table
           label="People waiting"
@@ -621,17 +669,25 @@ function Waiting() {
             {
               head: "Status",
               cell: (w) => (
-                <Status tone={WAIT[w.state].tone}>{WAIT[w.state].name}</Status>
+                <Status tone={WAIT[w.state].tone}>
+                  {WAIT[w.state].name}
+                  {w.offer && ` ${tierName(e, w.offer)}`}
+                </Status>
               ),
             },
             {
               head: "",
-              cell: (w) =>
-                w.state === "waiting" && (
+              cell: (w) => {
+                if (w.state !== "waiting") return null;
+                const t = room(e, w);
+                return t ? (
                   <Btn small kind="soft" onClick={() => offer([w.id])}>
-                    Offer tickets
+                    Offer {t.id === w.tier ? "tickets" : t.name}
                   </Btn>
-                ),
+                ) : (
+                  <span className="k-soft">None left</span>
+                );
+              },
               end: true,
             },
           ]}
@@ -667,9 +723,11 @@ export function Tickets() {
       title="Tickets"
       actions={
         tab === "tickets" &&
+        !isOver(e) &&
         tiers.length > 0 && <Btn onClick={add}>New ticket</Btn>
       }
     >
+      <Off e={e} />
       <Tabs
         label="Tickets"
         value={tab}

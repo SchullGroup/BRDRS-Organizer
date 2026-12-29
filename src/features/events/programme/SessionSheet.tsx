@@ -10,11 +10,12 @@ import {
   TextArea,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { showMistake } from "@/lib/showMistake";
 import { day as dayName, eventDays, newId } from "../lib";
 import { useEv } from "../parts/useEv";
 import { edit } from "../store";
 import type { Session } from "../types";
-import { clashes, hhmm, mins } from "./times";
+import { backwards, clashes, endOf, hhmm, mins, startOf } from "./times";
 
 export function SessionSheet({
   session,
@@ -35,7 +36,7 @@ export function SessionSheet({
     end:
       !s.start || !s.end
         ? "Set a start and an end"
-        : mins(s.end) <= mins(s.start)
+        : backwards(e, s)
           ? "This is before it starts"
           : undefined,
   };
@@ -43,6 +44,7 @@ export function SessionSheet({
   const days = eventDays(e);
   const save = () => {
     setTried(true);
+    showMistake();
     if (bad.title || bad.end) return;
     const next = { ...s, id: isNew ? newId() : s.id, title: s.title.trim() };
     edit(e.id, (x) => ({
@@ -105,7 +107,7 @@ export function SessionSheet({
                 start: x.target.value,
                 end:
                   x.target.value && !bad.end
-                    ? hhmm(mins(x.target.value) + mins(s.end) - mins(s.start))
+                    ? hhmm(mins(x.target.value) + endOf(e, s) - startOf(e, s))
                     : s.end,
               })
             }
@@ -130,9 +132,9 @@ export function SessionSheet({
         </Select>
         {e.people.length > 0 && (
           <div className="grid gap-3">
-            <span className="k-legend">Who's in it</span>
+            <span className="k-legend">Who’s in it</span>
             <Pills
-              label="Who's in it"
+              label="Who’s in it"
               value={s.people}
               onPick={(id) =>
                 put({

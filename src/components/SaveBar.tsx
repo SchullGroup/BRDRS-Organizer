@@ -5,14 +5,16 @@ import "./portal.css";
 export const SaveBar = ({
   show,
   form,
-  pending,
+  onSave,
+  pending = false,
   onUndo,
   children = "You have changes to save",
 }: {
   show: boolean;
-  /** The id of the form it saves. */
-  form: string;
-  pending: boolean;
+  /** The id of the form it saves, or what to do instead. */
+  form?: string;
+  onSave?: () => void;
+  pending?: boolean;
   onUndo: () => void;
   children?: string;
 }) =>
@@ -22,7 +24,12 @@ export const SaveBar = ({
       <Button type="button" variant="ghost" disabled={pending} onClick={onUndo}>
         Undo them
       </Button>
-      <Button type="submit" form={form} isLoading={pending}>
+      <Button
+        type={form ? "submit" : "button"}
+        form={form}
+        onClick={onSave}
+        isLoading={pending}
+      >
         Save changes
       </Button>
     </div>

@@ -167,7 +167,7 @@ export function Attendees() {
           empty={
             <Empty title="No one matches">
               {words
-                ? `Nothing for "${q}". Try part of a name, an email or the code on the ticket.`
+                ? `Nothing for “${q}”. Try part of a name, an email or the code on the ticket.`
                 : "Try a different ticket or filter."}
             </Empty>
           }

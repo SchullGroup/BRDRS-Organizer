@@ -20,7 +20,7 @@ function match(table, method, url) {
 
 /** Uploads: the same three steps as the real service, with nowhere for the file to go. */
 function upload(route, body, home) {
-  const id = `demo-${Date.now()}`;
+  const id = `demo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   if (route.endsWith("/initialize")) return { status: true, fileId: id, fileKey: `demo/${id}-${body.name ?? "file"}` };
   if (route.endsWith("/presigned-url")) return { status: true, parts: Array.from({ length: Number(body.parts) || 1 }, (_, i) => ({ PartNumber: i + 1, signedUrl: `${home}/part/${i + 1}?key=${encodeURIComponent(body.filePath ?? "")}` })) };
   if (route.endsWith("/finalize")) return { status: true, data: { Location: `${home}/file?key=${encodeURIComponent(body.fileKey ?? "")}` } };
