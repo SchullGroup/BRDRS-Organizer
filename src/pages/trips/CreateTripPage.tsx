@@ -14,6 +14,7 @@ const INITIAL_VALUES: TripFormValues = {
   currency: "NGN",
   budgetPerPerson: "",
   deposit: "",
+  depositBack: true,
   maxGroupSize: "",
   rsvpDeadline: "",
   approvalThreshold: "",

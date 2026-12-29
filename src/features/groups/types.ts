@@ -67,6 +67,8 @@ export interface GroupTrip {
   /** Co-organisers who haven't answered yet. */
   asked: { id?: string; name?: string; contact: string; can: Can[] }[];
   cancelled?: { on: string; why: string };
+  /** What held a place, when the organiser said it isn't returned. */
+  keeps?: number;
   /** After the trip: what was sent to everyone. */
   thanks?: { on: string; text: string };
   reviews?: { asked: string; done: string[] };

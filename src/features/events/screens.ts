@@ -83,6 +83,7 @@ export const screens: Screen[] = [
     ["New section", `${soca}/costumes?new=1`],
     ["Who owes", `${soca}/costumes?tab=owing`],
     ["Payment dates", `${soca}/costumes?tab=payments`],
+    ["Sizes and deposit rules", `${soca}/costumes?tab=rules`],
     ["No sections yet", `${soca}/costumes?show=empty`],
     ["Merch", `${summit}/merch`],
     ["Who bought what", `${summit}/merch?tab=buyers`],

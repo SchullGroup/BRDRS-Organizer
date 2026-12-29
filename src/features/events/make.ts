@@ -163,7 +163,7 @@ export function fill(e: Ev, r: Recipe): Pick<Ev, "orders" | "guests"> {
   return { orders, guests };
 }
 
-const SIZES: Size[] = ["XS", "S", "M", "L", "XL", "2XL"];
+export const SIZES: Size[] = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL"];
 /** Masqueraders in every section, leaving `spare` costumes unsold in each. Some have paid in full, some still owe. */
 export function band(
   sections: MasSection[],

@@ -118,7 +118,9 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
       p.paid,
       lost.reduce((n, l) => n + l.amount, 0),
     ),
-    fair = p.paid - gone,
+    // The deposit covers what's already gone first, so it's never taken twice.
+    held = Math.max(0, Math.min(trip.keeps ?? 0, p.paid) - gone),
+    fair = p.paid - gone - held,
     balance = wallet(trip),
     name = first(p);
   const [how, setHow] = useState<How>("fair"),
@@ -177,8 +179,21 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
                 label: `${l.title}, can’t be returned`,
                 value: less(l.amount, c),
               })),
+              ...(held
+                ? [
+                    {
+                      label: gone
+                        ? "The rest of their deposit, not returned"
+                        : "Their deposit, not returned",
+                      value: less(held, c),
+                    },
+                  ]
+                : []),
             ]}
-            total={{ label: "Not spent yet", value: money(fair, c) }}
+            total={{
+              label: held ? "What can go back" : "Not spent yet",
+              value: money(fair, c),
+            }}
           />
           <div className="mt-6">
             <PickOne<How>
@@ -188,18 +203,24 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
               items={[
                 {
                   id: "fair",
-                  title: "What hasn’t been spent",
-                  note: gone
-                    ? "Their part of what’s already gone stays in"
-                    : "All of it can be returned",
+                  title: held
+                    ? "All but the deposit"
+                    : "What hasn’t been spent",
+                  note: held
+                    ? "What you said when they joined"
+                    : gone
+                      ? "Their part of what’s already gone stays in"
+                      : "All of it can be returned",
                   end: money(fair, c),
                 },
-                ...(gone
+                ...(gone || held
                   ? [
                       {
                         id: "all" as const,
                         title: "Everything they paid",
-                        note: `The rest of you cover the ${money(gone, c)} that can’t come back`,
+                        note: gone
+                          ? `The rest of you cover the ${money(gone, c)} that can’t come back`
+                          : "You can still give the deposit back if you want to",
                         end: money(p.paid, c),
                       },
                     ]

@@ -205,6 +205,7 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
           : t.status === "locked"
             ? "locked"
             : "collecting",
+    keeps: t.depositBack === false && t.deposit ? t.deposit : undefined,
     currency: t.currency,
     img: t.coverImageUrl ?? hammock,
     people: people.map((p) =>

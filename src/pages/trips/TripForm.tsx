@@ -29,7 +29,7 @@ import {
   type TripFormOutput,
   type TripFormValues,
 } from "@/lib/schemas/trip";
-import { Lines } from "@/kit/kit";
+import { Lines, PickOne } from "@/kit/kit";
 import type { TripInput } from "@/services/trips";
 import {
   CoverUpload,
@@ -352,6 +352,32 @@ export const TripForm = ({
                 </Field>
               </div>
 
+              {Number(values.deposit) > 0 && (
+                <div className="grid gap-3">
+                  <span className="k-legend">If someone pulls out</span>
+                  <PickOne
+                    label="What happens to a deposit"
+                    value={values.depositBack ? "back" : "keep"}
+                    onPick={(x) => setValue("depositBack", x === "back")}
+                    items={[
+                      {
+                        id: "back",
+                        title: "They get their deposit back",
+                        note: "As long as it’s before the rest is due",
+                      },
+                      {
+                        id: "keep",
+                        title: "The deposit isn’t returned",
+                        note: "It stays with the trip. Good when you’ve already booked something with it.",
+                      },
+                    ]}
+                  />
+                  <p className="o-hint">
+                    It’s up to you. Everyone sees this before they pay.
+                  </p>
+                </div>
+              )}
+
               {parts && (
                 <div className="rounded-(--r) bg-(--raise) px-5 py-4">
                   <p className="font-semibold">So each person pays</p>
@@ -490,6 +516,12 @@ const InvitePreview = ({
                   {
                     label: "To hold a place",
                     value: formatMoney(deposit, currency),
+                  },
+                  {
+                    label: "If they pull out",
+                    value: values.depositBack
+                      ? "Deposit returned"
+                      : "Deposit not returned",
                   },
                 ]
               : []),

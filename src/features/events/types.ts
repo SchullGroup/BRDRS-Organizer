@@ -90,7 +90,16 @@ export interface Guest {
   movedFrom: string | null;
 }
 
-export type Size = "XS" | "S" | "M" | "L" | "XL" | "2XL";
+export type Size = "XS" | "S" | "M" | "L" | "XL" | "2XL" | "3XL" | "4XL";
+/** What each band confirms for itself: BRDRS doesn't set these. */
+export interface BandRules {
+  /** The sizes it makes. Nobody can pick another. */
+  sizes: Size[];
+  /** The last day to pick or change a size. */
+  sizesBy: string | null;
+  /** True when a deposit goes back to someone who pulls out before the balance is due. */
+  depositBack: boolean;
+}
 export interface CostumeTier {
   id: string;
   name: string;
@@ -354,6 +363,7 @@ export interface Ev {
   sections: MasSection[];
   masquerade: Masquerader[];
   balanceDue: string | null;
+  band?: BandRules;
   sessions: Session[];
   people: Person[];
   stands: Stand[];

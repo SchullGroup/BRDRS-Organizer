@@ -24,6 +24,8 @@ export interface TripFormValues {
   budgetPerPerson: string;
   /** What holds a place, out of the budget; empty to pay all at once. */
   deposit: string;
+  /** Whether it goes back to someone who pulls out before the rest is due. */
+  depositBack: boolean;
   maxGroupSize: string;
   rsvpDeadline: string;
   approvalThreshold: string;
@@ -47,6 +49,7 @@ export const tripFormValues = (trip: Trip): TripFormValues => ({
   currency: trip.currency,
   budgetPerPerson: digits(trip.budgetPerPerson || null),
   deposit: digits(trip.deposit),
+  depositBack: trip.depositBack ?? true,
   maxGroupSize: digits(trip.maxGroupSize),
   rsvpDeadline: trip.rsvpDeadline ?? "",
   approvalThreshold: digits(trip.approvalThreshold),
@@ -107,6 +110,7 @@ const tripFields = z.object({
   currency: z.enum(CURRENCIES),
   budgetPerPerson: wholeNumber("Enter how much each person pays"),
   deposit: optionalNumber,
+  depositBack: z.boolean(),
   maxGroupSize: wholeNumber("Enter how many people can come").pipe(
     z
       .number()

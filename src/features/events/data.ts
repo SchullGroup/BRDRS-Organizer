@@ -42,7 +42,7 @@ const sections: MasSection[] = [
         includes: "Smaller headpiece, no back feathers",
         price: 4600,
         deposit: 1500,
-        stock: { XS: 4, S: 12, M: 16, L: 12, XL: 6, "2XL": 4 },
+        stock: { XS: 4, S: 12, M: 16, L: 12, XL: 6, "2XL": 4, "3XL": 2 },
       },
     ],
   },
@@ -67,7 +67,7 @@ const sections: MasSection[] = [
         includes: "Crown and wristbands with your own shorts",
         price: 2900,
         deposit: 1200,
-        stock: { XS: 4, S: 14, M: 20, L: 16, XL: 10, "2XL": 6 },
+        stock: { XS: 4, S: 14, M: 20, L: 16, XL: 10, "2XL": 6, "3XL": 3 },
       },
     ],
   },
@@ -226,6 +226,11 @@ const soca = blank({
   ],
   sections,
   balanceDue: "2027-01-15",
+  band: {
+    sizes: ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
+    sizesBy: "2027-01-08",
+    depositBack: false,
+  },
   people: [
     ...socaParts.people,
     {

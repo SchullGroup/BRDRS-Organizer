@@ -8,6 +8,8 @@ import {
   Lines,
   Notice,
   Page,
+  PickOne,
+  Pills,
   SearchBox,
   Select,
   Sheet,
@@ -42,10 +44,16 @@ import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import { costume, isOver, owes, taken } from "../stats";
 import { edit } from "../store";
-import type { CostumeTier, MasSection, Masquerader, Size } from "../types";
+import { SIZES } from "../make";
+import type { BandRules, CostumeTier, MasSection, Masquerader } from "../types";
 
-const TABS = ["sections", "people", "owing", "payments"] as const;
-const SIZES: Size[] = ["XS", "S", "M", "L", "XL", "2XL"];
+const TABS = ["sections", "people", "owing", "payments", "rules"] as const;
+/** Until a band says otherwise. */
+const RULES: BandRules = {
+  sizes: ["XS", "S", "M", "L", "XL", "2XL"],
+  sizesBy: null,
+  depositBack: false,
+};
 const digits = (s: string) => s.replace(/\D/g, "");
 const made = (t: CostumeTier) =>
   SIZES.reduce((n, z) => n + (t.stock[z] ?? 0), 0);
@@ -242,7 +250,11 @@ function SectionSheet({
                 />
               </div>
               <div className="ev-sizes">
-                {SIZES.map((z) => (
+                {SIZES.filter(
+                  (z) =>
+                    (e.band ?? RULES).sizes.includes(z) ||
+                    taken(e, s.id, t.id, z),
+                ).map((z) => (
                   <Field
                     key={z}
                     label={z}
@@ -267,8 +279,8 @@ function SectionSheet({
                 </p>
               ) : (
                 <p className="k-soft text-[14px]">
-                  {num(made(t))} in all. Leave a size empty if you don’t make
-                  it.
+                  {num(made(t))} in all. Change which sizes you make under Your
+                  rules.
                 </p>
               )}
               {s.tiers.length > 1 && !taken(e, s.id, t.id) && (
@@ -682,14 +694,120 @@ function Owing() {
             />
             {!live.collected && (
               <Notice tone="warn" title="Releasing gives up the costume">
-                It goes back on sale straight away. Whether you return the
-                deposit is up to your own terms, so tell them first.
+                It goes back on sale straight away.{" "}
+                {(e.band ?? RULES).depositBack
+                  ? "Your rules say the deposit goes back to them if they pull out before the balance is due."
+                  : "Your rules say the deposit isn’t returned."}
               </Notice>
             )}
           </div>
         )}
       </Sheet>
     </>
+  );
+}
+
+/** What the band decides for itself. Everyone sees it before they pay. */
+function Rules() {
+  const e = useEv();
+  const saved = e.band ?? RULES;
+  const [r, setR] = useState(saved);
+  const last = e.start?.slice(0, 10);
+  const inUse = SIZES.filter((z) =>
+    e.masquerade.some((m) => !m.released && m.size === z),
+  );
+  const bad = {
+    sizes: !r.sizes.length ? "Pick at least one size" : undefined,
+    by: !r.sizesBy
+      ? "Choose a day"
+      : r.sizesBy !== saved.sizesBy && daysTo(r.sizesBy) < 1
+        ? "Choose a day after today"
+        : last && r.sizesBy > last
+          ? "This is after the event starts"
+          : undefined,
+  };
+  const same = JSON.stringify(r) === JSON.stringify(saved);
+  return (
+    <div className="ev-two">
+      <Card
+        title="Sizes"
+        note="Only you know what you can make, so you set this."
+      >
+        <div className="k-form gap-6!">
+          <div className="grid gap-3">
+            <span className="k-legend">Sizes you make</span>
+            <Pills
+              label="Sizes you make"
+              value={r.sizes}
+              onPick={(z) => {
+                if (inUse.includes(z) && r.sizes.includes(z))
+                  return toast(`Someone already has size ${z}`);
+                setR((x) => ({
+                  ...x,
+                  sizes: SIZES.filter((o) =>
+                    o === z ? !x.sizes.includes(z) : x.sizes.includes(o),
+                  ),
+                }));
+              }}
+              items={SIZES.map((z) => ({ id: z, name: z }))}
+            />
+            {bad.sizes && (
+              <p
+                role="alert"
+                className="text-[14px] font-semibold text-(--bad)"
+              >
+                {bad.sizes}
+              </p>
+            )}
+          </div>
+          <Field
+            label="Last day to pick or change a size"
+            type="date"
+            max={last}
+            value={r.sizesBy ?? ""}
+            onChange={(x) =>
+              setR((o) => ({ ...o, sizesBy: x.target.value || null }))
+            }
+            error={same ? undefined : bad.by}
+            hint="Leave yourself time to order fabric"
+          />
+        </div>
+      </Card>
+      <Card
+        title="If someone pulls out"
+        note="It’s up to you. People see this before they pay a deposit."
+      >
+        <PickOne
+          label="What happens to a deposit"
+          value={r.depositBack ? "back" : "keep"}
+          onPick={(x) => setR((o) => ({ ...o, depositBack: x === "back" }))}
+          items={[
+            {
+              id: "keep",
+              title: "The deposit isn’t returned",
+              note: "It covers what you’ve already spent on their costume",
+            },
+            {
+              id: "back",
+              title: "They get their deposit back",
+              note: e.balanceDue
+                ? `As long as it’s by ${shortDay(e.balanceDue)}, when the balance is due`
+                : "As long as it’s before the balance is due",
+            },
+          ]}
+        />
+      </Card>
+      <Btn
+        className="justify-self-start"
+        disabled={same || !!bad.sizes || !!bad.by}
+        onClick={() => {
+          edit(e.id, { band: r });
+          toast("Your rules are saved");
+        }}
+      >
+        Save your rules
+      </Btn>
+    </div>
   );
 }
 
@@ -849,6 +967,7 @@ export function Costumes() {
             count: e.masquerade.filter((m) => owes(e, m) > 0).length,
           },
           { id: "payments", name: "Payment dates" },
+          { id: "rules", name: "Your rules" },
         ]}
       />
       {tab === "sections" && (
@@ -861,6 +980,7 @@ export function Costumes() {
       {tab === "people" && <People />}
       {tab === "owing" && <Owing />}
       {tab === "payments" && <Payments />}
+      {tab === "rules" && <Rules />}
       {sheet}
     </Page>
   );

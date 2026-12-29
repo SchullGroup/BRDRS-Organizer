@@ -207,6 +207,8 @@ export interface Trip extends TripBasics {
   budgetPerPerson: number;
   /** What holds a place, before the group wallet is set up with it. */
   deposit: number | null;
+  /** The organiser's choice: true when it goes back to someone who pulls out before the rest is due. */
+  depositBack?: boolean;
   maxGroupSize: number | null;
   /** Places on the trip, besides its destination. */
   cities: string[];
