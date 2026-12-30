@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Plus, X } from "lucide-react";
 import { BarList, LineChart } from "@/kit/charts";
 import {
@@ -34,7 +35,6 @@ import {
 } from "../lib";
 import { Head, Meter } from "../parts/bits";
 import { useEv } from "../parts/useEv";
-import { useTab } from "../parts/useTab";
 import {
   arrivals,
   doorDay,
@@ -45,9 +45,12 @@ import {
   tierName,
 } from "../stats";
 import { edit } from "../store";
-import type { DoorHand } from "../types";
+import type { DoorHand, ScanPin } from "../types";
+import { moment, pinState } from "./pins";
+import { MakePin, PinSheet } from "./ScannerPins";
+import { SpotOptions } from "./SpotOptions";
 import {
-  gates as gatesOf,
+  EVERY_GATE,
   sessions as sessionsOf,
   spotName,
   stands as standsOf,
@@ -61,27 +64,6 @@ const STATE: Record<DoorHand["state"], { tone: Tone; name: string }> = {
   scanning: { tone: "info", name: "Scanning now" },
   removed: { tone: "plain", name: "Removed" },
 };
-
-/** Gates first, then anywhere else badges get scanned. */
-function SpotOptions() {
-  const e = useEv();
-  const rooms = sessionsOf(e);
-  const booths = standsOf(e);
-  const list = (items: Spot[]) =>
-    items.map((s) => (
-      <option key={s.id} value={s.id}>
-        {s.day ? `${s.name}, ${dayName(s.day)}` : s.name}
-      </option>
-    ));
-  if (!rooms.length && !booths.length) return list(gatesOf(e));
-  return (
-    <>
-      <optgroup label="Gates">{list(gatesOf(e))}</optgroup>
-      {rooms.length > 0 && <optgroup label="Sessions">{list(rooms)}</optgroup>}
-      {booths.length > 0 && <optgroup label="Stands">{list(booths)}</optgroup>}
-    </>
-  );
-}
 
 /** Who went to which session, and how many called at each stand. */
 function Visits({ day }: { day: string }) {
@@ -253,7 +235,22 @@ function InviteSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Door({ onInvite }: { onInvite: () => void }) {
+const hasPin = (d: DoorHand): d is DoorHand & { pin: ScanPin } => !!d.pin;
+/** What to say beside a PIN: how many are on it, or why nobody can be. */
+function PinStatus({ hand }: { hand: DoorHand & { pin: ScanPin } }) {
+  const state = pinState(hand);
+  const n = hand.pin.phones.length;
+  if (state === "over") return <Status>Ran out</Status>;
+  if (state === "early")
+    return <Status>{`Starts ${moment(hand.pin.from ?? "")}`}</Status>;
+  return n ? (
+    <Status tone="info">{`${num(n)} using it`}</Status>
+  ) : (
+    <Status>Not used yet</Status>
+  );
+}
+
+function Door({ onAdd }: { onAdd: (way: "link" | "pin") => void }) {
   const e = useEv();
   const [open, setOpen] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -265,9 +262,14 @@ function Door({ onInvite }: { onInvite: () => void }) {
       title="Door staff"
       action={
         !isOver(e) && (
-          <Btn small kind="soft" onClick={onInvite}>
-            Invite
-          </Btn>
+          <div className="dr-ways">
+            <Btn small kind="soft" onClick={() => onAdd("link")}>
+              Text a link
+            </Btn>
+            <Btn small kind="soft" onClick={() => onAdd("pin")}>
+              Make a PIN
+            </Btn>
+          </div>
         )
       }
       flush={team.length > 0}
@@ -279,15 +281,15 @@ function Door({ onInvite }: { onInvite: () => void }) {
               key={d.id}
               onClick={() => setOpen(d.id)}
               title={d.name}
-              note={
-                d.scans
-                  ? `${spotName(e, d.gate)}, ${many(d.scans, "scan")}`
-                  : spotName(e, d.gate)
-              }
+              note={`${d.gate === EVERY_GATE ? "PIN for every gate" : `${d.pin ? "PIN for " : ""}${spotName(e, d.gate)}`}${d.scans ? `, ${many(d.scans, "scan")}` : ""}`}
               end={
-                <Status tone={STATE[d.state].tone}>
-                  {STATE[d.state].name}
-                </Status>
+                hasPin(d) ? (
+                  <PinStatus hand={d} />
+                ) : (
+                  <Status tone={STATE[d.state].tone}>
+                    {STATE[d.state].name}
+                  </Status>
+                )
               }
             />
           ))}
@@ -296,11 +298,14 @@ function Door({ onInvite }: { onInvite: () => void }) {
         <p className="k-soft leading-relaxed">
           {isOver(e)
             ? "Nobody was invited to scan at this one."
-            : "Nobody yet. You can scan on your own phone, or invite people and give each one a gate."}
+            : "Nobody yet. You can scan on your own phone, text someone a link, or make a PIN to read out at the gate."}
         </p>
       )}
+      {hand && hasPin(hand) && (
+        <PinSheet hand={hand} onClose={() => setOpen(null)} />
+      )}
       <Sheet
-        open={!!hand}
+        open={!!hand && !hand.pin}
         onClose={() => {
           setOpen(null);
           setAsking(false);
@@ -441,7 +446,11 @@ function Gates() {
 export function CheckIn() {
   const e = useEv();
   useTitle(`Check-in, ${e.name}`);
-  const { adding, add, close } = useTab(["door"] as const);
+  const [params, setParams] = useSearchParams();
+  const adding = params.get("new");
+  const add = (way: "link" | "pin") =>
+    setParams({ new: way === "pin" ? "pin" : "1" }, { replace: true });
+  const close = () => setParams({}, { replace: true });
   const days = eventDays(e);
   const [day, setDay] = useState(() =>
     isOver(e) && days.length ? days[0] : doorDay(e),
@@ -522,7 +531,7 @@ export function CheckIn() {
                   series={[{ name: "People", values: flow.values }]}
                 />
               </Card>
-              <Door onInvite={add} />
+              <Door onAdd={add} />
             </div>
             <div className="ev-gap">
               {gates.length > 1 && (
@@ -556,7 +565,7 @@ export function CheckIn() {
             <p>
               <b>{num(due)}</b>
               <span>
-                {due ? "people on the list" : "Nobody on the list yet"}
+                {due ? "people with a ticket" : "Nobody has a ticket yet"}
               </span>
             </p>
             <p className="small">
@@ -572,14 +581,17 @@ export function CheckIn() {
             </p>
           </div>
           <div className="ev-two">
-            <Door onInvite={add} />
+            <Door onAdd={add} />
             <Gates />
           </div>
           <Head title="How the door works" />
           <ol className="ev-how">
             <li>
               <b>Invite</b>
-              <span>Each person gets a link by text. No app to install.</span>
+              <span>
+                Text someone a link, or give them a PIN to type in. No app to
+                install.
+              </span>
             </li>
             <li>
               <b>Practise</b>
@@ -611,7 +623,11 @@ export function CheckIn() {
         />
       </div>
       {started && !isOver(e) && e.gates.length > 1 && <Gates />}
-      {adding && <InviteSheet onClose={close} />}
+      {adding === "pin" ? (
+        <MakePin onClose={close} />
+      ) : (
+        adding !== null && <InviteSheet onClose={close} />
+      )}
     </Page>
   );
 }

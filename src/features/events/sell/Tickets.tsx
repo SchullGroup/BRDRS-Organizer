@@ -433,8 +433,8 @@ function HeldAndFree({
         />
       </div>
       <Head
-        title="Free tickets"
-        note="They count towards capacity and scan like any other."
+        title="Guest list"
+        note="Free tickets you’ve given out. They count towards capacity and scan like any other."
         action={
           <Btn small onClick={add}>
             Give a free ticket
@@ -443,10 +443,10 @@ function HeldAndFree({
       />
       <div className="k-card flush">
         <Table
-          label="Free tickets given"
+          label="Guest list"
           rows={free.slice(0, 12)}
           keyOf={(o) => o.ref}
-          empty={<p className="k-soft p-6">You haven’t given any away yet.</p>}
+          empty={<p className="k-soft p-6">Nobody’s on it yet.</p>}
           columns={[
             {
               head: "Sent to",
@@ -735,7 +735,7 @@ export function Tickets() {
         items={[
           { id: "tickets", name: "Tickets", count: tiers.length },
           { id: "codes", name: "Promo codes", count: e.promos.length },
-          { id: "free", name: "Held and free" },
+          { id: "free", name: "Held and guest list" },
           {
             id: "waiting",
             name: "Waiting list",

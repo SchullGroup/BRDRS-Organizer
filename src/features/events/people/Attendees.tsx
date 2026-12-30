@@ -24,7 +24,7 @@ const WHO = [
   { id: "all", name: "Everyone" },
   { id: "unnamed", name: "No name yet" },
   { id: "in", name: "Came in" },
-  { id: "free", name: "Free tickets" },
+  { id: "free", name: "Guest list" },
   { id: "refunded", name: "Refunded" },
 ] as const;
 type Who = (typeof WHO)[number]["id"];
@@ -70,11 +70,20 @@ export function Attendees() {
   const last = (g: Guest) => Object.entries(g.in).at(-1);
   const save = () => {
     downloadCsv(`${e.id}-attendees.csv`, [
-      ["Name", "Email", "Ticket", "Code", "Order", "Checked in"],
+      [
+        "Name",
+        "Email",
+        "Ticket type",
+        "Guest list",
+        "Code",
+        "Order",
+        "Checked in",
+      ],
       ...rows.map((g) => [
         g.name ?? "",
         g.email,
         tierName(e, g.tier),
+        g.free ? "Yes" : "",
         g.code,
         g.order,
         last(g)?.[0] ?? "",
@@ -114,7 +123,11 @@ export function Attendees() {
   return (
     <Page
       title="Attendees"
-      intro={`${many(guests.filter(fits.all).length, "person", "people")} with a ticket`}
+      intro={
+        who === "free"
+          ? `${many(guests.filter(fits.free).length, "person", "people")} on the guest list. They have free tickets.`
+          : `${many(guests.filter(fits.all).length, "person", "people")} with a ticket`
+      }
       actions={
         <>
           <Btn kind="soft" onClick={save} disabled={!rows.length}>
@@ -134,17 +147,19 @@ export function Attendees() {
           {e.tiers.length > 1 && (
             <div className="ev-inline">
               <Select
-                label="Ticket"
+                label="Ticket type"
                 value={tier}
                 onChange={(x) => {
                   setTier(x.target.value);
                   setShown(STEP);
                 }}
               >
-                <option value="all">Every ticket</option>
+                <option value="all">Any ticket type</option>
                 {e.tiers.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.name}
+                    {t.people > 1
+                      ? `${t.name} (one ticket for ${t.people})`
+                      : t.name}
                   </option>
                 ))}
               </Select>
@@ -168,7 +183,7 @@ export function Attendees() {
             <Empty title="No one matches">
               {words
                 ? `Nothing for “${q}”. Try part of a name, an email or the code on the ticket.`
-                : "Try a different ticket or filter."}
+                : "Try a different ticket type or filter."}
             </Empty>
           }
           columns={[
@@ -183,7 +198,15 @@ export function Attendees() {
                 </>
               ),
             },
-            { head: "Ticket", cell: (g) => tierName(e, g.tier) },
+            {
+              head: "Ticket type",
+              cell: (g) => (
+                <span>
+                  {tierName(e, g.tier)}
+                  {g.free && <small>Guest list</small>}
+                </span>
+              ),
+            },
             {
               head: "Code",
               cell: (g) => <span className="tabular-nums">{g.code}</span>,

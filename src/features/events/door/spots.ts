@@ -1,5 +1,5 @@
 import { clock } from "../lib";
-import type { Ev, Guest } from "../types";
+import type { DoorHand, Ev, Guest } from "../types";
 
 /** Somewhere badges get scanned: a gate, a session's door or a vendor's stand. */
 export interface Spot {
@@ -37,8 +37,18 @@ export const stands = (e: Ev): Spot[] =>
 
 export const findSpot = (e: Ev, id: string | null) =>
   [...gates(e), ...sessions(e), ...stands(e)].find((s) => s.id === id);
+/** A PIN can be for all of the gates. */
+export const EVERY_GATE = "gate:*";
 /** What to call the place a member of door staff is on. */
-export const spotName = (e: Ev, id: string) => findSpot(e, id)?.name ?? id;
+export const spotName = (e: Ev, id: string) =>
+  id === EVERY_GATE ? "Every gate" : (findSpot(e, id)?.name ?? id);
+/** Where someone may scan. A link lets them move around on the night. A PIN keeps to the place it was made for. */
+export const allowed = (e: Ev, hand?: DoorHand): Spot[] =>
+  !hand?.pin
+    ? [...gates(e), ...sessions(e), ...stands(e)]
+    : hand.gate === EVERY_GATE
+      ? gates(e)
+      : [findSpot(e, hand.gate)].filter((s) => !!s);
 
 /** When someone was scanned here, if they have been. */
 export const stamp = (

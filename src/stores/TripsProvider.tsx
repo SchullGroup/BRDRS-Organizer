@@ -8,7 +8,7 @@ import {
 } from "react";
 import { toast } from "@/kit/toast";
 import { goingMembers } from "@/lib/schemas/itinerary";
-import { depositSchedule } from "@/lib/schemas/trip";
+import { depositOf, depositSchedule, withDeposit } from "@/lib/schemas/trip";
 import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
 import { chatService } from "@/services/chat";
@@ -358,11 +358,15 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
   }, [reloadTrips]);
 
   /**
-   * Turns on the group wallet for a trip that has just gone live with a
-   * deposit, so the payment dates people were promised are already there.
+   * Turns on the group wallet for a live trip with a deposit, so the payment
+   * dates people were promised are already there.
    */
   const startWallet = useCallback(
-    async (tripId: string, input: TripInput) => {
+    async (
+      tripId: string,
+      input: TripInput,
+      failed = "The trip is live, but the deposit wasn’t saved. Set it in the group wallet.",
+    ) => {
       const schedule = depositSchedule(input);
       if (!schedule || !input.budgetPerPerson) return;
       try {
@@ -378,9 +382,7 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
         });
       } catch {
         // The trip itself is saved, and the wallet page asks for this again.
-        toast(
-          "The trip is live, but the deposit wasn’t saved. Set it in the group wallet.",
-        );
+        toast(failed);
       }
     },
     [userId],
@@ -455,8 +457,26 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       createTrip,
 
       saveTrip: async (trip, input, publish = false) => {
+        const now = depositOf(trip),
+          next = input.deposit
+            ? { amount: input.deposit, due: input.depositDue ?? null }
+            : null;
+        const moved =
+          now?.amount !== next?.amount || (now?.due ?? null) !== next?.due;
+        // The wallet first: if it says no, the trip still agrees with it.
+        if (trip.wallet && moved && (now || next)) {
+          await moneyService.saveSchedule(trip.id, withDeposit(trip, next));
+        }
         await tripsService.update(trip, input, publish);
-        if (publish && !trip.wallet) await startWallet(trip.id, input);
+        if (!trip.wallet && (publish || (moved && trip.status !== "draft"))) {
+          await startWallet(
+            trip.id,
+            input,
+            publish
+              ? undefined
+              : "Your changes are saved, but people can’t pay the deposit yet. Set up the group wallet to finish.",
+          );
+        }
         refreshList();
         await refresh(trip.id);
       },
@@ -774,6 +794,14 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
       saveWallet: async (trip, input) => {
         const wallet = await moneyService.saveWallet(trip.id, input);
         updateTrip(trip.id, (t) => ({ ...t, ...wallet }));
+        // The invitation quotes the deposit, so it follows the first payment.
+        await tripsService
+          .setDeposit(trip.id, depositOf({ ...trip, ...wallet }))
+          .catch(() =>
+            toast(
+              "The wallet is saved, but the invitation still shows the old deposit. Save it once more.",
+            ),
+          );
         refreshList();
         // Shares and the standard share changed with it.
         await refresh(trip.id);

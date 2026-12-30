@@ -1,5 +1,6 @@
 /** One event and everything its organiser runs. TODO(backend): agree these shapes with the API. */
 import type { Currency } from "@/types/trip";
+import type { Marketing } from "./marketing/types";
 
 export type { Currency };
 export type EventStatus =
@@ -75,6 +76,10 @@ export interface Order {
   state: OrderState;
   /** Set when the buyer has asked for their money back. */
   asked: string | null;
+  /** The tracking link or seller they came through. None means they came straight to the page. */
+  via?: string;
+  /** What that seller earns from this order, fixed when it was placed. */
+  cut?: number;
 }
 
 export interface Guest {
@@ -168,6 +173,17 @@ export interface Stand {
 
 /** The same kinds the public map uses. */
 export type PlaceKind = "stage" | "food" | "stand" | "help" | "toilet" | "way";
+/** A picture of the site. x and y are its top left on the plan, 100 wide and 120 deep. */
+export interface SitePlan {
+  src: string;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** How far it's faded back, 0 to 90. */
+  fade: number;
+}
 export interface MapPlace {
   id: string;
   kind: PlaceKind;
@@ -240,7 +256,13 @@ export interface Networking {
   meetings: number;
 }
 
+/** Who carries a badge on their phone, and from when. Whether there is one is the event page's own Badge page. */
+export interface PhoneBadge {
+  who: ("guests" | "people" | "team")[];
+  from: "ticket" | "eve" | "day";
+}
 export interface BadgeDesign {
+  phone?: PhoneBadge;
   size: "a6" | "credit" | "wrist";
   accent: boolean;
   photo: boolean;
@@ -278,6 +300,17 @@ export interface Mate {
   role: Role;
   state: "active" | "invited";
 }
+/** A number that opens the scanner for whoever the organiser reads it to. */
+export interface ScanPin {
+  /** TODO(backend): keep only a hash. The organiser sees the number once, when it's made. */
+  code: string;
+  /** When it works, local to the venue. No start means straight away. */
+  from: string | null;
+  until: string;
+  /** Everyone who has typed it in. */
+  phones: { id: string; name: string; scans: number; last: string | null }[];
+}
+/** A way onto the door: someone who was texted a link, or a PIN that several people can share. */
 export interface DoorHand {
   id: string;
   name: string;
@@ -285,6 +318,7 @@ export interface DoorHand {
   gate: string;
   state: "invited" | "ready" | "scanning" | "removed";
   scans: number;
+  pin?: ScanPin;
 }
 
 export interface Payout {
@@ -368,7 +402,14 @@ export interface Ev {
   people: Person[];
   stands: Stand[];
   places: MapPlace[];
-  plan: { ground: string; lines: string };
+  plan: {
+    ground: string;
+    lines: string;
+    /** The organiser's own site plan, drawn instead of the ground and lines. */
+    own?: SitePlan;
+    /** The view visitors get before they touch the switch. */
+    first?: "2d" | "3d";
+  };
   merch: MerchItem[];
   news: News[];
   networking: Networking;
@@ -376,6 +417,8 @@ export interface Ev {
   survey: Survey;
   team: Mate[];
   door: DoorHand[];
+  /** Tracking links, people who sell for them, and ad IDs. */
+  marketing?: Marketing;
   payouts: Payout[];
   tell: {
     sale: boolean;

@@ -1,13 +1,30 @@
 /** Fields shared by the create-trip form and a trip's settings. */
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ImagePlus, X } from "lucide-react";
+import { AffixInput } from "@/components/form/AffixInput";
 import { Field, inputClass } from "@/components/form/Field";
 import { Select } from "@/components/form/Select";
 import { textLinkClass } from "@/components/ui/link-styles";
-import { COVER_TYPES } from "@/lib/schemas/trip";
-import { CURRENCY_NAMES, CURRENCY_SYMBOLS } from "@/components/format";
+import {
+  COVER_TYPES,
+  depositOf,
+  type TripFormValues,
+} from "@/lib/schemas/trip";
+import { requiredMembers, scaleToShare } from "@/lib/trip-stats";
+import {
+  cleanAmount,
+  CURRENCY_NAMES,
+  CURRENCY_SYMBOLS,
+  daysUntil,
+  formatMoney,
+  formatWeekdayDate,
+  groupAmount,
+  startOfToday,
+  toISODate,
+} from "@/components/format";
+import { PickOne } from "@/kit/kit";
 import { cn } from "@/lib/utils";
-import { CURRENCIES, type Currency } from "@/types/trip";
+import { CURRENCIES, type Currency, type Trip } from "@/types/trip";
 
 /** Anywhere at all: groups go to places we don't list. */
 export const DestinationField = ({
@@ -72,6 +89,152 @@ export const CurrencyField = ({
     )}
   </Field>
 );
+
+const people = (n: number) => (n === 1 ? "1 person" : `${n} people`);
+
+/** What a new deposit means for people who've already paid towards the trip. */
+function depositHints(trip: Trip | undefined, amount: number, due: string) {
+  const was = trip && depositOf(trip);
+  if (!trip || !was) return {};
+  const payers = requiredMembers(trip),
+    has = (sum: number) => (m: (typeof payers)[number]) =>
+      m.paid > 0 && m.paid >= scaleToShare(trip, m, sum),
+    paid = payers.filter(has(was.amount)).length,
+    short = paid - payers.filter(has(amount)).length,
+    owing = payers.length - paid,
+    money = formatMoney(amount - was.amount, trip.currency);
+  const changed = amount !== was.amount || due !== (was.due ?? "");
+  return {
+    amount:
+      paid && !amount
+        ? `${people(paid)} already paid it. It still counts towards their share.`
+        : short > 0
+          ? `${people(short)} already paid ${formatMoney(was.amount, trip.currency)}. They’ll owe another ${trip.wallet?.mode === "custom" ? "bit, in line with their share" : money}.`
+          : paid && amount < was.amount
+            ? "What people have already paid still counts."
+            : undefined,
+    due:
+      !changed && was.due && daysUntil(was.due) < 0
+        ? owing
+          ? `That’s passed, and ${people(owing)} still ${owing === 1 ? "owes" : "owe"} it.`
+          : "That’s passed, and everyone has paid it."
+        : undefined,
+  };
+}
+
+/** What people pay to join, by when, and what happens to it if they pull out. */
+export const DepositFields = ({
+  values,
+  errors,
+  setValue,
+  disabled,
+  trip,
+}: {
+  values: TripFormValues;
+  errors: Partial<Record<keyof TripFormValues, string>>;
+  setValue: <K extends keyof TripFormValues>(
+    key: K,
+    value: TripFormValues[K],
+  ) => void;
+  disabled?: boolean;
+  /** The live trip being changed; left out while it's being made. */
+  trip?: Trip;
+}) => {
+  const amount = Number(values.deposit) || 0,
+    each = Number(values.budgetPerPerson) || 0,
+    hints = depositHints(trip, amount, values.depositDue),
+    going = trip?.members.some((m) => !m.isYou && m.rsvp === "going");
+  return (
+    <div className="@container grid gap-6">
+      <div className="grid gap-x-4 gap-y-6 @lg:grid-cols-2">
+        <Field
+          label="Deposit amount to join the group"
+          hint={
+            hints.amount ??
+            (amount && each
+              ? `Part of the ${formatMoney(each, values.currency)}, not on top`
+              : "Leave it empty if you don’t want one")
+          }
+          error={errors.deposit}
+        >
+          {(control) => (
+            <AffixInput
+              {...control}
+              data-field="deposit"
+              prefix={CURRENCY_SYMBOLS[values.currency]}
+              inputMode="decimal"
+              disabled={disabled}
+              value={groupAmount(values.deposit)}
+              onChange={(v) => {
+                const next = cleanAmount(v);
+                setValue("deposit", next);
+                // Most people want it with the answer, so that's where the date starts.
+                if (Number(next) && !values.depositDue && values.rsvpDeadline)
+                  setValue("depositDue", values.rsvpDeadline);
+              }}
+            />
+          )}
+        </Field>
+        <Field
+          label="Deposit deadline"
+          hint={
+            amount
+              ? (hints.due ??
+                `The last day to pay it${values.depositDue && !errors.depositDue ? `, ${formatWeekdayDate(values.depositDue)}` : ""}`)
+              : "Once there’s a deposit"
+          }
+          error={amount ? errors.depositDue : undefined}
+        >
+          {(control) => (
+            <input
+              {...control}
+              data-field="depositDue"
+              type="date"
+              min={toISODate(startOfToday())}
+              max={values.startDate || undefined}
+              disabled={disabled || !amount}
+              value={amount ? values.depositDue : ""}
+              onChange={(e) => setValue("depositDue", e.target.value)}
+              className={inputClass}
+            />
+          )}
+        </Field>
+      </div>
+
+      {amount > 0 && (
+        <div className="grid gap-3">
+          <span className="k-legend">If someone pulls out</span>
+          <PickOne
+            label="What happens to a deposit"
+            value={values.depositBack ? "back" : "keep"}
+            onPick={(x) => {
+              if (!disabled) setValue("depositBack", x === "back");
+            }}
+            items={[
+              {
+                id: "back",
+                title: "They get their deposit back",
+                note: "As long as it’s before the rest is due",
+                off: disabled,
+              },
+              {
+                id: "keep",
+                title: "The deposit isn’t returned",
+                note: "It stays with the trip. Good when you’ve already booked something with it.",
+                off: disabled,
+              },
+            ]}
+          />
+          <p className="o-hint">
+            {going
+              ? "People who’ve already said yes keep what they agreed to, unless the new one is kinder."
+              : "It’s up to you. Everyone sees this before they pay."}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
 
 /** What people can pay in. The trip's own currency always counts. */
 export const PayInField = ({

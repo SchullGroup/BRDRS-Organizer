@@ -2,6 +2,7 @@
    TODO(backend): replace the whole file with the events API. Names, prices, people and counts are placeholders. */
 import { blank, makePage, plainBadge, plainSurvey } from "./blank";
 import { band, fill } from "./make";
+import { spread } from "./marketing/sample";
 import { PHOTOS } from "./media";
 import * as summitParts from "./samples/harmattan";
 import * as socaParts from "./samples/soca";
@@ -330,6 +331,20 @@ const soca = blank({
       gate: "Cooler lane",
       state: "invited",
       scans: 0,
+    },
+    {
+      id: "d3",
+      name: "Cooler lane team",
+      phone: "",
+      gate: "Cooler lane",
+      state: "ready",
+      scans: 0,
+      pin: {
+        code: "731604",
+        from: null,
+        until: "2027-02-06T09:00",
+        phones: [],
+      },
     },
   ],
 });
@@ -787,6 +802,23 @@ const market = blank({
       state: "scanning",
       scans: 118,
     },
+    {
+      id: "d4",
+      name: "Street gate helpers",
+      phone: "",
+      gate: "Street gate",
+      state: "scanning",
+      scans: 0,
+      pin: {
+        code: "482915",
+        from: "2026-12-28T16:00",
+        until: "2026-12-28T23:30",
+        phones: [
+          { id: "a1", name: "Bisi", scans: 0, last: null },
+          { id: "a2", name: "Kunle", scans: 0, last: null },
+        ],
+      },
+    },
   ],
 });
 market.page.saved = {
@@ -1057,9 +1089,171 @@ for (const e of [soca, summit])
     p.used ||= e.orders.filter((o) => o.promo === p.code).length;
 for (const h of market.door) h.scans = 0;
 market.guests.forEach((g, i) => {
-  const gate = Object.values(g.in)[0]?.gate;
-  if (gate)
-    (gate === "Yard gate" ? market.door[2] : market.door[i % 2]).scans++;
+  const came = Object.values(g.in)[0];
+  if (!came) return;
+  // Two people share the PIN on the street gate, so four phones split it.
+  const n = i % 4;
+  const hand = came.gate === "Yard gate" ? 2 : n < 2 ? n : 3;
+  market.door[hand].scans++;
+  const phone = market.door[hand].pin?.phones[n - 2];
+  if (!phone) return;
+  phone.scans++;
+  if (came.at > (phone.last ?? "")) phone.last = came.at;
+});
+
+// Which orders came through a tracking link, or someone selling for them.
+soca.marketing = spread(soca, {
+  seed: 19,
+  links: [
+    {
+      name: "Instagram bio",
+      where: "Instagram",
+      code: "instagram-bio",
+      pull: 13,
+      rate: 0.052,
+    },
+    {
+      name: "Band WhatsApp groups",
+      where: "WhatsApp",
+      code: "band-whatsapp",
+      pull: 9,
+      rate: 0.14,
+    },
+    {
+      name: "Flyer at the launch",
+      where: "Poster or flyer",
+      code: "launch-flyer",
+      pull: 4,
+      rate: 0.081,
+    },
+    {
+      name: "Breakfast show",
+      where: "Radio",
+      code: "breakfast-show",
+      pull: 3,
+      rate: 0.027,
+      off: true,
+    },
+  ],
+  sellers: [
+    {
+      name: "Jerome Charles",
+      kind: "promoter",
+      code: "jerome",
+      pay: { per: "ticket", amount: 25 },
+      pull: 9,
+      rate: 0.11,
+      settled: ["2026-12-12"],
+    },
+    {
+      name: "Renee Pierre",
+      kind: "host",
+      code: "renee",
+      pay: { per: "none", amount: 0 },
+      pull: 5,
+      rate: 0.093,
+    },
+    {
+      name: "Otis Bailey",
+      kind: "promoter",
+      code: "otis",
+      pay: { per: "share", amount: 5 },
+      pull: 3,
+      rate: 0.064,
+      state: "paused",
+    },
+    {
+      name: "Carla Joseph",
+      kind: "promoter",
+      code: "carla",
+      pay: { per: "ticket", amount: 25 },
+      state: "invited",
+    },
+  ],
+  ads: { meta: "123456789012345" },
+});
+summit.marketing = spread(summit, {
+  seed: 23,
+  links: [
+    {
+      name: "Speakers’ posts",
+      where: "LinkedIn",
+      code: "speakers",
+      pull: 17,
+      rate: 0.046,
+    },
+    {
+      name: "Monthly newsletter",
+      where: "Email",
+      code: "newsletter",
+      pull: 12,
+      rate: 0.12,
+    },
+  ],
+  sellers: [
+    {
+      name: "Yinka Osei",
+      kind: "promoter",
+      code: "yinka",
+      pay: { per: "ticket", amount: 4000 },
+      pull: 6,
+      rate: 0.087,
+      settled: ["2026-11-30"],
+    },
+  ],
+});
+market.marketing = spread(market, {
+  seed: 29,
+  links: [
+    {
+      name: "Instagram stories",
+      where: "Instagram",
+      code: "stories",
+      pull: 21,
+      rate: 0.074,
+    },
+    {
+      name: "WhatsApp broadcast",
+      where: "WhatsApp",
+      code: "broadcast",
+      pull: 16,
+      rate: 0.17,
+    },
+  ],
+  sellers: [
+    {
+      name: "Temi Nwosu",
+      kind: "host",
+      code: "temi",
+      pay: { per: "ticket", amount: 500 },
+      pull: 8,
+      rate: 0.1,
+    },
+  ],
+});
+blockParty.marketing = spread(blockParty, {
+  seed: 31,
+  links: [
+    {
+      name: "Instagram bio",
+      where: "Instagram",
+      code: "instagram-bio",
+      pull: 18,
+      rate: 0.058,
+      off: true,
+    },
+  ],
+  sellers: [
+    {
+      name: "Adwoa Danso",
+      kind: "promoter",
+      code: "adwoa",
+      pay: { per: "ticket", amount: 10 },
+      pull: 12,
+      rate: 0.13,
+      settled: ["2026-09-30", "2026-10-28"],
+    },
+  ],
 });
 
 // Shirts sold, split across the sizes they come in.

@@ -32,6 +32,7 @@ import { toast } from "@/kit/toast";
 import {
   CoverUpload,
   CurrencyField,
+  DepositFields,
   DestinationField,
   PayInField,
 } from "@/pages/trips/TripFields";
@@ -112,7 +113,7 @@ const SettingsForm = ({
   const disabled = !!locked || pending;
 
   const submit = async () => {
-    const data = validate(tripSettingsSchema(base, trip.members.length));
+    const data = validate(tripSettingsSchema(base, trip));
     if (!data) return;
     const { coverImage, ...rest } = data;
     const done = await run(
@@ -426,42 +427,35 @@ const MoneyCard = ({
             setValue("currency", next);
           }}
         />
-        <div className="grid gap-x-4 gap-y-6 sm:grid-cols-2">
-          <Field
-            label="Each person pays"
-            hint={budgetHint}
-            error={errors.budgetPerPerson}
-          >
-            {(control) => (
-              <AffixInput
-                {...control}
-                data-field="budgetPerPerson"
-                prefix={symbol}
-                inputMode="numeric"
-                disabled={!!trip.wallet || moneyLocked}
-                value={groupDigits(values.budgetPerPerson)}
-                onChange={(v) => setValue("budgetPerPerson", onlyDigits(v))}
-              />
-            )}
-          </Field>
-          <Field
-            label="Check with me over"
-            hint="Co-organisers need your yes for a booking that costs more. Leave it empty for no limit."
-            error={errors.approvalThreshold}
-          >
-            {(control) => (
-              <AffixInput
-                {...control}
-                data-field="approvalThreshold"
-                prefix={symbol}
-                inputMode="numeric"
-                disabled={moneyLocked}
-                value={groupDigits(values.approvalThreshold)}
-                onChange={(v) => setValue("approvalThreshold", onlyDigits(v))}
-              />
-            )}
-          </Field>
-        </div>
+        <Field
+          label="Each person pays"
+          hint={budgetHint}
+          error={errors.budgetPerPerson}
+        >
+          {(control) => (
+            <AffixInput
+              {...control}
+              data-field="budgetPerPerson"
+              prefix={symbol}
+              inputMode="numeric"
+              disabled={!!trip.wallet || moneyLocked}
+              value={groupDigits(values.budgetPerPerson)}
+              onChange={(v) => setValue("budgetPerPerson", onlyDigits(v))}
+            />
+          )}
+        </Field>
+        <DepositFields
+          values={values}
+          errors={errors}
+          setValue={setValue}
+          disabled={moneyLocked || !!lockedReason(trip)}
+          trip={trip}
+        />
+        {!trip.wallet && !!Number(values.deposit) && (
+          <Notice title="Saving this turns on the group wallet">
+            It’s where people pay the deposit, and the rest after it.
+          </Notice>
+        )}
 
         <PayInField
           own={values.currency}
@@ -482,6 +476,23 @@ const MoneyCard = ({
           checked={values.coOrganizersEditMoney}
           onChange={(v) => setValue("coOrganizersEditMoney", v)}
         />
+        <Field
+          label="Ask me before co-organisers book anything over"
+          hint="They can book anything cheaper on their own. Leave it empty for no limit."
+          error={errors.approvalThreshold}
+        >
+          {(control) => (
+            <AffixInput
+              {...control}
+              data-field="approvalThreshold"
+              prefix={symbol}
+              inputMode="numeric"
+              disabled={moneyLocked}
+              value={groupDigits(values.approvalThreshold)}
+              onChange={(v) => setValue("approvalThreshold", onlyDigits(v))}
+            />
+          )}
+        </Field>
       </div>
     </SectionCard>
   );

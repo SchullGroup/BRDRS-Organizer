@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { Navigate, useSearchParams } from "react-router-dom";
 import {
   CameraOff,
   Check,
@@ -20,11 +20,13 @@ import { eventPath } from "@/config/navigation";
 import { useAuth } from "@/stores/auth-context";
 import { day as dayName, many, num, useShow, useTitle } from "../lib";
 import { QR } from "../parts/bits";
+import { borrow } from "../parts/lend";
 import { useEv } from "../parts/useEv";
 import { doorDay, expected, guestName, tierName } from "../stats";
 import type { Guest } from "../types";
 import { crew, type Verdict } from "./scan";
-import { findSpot, gates, sessions, stands } from "./spots";
+import { pinState } from "./pins";
+import { allowed, gates } from "./spots";
 import { useDoor, type Link } from "./useDoor";
 import "./door.css";
 
@@ -81,12 +83,22 @@ export function Scanner() {
   const { user } = useAuth();
   // Door staff have no account, so closing takes them back to their own link, never to a sign-in page.
   const mine = params.get("for");
+  const phone = params.get("as") ?? undefined;
+  const hand = e.door.find((x) => x.id === mine);
   const home =
     user && !mine
       ? eventPath(e.id, "check-in")
-      : eventPath(e.id, mine ? `door?for=${mine}` : "door");
+      : eventPath(
+          e.id,
+          hand?.pin
+            ? `pin${phone ? `?as=${phone}` : ""}`
+            : mine
+              ? `door?for=${mine}`
+              : "door",
+        );
+  const open = allowed(e, hand);
   const [at, setAt] = useState(params.get("gate") ?? "");
-  const spot = findSpot(e, at) ?? gates(e)[0];
+  const spot = open.find((x) => x.id === at) ?? open[0] ?? gates(e)[0];
   const [picking, setPicking] = useState(show === "gate");
   const [mode, setMode] = useState<"camera" | "type" | "find">(
     show === "type" ? "type" : show === "search" ? "find" : "camera",
@@ -96,8 +108,12 @@ export function Scanner() {
   const [held, setHeld] = useState<Verdict>("valid");
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState(params.get("q") ?? "");
-  const d = useDoor(e, spot, show);
+  const d = useDoor(e, spot, show, hand && { hand: hand.id, phone });
   const { result, clear } = d;
+  const known = !!hand;
+  useLayoutEffect(() => {
+    if (mine && !known) borrow(e.id);
+  }, [mine, known, e.id]);
 
   // A good scan clears itself, so the next person can step up. Anything else waits for a tap.
   useEffect(() => {
@@ -124,12 +140,14 @@ export function Scanner() {
   };
   const words = q.toLowerCase().trim();
   const isIn = (g: Guest) => !!d.was(g);
-  const rooms = sessions(e, spot.day ?? doorDay(e));
-  const booths = stands(e);
+  const today = spot.day ?? doorDay(e);
   const places = [
-    { name: "Gates", items: gates(e) },
-    { name: "Sessions", items: rooms },
-    { name: "Stands", items: booths },
+    { name: "Gates", items: open.filter((x) => x.kind === "gate") },
+    {
+      name: "Sessions",
+      items: open.filter((x) => x.kind === "session" && x.day === today),
+    },
+    { name: "Stands", items: open.filter((x) => x.kind === "stand") },
   ].filter((x) => x.items.length);
   const found =
     words.length > 1
@@ -144,6 +162,37 @@ export function Scanner() {
           .slice(0, 8)
       : [];
 
+  // A PIN has to be typed on this phone first. TODO(backend): the server refuses a phone it didn't let in.
+  if (
+    hand?.pin &&
+    pinState(hand) === "on" &&
+    !hand.pin.phones.some((x) => x.id === phone)
+  )
+    return <Navigate to={eventPath(e.id, "pin")} replace />;
+  // Turned off, run out or taken off the door while this phone was scanning.
+  if (mine && (!hand || pinState(hand) !== "on" || !open.length))
+    return (
+      <main className="dr">
+        <div className="dr-note">
+          <Mascot mood="waiting" size={170} />
+          <h1>
+            {hand?.pin
+              ? "This PIN has stopped working"
+              : "You’re not on this door any more"}
+          </h1>
+          <p>
+            Everyone you let in stays checked in. Ask {e.host} if you still need
+            to scan.
+          </p>
+          {hand?.pin && (
+            <KitLink className="dr-big" to={eventPath(e.id, "pin")}>
+              Type another PIN
+            </KitLink>
+          )}
+        </div>
+      </main>
+    );
+
   if (!e.guests.length)
     return (
       <main className="dr">
@@ -155,7 +204,11 @@ export function Scanner() {
             the list ready.
           </p>
           <KitLink className="dr-big" to={home}>
-            {user && !mine ? "Back to check-in" : "Back to your invite"}
+            {user && !mine
+              ? "Back to check-in"
+              : hand?.pin
+                ? "Back"
+                : "Back to your invite"}
           </KitLink>
         </div>
       </main>
@@ -238,7 +291,12 @@ export function Scanner() {
           <span className="sr-only">Close the scanner</span>
           <X aria-hidden />
         </KitLink>
-        <button type="button" className="gate" onClick={() => setPicking(true)}>
+        <button
+          type="button"
+          className="gate"
+          onClick={() => setPicking(true)}
+          disabled={open.length < 2}
+        >
           <b>{spot.name}</b>
           <small>
             {dayName(d.day)}, {e.name}

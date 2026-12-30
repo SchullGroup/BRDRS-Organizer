@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { CURRENCIES, type Currency, type Trip } from "@/types/trip";
+import { formatShortDate } from "@/components/format";
 import {
   formatMoney,
+  parseAmount,
   parseISODate,
+  sameAmount,
   startOfToday,
   toISODate,
 } from "@/lib/format";
@@ -22,8 +25,10 @@ export interface TripFormValues {
   /** What every amount on the trip is in. */
   currency: Currency;
   budgetPerPerson: string;
-  /** What holds a place, out of the budget; empty to pay all at once. */
+  /** What people pay to join, out of the budget; empty to pay all at once. */
   deposit: string;
+  /** The last day to pay it. */
+  depositDue: string;
   /** Whether it goes back to someone who pulls out before the rest is due. */
   depositBack: boolean;
   maxGroupSize: string;
@@ -38,6 +43,83 @@ export interface TripFormValues {
 const digits = (amount: number | null) =>
   amount === null ? "" : String(amount);
 
+export interface Deposit {
+  amount: number;
+  /** YYYY-MM-DD */
+  due: string | null;
+}
+
+/** The wallet's payments, soonest first. */
+const payments = (trip: Trip) =>
+  [...trip.paymentSchedule].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+/**
+ * What people pay to join, and by when. There's one answer wherever it's
+ * asked: once the group wallet is on it's the first of its payments, and
+ * before that it's what the trip says, due with their answer unless it has a
+ * date of its own. A single payment is the whole share, not a deposit.
+ */
+export function depositOf(trip: Trip): Deposit | null {
+  if (trip.wallet) {
+    const [first, next] = payments(trip);
+    return first && next ? { amount: first.amount, due: first.dueDate } : null;
+  }
+  return trip.deposit
+    ? { amount: trip.deposit, due: trip.depositDue ?? trip.rsvpDeadline }
+    : null;
+}
+
+/** The wallet's payments once the deposit is this, null for none. */
+export function withDeposit(
+  trip: Trip,
+  deposit: Deposit | null,
+): DepositPart[] {
+  const cents = (n: number) => Math.round(n * 100) / 100,
+    rows = payments(trip).map(({ label, amount, dueDate }) => ({
+      label,
+      amount,
+      dueDate,
+    })),
+    now = depositOf(trip);
+  if (!deposit) {
+    if (!now) return rows;
+    const [first, next, ...rest] = rows;
+    return [
+      {
+        ...next,
+        label: rest.length ? next.label : "Full payment",
+        amount: cents(first.amount + next.amount),
+      },
+      ...rest,
+    ];
+  }
+  const whole = rows[0] ?? {
+      amount: trip.budgetPerPerson,
+      dueDate: trip.startDate ?? "",
+    },
+    row = {
+      label: now ? rows[0].label : "Deposit",
+      amount: deposit.amount,
+      dueDate: deposit.due ?? whole.dueDate,
+    };
+  if (!now) {
+    return [
+      row,
+      {
+        label: "The rest",
+        amount: cents(whole.amount - deposit.amount),
+        dueDate: whole.dueDate,
+      },
+    ];
+  }
+  // What it goes up or down by comes off the last payment.
+  return [row, ...rows.slice(1)].map((r, i, all) =>
+    i === all.length - 1
+      ? { ...r, amount: cents(r.amount + now.amount - deposit.amount) }
+      : r,
+  );
+}
+
 /** The form filled in from a saved trip. */
 export const tripFormValues = (trip: Trip): TripFormValues => ({
   name: trip.name,
@@ -48,7 +130,8 @@ export const tripFormValues = (trip: Trip): TripFormValues => ({
   note: trip.note,
   currency: trip.currency,
   budgetPerPerson: digits(trip.budgetPerPerson || null),
-  deposit: digits(trip.deposit),
+  deposit: digits(depositOf(trip)?.amount ?? null),
+  depositDue: depositOf(trip)?.due ?? "",
   depositBack: trip.depositBack ?? true,
   maxGroupSize: digits(trip.maxGroupSize),
   rsvpDeadline: trip.rsvpDeadline ?? "",
@@ -91,6 +174,19 @@ const optionalNumber = z
   .regex(/^\d*$/, "Enter numbers only")
   .transform((value) => (value ? Number(value) : null));
 
+/** Money that can have pence, or null when it's left empty or 0. */
+const optionalAmount = z
+  .string()
+  .trim()
+  .regex(/^(\d+\.?\d{0,2}|\.\d{1,2})?$/, "Enter numbers only")
+  .transform((value) => parseAmount(value) || null);
+
+/** A date, or null when it's left empty. */
+const optionalDate = (error: string) =>
+  z
+    .union([z.literal(""), z.iso.date()], { error })
+    .transform((value) => value || null);
+
 const tripFields = z.object({
   name: tripName,
   destination: z
@@ -109,7 +205,8 @@ const tripFields = z.object({
   note: z.string().trim().max(1000, "Keep the note under 1,000 characters"),
   currency: z.enum(CURRENCIES),
   budgetPerPerson: wholeNumber("Enter how much each person pays"),
-  deposit: optionalNumber,
+  deposit: optionalAmount,
+  depositDue: optionalDate("Choose the last day to pay the deposit"),
   depositBack: z.boolean(),
   maxGroupSize: wholeNumber("Enter how many people can come").pipe(
     z
@@ -166,11 +263,58 @@ type TripFields = z.output<typeof tripFields>;
  * The rules a whole trip follows. With `saved`, for a trip that's already
  * live, a date or budget that hasn't changed is let be, even if it's in the
  * past or below today's minimum, and the group can't be made smaller than the
- * `people` already on it.
+ * people already on it.
  */
-function tripRules(saved?: TripFormValues, people = 0) {
+function tripRules(saved?: TripFormValues, live?: Trip) {
+  const people = live?.members.length ?? 0;
   const changed = (key: keyof TripFormValues, value: string | number) =>
     !saved || saved[key] !== String(value);
+
+  /** The payment the deposit has to come before, and what's fixed between it and the last. */
+  const schedule = live?.wallet ? payments(live) : [],
+    later = live && depositOf(live) ? schedule.slice(1) : schedule,
+    fixed = later.slice(0, -1).reduce((sum, p) => sum + p.amount, 0);
+
+  const depositProblem = (
+    trip: TripFields,
+    deposit: number,
+    today: string,
+  ): [keyof TripFields, string] | null => {
+    const each = trip.budgetPerPerson,
+      money = (n: number) => formatMoney(n, trip.currency),
+      due = trip.depositDue;
+    if (deposit > each && !sameAmount(deposit, each))
+      return [
+        "deposit",
+        `That’s more than the ${money(each)} each person pays`,
+      ];
+    if (sameAmount(deposit, each))
+      return [
+        "deposit",
+        "That’s the whole share. Make it smaller, or leave it empty for no deposit",
+      ];
+    if (fixed && deposit + fixed >= each)
+      return [
+        "deposit",
+        `The payments after it already come to ${money(fixed)}. Change those in the group wallet first`,
+      ];
+    if (!due) return ["depositDue", "Choose the last day to pay the deposit"];
+    if (!changed("depositDue", due)) {
+      // Asking for more by a day that's gone would make everyone late at once.
+      return due < today && deposit > Number(saved?.deposit)
+        ? ["depositDue", "That day has passed. Choose a new one"]
+        : null;
+    }
+    if (due < today) return ["depositDue", "Choose today or a later date"];
+    if (due >= trip.startDate)
+      return ["depositDue", "Choose a day before you all set off"];
+    if (later[0] && due >= later[0].dueDate)
+      return [
+        "depositDue",
+        `Choose a day before the next payment, which is due ${formatShortDate(later[0].dueDate)}`,
+      ];
+    return null;
+  };
 
   return (trip: TripFields, ctx: z.RefinementCtx) => {
     const { currency } = trip,
@@ -188,12 +332,8 @@ function tripRules(saved?: TripFormValues, people = 0) {
         `Enter at least ${formatMoney(minBudget, currency)}`,
       );
     }
-    if (trip.deposit !== null && trip.deposit > trip.budgetPerPerson) {
-      issue(
-        "deposit",
-        `That’s more than the ${formatMoney(trip.budgetPerPerson, currency)} each person pays`,
-      );
-    }
+    const wrong = trip.deposit && depositProblem(trip, trip.deposit, today);
+    if (wrong) issue(...wrong);
     if (changed("startDate", trip.startDate) && trip.startDate < today) {
       issue("startDate", "Choose today or a later date");
     }
@@ -221,19 +361,12 @@ function tripRules(saved?: TripFormValues, people = 0) {
 export const tripFormSchema = tripFields.superRefine(tripRules());
 
 /**
- * Changes to a live trip. `saved` is what the form started from, and `people`
- * how many are on the trip.
+ * Changes to a live trip. `saved` is what the form started from.
  */
-export const tripSettingsSchema = (saved: TripFormValues, people: number) =>
-  tripFields.superRefine(tripRules(saved, people));
+export const tripSettingsSchema = (saved: TripFormValues, trip: Trip) =>
+  tripFields.superRefine(tripRules(saved, trip));
 
 export type TripFormOutput = z.output<typeof tripFormSchema>;
-
-/** A date, or null when it's left empty. */
-const optionalDate = (error: string) =>
-  z
-    .union([z.literal(""), z.iso.date()], { error })
-    .transform((value) => value || null);
 
 /**
  * A draft only needs a name. The rest can come later, but has to be valid if
@@ -273,30 +406,29 @@ export interface DepositPart {
   dueDate: string;
 }
 /**
- * When people pay, from the deposit: it's due with their answer, and the rest
- * two weeks before you set off. Null without a deposit, or until there's
- * enough to go on.
+ * When people pay, from the deposit: it's due by its own deadline, or with
+ * their answer if it has none, and the rest two weeks before you set off.
+ * Null without a deposit, or until there's enough to go on.
  */
 export function depositSchedule(trip: {
   budgetPerPerson: number | null;
   deposit: number | null;
+  depositDue?: string | null;
   rsvpDeadline: string | null;
   startDate: string | null;
 }): DepositPart[] | null {
-  const { budgetPerPerson: each, deposit, rsvpDeadline, startDate } = trip;
-  if (!each || !deposit || deposit > each || !rsvpDeadline || !startDate)
-    return null;
-  if (deposit === each)
-    return [{ label: "Full payment", amount: each, dueDate: rsvpDeadline }];
+  const { budgetPerPerson: each, deposit, startDate } = trip,
+    due = trip.depositDue ?? trip.rsvpDeadline;
+  if (!each || !deposit || deposit >= each || !due || !startDate) return null;
   const last = parseISODate(startDate);
   last.setDate(last.getDate() - 14);
   const twoWeeksBefore = toISODate(last);
   return [
-    { label: "Deposit", amount: deposit, dueDate: rsvpDeadline },
+    { label: "Deposit", amount: deposit, dueDate: due },
     {
       label: "The rest",
-      amount: each - deposit,
-      dueDate: twoWeeksBefore > rsvpDeadline ? twoWeeksBefore : startDate,
+      amount: Math.round((each - deposit) * 100) / 100,
+      dueDate: twoWeeksBefore > due ? twoWeeksBefore : startDate,
     },
   ];
 }

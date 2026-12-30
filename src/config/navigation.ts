@@ -18,6 +18,7 @@ import {
   Network,
   ReceiptText,
   ScanLine,
+  Share2,
   ShoppingBag,
   Sparkles,
   Store,
@@ -118,6 +119,7 @@ export const EVENT_NAV: { label: string | null; items: EventNavItem[] }[] = [
       { label: "Tickets", icon: Ticket, section: "tickets" },
       { label: "Costumes", icon: Sparkles, section: "costumes", mas: true },
       { label: "Merch", icon: ShoppingBag, section: "merch" },
+      { label: "Marketing", icon: Share2, section: "marketing" },
     ],
   },
   {

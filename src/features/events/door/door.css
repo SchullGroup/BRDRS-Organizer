@@ -302,6 +302,7 @@
 .dr-big.soft {
   background: var(--raise);
   color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .dr-big:active {
   transform: scale(0.97);
@@ -408,6 +409,7 @@
 .dr-result .dr-big.soft {
   background: color-mix(in srgb, var(--canvas) 18%, transparent);
   color: var(--canvas);
+  box-shadow: none;
 }
 .dr-result .dr-big:focus-visible {
   outline-color: var(--canvas);

@@ -1,0 +1,116 @@
+/* Scanner PINs: made on Check-in, typed on a page of its own. The number is the one big thing on both. */
+.dr-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dr-number {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 30px 20px 26px;
+  border-radius: 26px;
+  background: var(--raise);
+  text-align: center;
+}
+.dr-number b {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(56px, 17vw, 96px);
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: all;
+}
+.dr-number p {
+  max-width: 38ch;
+  color: var(--soft);
+  line-height: 1.5;
+}
+.dr-at {
+  overflow-wrap: anywhere;
+}
+/* The day needs more room than the time. */
+.dr-moment {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.dr-phones {
+  margin-inline: -12px;
+}
+
+.dr-pin > form {
+  position: relative;
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  margin-top: -52px;
+  padding: 0 20px calc(24px + env(safe-area-inset-bottom));
+}
+.dr-pin h1 {
+  outline: 0;
+}
+.dr-pin .small {
+  font-size: 16px;
+}
+.dr-pin .err {
+  color: var(--bad);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.dr-pin .dr-big {
+  width: 100%;
+}
+.dr-digits {
+  padding: 16px 22px;
+  border-radius: 28px;
+  background: var(--raise);
+}
+html[data-theme="light"] .dr-digits {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+}
+.dr-digits input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  outline: 0;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(44px, 14vw, 72px);
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+}
+.dr-digits input::placeholder {
+  color: var(--line-2);
+}
+.dr-digits:focus-within {
+  box-shadow: 0 0 0 3px var(--ink);
+}
+.dr-digits[data-bad] {
+  box-shadow: 0 0 0 3px var(--bad);
+}
+.dr-again {
+  flex: none;
+  padding-inline: 32px;
+}
+@media (max-width: 899px) {
+  .dr-pin {
+    align-content: start;
+  }
+  /* Short, so the box stays in view above the keyboard. */
+  .dr-pin > img {
+    height: min(24vh, 210px);
+  }
+}
+@media (min-width: 900px) {
+  .dr-pin > form {
+    gap: 22px;
+    margin: 0;
+    padding: 40px clamp(40px, 6vw, 96px);
+  }
+}

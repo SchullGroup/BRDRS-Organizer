@@ -1,0 +1,101 @@
+/* The Marketing page, and the page a seller sees. Tables, sheets and the public shell come from the kit and the door. */
+.mk-top {
+  align-content: space-between;
+  align-self: stretch;
+}
+.mk-top dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 48px;
+}
+.mk-top dt {
+  color: var(--soft);
+  font-size: 15px;
+}
+.mk-top dd {
+  margin-top: 4px;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: clamp(24px, 2.6vw, 34px);
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.mk-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 26px;
+  background: var(--raise);
+}
+.mk-link span {
+  flex: 1;
+  min-width: 0;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.4;
+  user-select: all;
+}
+.mk-link .k-btn {
+  flex: none;
+}
+.mk-ads {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 16px;
+  align-items: start;
+}
+/* Level with the boxes, below their labels. */
+.mk-ads .k-btn {
+  margin-top: 31px;
+}
+@media (max-width: 1023px) {
+  .mk-ads {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mk-ads .k-btn {
+    margin-top: 0;
+    justify-self: start;
+  }
+}
+
+.mk-big {
+  padding: 20px 22px;
+  border-radius: 26px;
+  background: var(--raise);
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.mk-send {
+  display: flex;
+  gap: 10px;
+}
+.mk-mine .small {
+  font-size: 16px;
+}
+/* The door's invite lays its own facts out in rows. These keep the kit's look. */
+.mk-mine .k-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mk-mine .k-stats > div {
+  display: block;
+  padding: 18px 20px;
+  border-top: 0;
+}
+.mk-mine :is(.k-stats, .k-lines) dt {
+  width: auto;
+}
+.mk-mine .k-stats dd {
+  font-weight: 800;
+}
+.mk-mine .k-lines > div {
+  justify-content: space-between;
+}
+html[data-theme="light"] .mk-big {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}

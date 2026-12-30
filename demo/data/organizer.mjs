@@ -42,7 +42,7 @@ const share = (memberId, amount, settled, more) => ({ id: newId("share"), member
 const base = (t) => ({
   cities: [], coverImageUrl: null, status: "COLLECTING", note: null, budgetPerPerson: 0, maxGroupSize: null, rsvpDeadline: null, approvalThreshold: null, acceptedCurrencies: [t.currency], requireJoinApproval: true, coOrganizersEditMoney: false, trustedContacts: false,
   settledAt: null, walletFrozen: false, expiry: "NEVER", expiresAt: null, opens: 0, code: slug(t.name).replace(/-/g, "").slice(0, 10), members: [you()], requests: [], walletSetUp: false,
-  plan: { contributionMode: "SAME", autoCharge: false, autoChargePaused: false, autoReminders: true }, schedule: [], spendLimit: null, spends: [], refunds: [], returned: 0, cancelledAt: null, cancelReason: null, reviews: null, depositAmount: null, leftoverAction: null, splits: [], ledger: { splitDefaultMethod: "EVEN", payBackWithinHours: 168, nudgeEnabled: true, instantSettle: true },
+  plan: { contributionMode: "SAME", autoCharge: false, autoChargePaused: false, autoReminders: true }, schedule: [], spendLimit: null, spends: [], refunds: [], returned: 0, cancelledAt: null, cancelReason: null, reviews: null, depositAmount: null, depositRefundable: true, leftoverAction: null, splits: [], ledger: { splitDefaultMethod: "EVEN", payBackWithinHours: 168, nudgeEnabled: true, instantSettle: true },
   plans: [], polls: [], import: null, rooms: [], roomSplit: false, docSettings: { membersCanUpload: true, defaultDocVisibility: "ORGANIZERS", requiredDocTypes: [], sensitiveDocTypes: [] }, documents: [], checklist: [], chat: { muted: false, unread: 0, pinnedId: null, messages: [] },
   reminders: [], automatic: [], disputes: [], activity: [], hidden: false, ...t,
 });
@@ -69,7 +69,7 @@ function carnival() {
     say("joy", "My transfer bounced, by the way. Wrong name on the account. Doing it again tonight.", minsAgo(50), { seenBy: 3 }),
   ];
   return base({
-    id: "carnival-old-girls", name: "Carnival with the Old Girls", destination: "Port of Spain", cities: ["Port of Spain", "Maracas"], startDate: "2027-02-05", endDate: "2027-02-10", currency: "USD", coverImageUrl: PHOTO("carnival"), code: "oldgirls27", opens: 31,
+    id: "carnival-old-girls", name: "Carnival with the Old Girls", destination: "Port of Spain", cities: ["Port of Spain", "Maracas"], startDate: "2027-02-05", endDate: "2027-02-10", currency: "USD", coverImageUrl: PHOTO("carnival"), code: "oldgirls27", opens: 31, depositAmount: 630, depositRefundable: false,
     note: "Two villas, one minibus and a costume each. Say yes, pay the first part and send your size.", budgetPerPerson: 1890, maxGroupSize: 14, rsvpDeadline: soon(4), approvalThreshold: 400, acceptedCurrencies: ["USD", "GBP"], expiry: "RSVP_DEADLINE", walletSetUp: true, spendLimit: 300,
     schedule: [{ id: "deposit", name: "First part", amount: 630, dueDate: ago(6) }, { id: "rest", name: "The rest", amount: 1260, dueDate: soon(18) }],
     members: [
@@ -224,7 +224,7 @@ const log = (t, type, text) => t.activity.unshift({ at: now(), type, text });
 const basics = (t) => ({ id: t.id, name: t.name, destination: t.destination, startDate: midnight(t.startDate), endDate: midnight(t.endDate), coverImageUrl: t.coverImageUrl, status: t.status, currency: t.currency });
 const listed = (t) => ({ ...basics(t), memberCount: t.members.length, going: going(t).length, wallet: { collected: collected(t), target: target(t) } });
 const showTrip = (t) => ({
-  ...basics(t), cities: t.cities, note: t.note, budgetPerPerson: t.budgetPerPerson || null, depositAmount: t.depositAmount, maxGroupSize: t.maxGroupSize, rsvpDeadline: endOf(t.rsvpDeadline), approvalThreshold: t.approvalThreshold, acceptedCurrencies: t.acceptedCurrencies, requireJoinApproval: t.requireJoinApproval, coOrganizersEditMoney: t.coOrganizersEditMoney, trustedContacts: t.trustedContacts,
+  ...basics(t), cities: t.cities, note: t.note, budgetPerPerson: t.budgetPerPerson || null, depositAmount: t.depositAmount, depositRefundable: t.depositRefundable, depositDueDate: t.depositDueDate ?? null, maxGroupSize: t.maxGroupSize, rsvpDeadline: endOf(t.rsvpDeadline), approvalThreshold: t.approvalThreshold, acceptedCurrencies: t.acceptedCurrencies, requireJoinApproval: t.requireJoinApproval, coOrganizersEditMoney: t.coOrganizersEditMoney, trustedContacts: t.trustedContacts,
   settledAt: t.settledAt, walletFrozen: t.walletFrozen, myRole: find(t, "you").role, inviteLinkExpiry: t.expiry, inviteLinkExpiresAt: t.expiresAt,
   stats: { collected: collected(t), target: target(t), collectedPercent: target(t) ? Math.round((collected(t) / target(t)) * 100) : 0, fullyPaid: payers(t).filter((m) => shareOf(t, m) > 0 && m.paid >= shareOf(t, m)).length, overdueAmount: sum(late(t), (m) => lateBy(t, m)), overdueMembers: late(t).length },
 });
@@ -501,7 +501,7 @@ const tracked = (method, run) => (ctx) => { if (changedAt && Date.now() - change
 const found = (t) => { if (!t) throw new Error("There’s no such trip"); return t; };
 const byCode = (code) => found([...trips.values()].find((t) => t.code === code));
 const JOIN = {
-  "GET /group-trips/join/:code": ({ params }) => { const t = byCode(params.code); return { name: t.name, destination: t.destination, startDate: midnight(t.startDate), endDate: midnight(t.endDate), coverImageUrl: t.coverImageUrl, note: t.note, budgetPerPerson: t.budgetPerPerson, depositAmount: t.depositAmount, currency: t.currency, organizer: t.members.find((m) => m.role === "ORGANIZER")?.name, requiresApproval: t.requireJoinApproval }; },
+  "GET /group-trips/join/:code": ({ params }) => { const t = byCode(params.code); return { name: t.name, destination: t.destination, startDate: midnight(t.startDate), endDate: midnight(t.endDate), coverImageUrl: t.coverImageUrl, note: t.note, budgetPerPerson: t.budgetPerPerson, depositAmount: t.depositAmount, depositRefundable: t.depositRefundable, currency: t.currency, organizer: t.members.find((m) => m.role === "ORGANIZER")?.name, requiresApproval: t.requireJoinApproval }; },
   "POST /group-trips/join/:code": ({ params }) => { const t = byCode(params.code); return t.requireJoinApproval && !find(t, "you") ? { status: "REQUESTED", tripId: t.id, requestId: "req-you" } : { status: "MEMBER", tripId: t.id }; },
 };
 const GENERAL = {

@@ -3,6 +3,7 @@
    shows what each one takes and gives. Without them the pages still show what the trip itself says, and saving fails out loud. */
 import { ApiError, api } from "@/services/api/client";
 import { toDay, tripUrl } from "@/services/trips";
+import { depositOf } from "@/lib/schemas/trip";
 import { memberShare, paymentDatesFor, tripPhase } from "@/lib/trip-stats";
 import { tripDays } from "@/lib/itinerary";
 import type { Trip } from "@/types/trip";
@@ -205,7 +206,7 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
           : t.status === "locked"
             ? "locked"
             : "collecting",
-    keeps: t.depositBack === false && t.deposit ? t.deposit : undefined,
+    keeps: t.depositBack === false ? depositOf(t)?.amount : undefined,
     currency: t.currency,
     img: t.coverImageUrl ?? hammock,
     people: people.map((p) =>

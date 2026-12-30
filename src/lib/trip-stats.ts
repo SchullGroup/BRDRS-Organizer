@@ -101,7 +101,7 @@ export const memberOwedShare = (trip: Trip, member: Member) =>
  * Schedule amounts are for the standard share (budgetPerPerson); a custom
  * share, or one with a room on top, pays the same schedule scaled to it.
  */
-function scaleToShare(trip: Trip, member: Member, amount: number) {
+export function scaleToShare(trip: Trip, member: Member, amount: number) {
   if (!trip.budgetPerPerson) return amount;
   const scaled =
     (amount * memberOwedShare(trip, member)) / trip.budgetPerPerson;

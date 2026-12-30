@@ -27,6 +27,7 @@ export function GuestSheet({
   const [email, setEmail] = useState("");
   const [tried, setTried] = useState(false);
   const visits = Object.entries(g.in);
+  const group = e.tiers.find((t) => t.id === g.tier)?.people ?? 1;
   const live = g.state === "valid" && !isOver(e);
   const bad = {
     name: !name.trim() ? "Who is it for?" : undefined,
@@ -156,6 +157,14 @@ export function GuestSheet({
         <Lines
           rows={[
             { label: "Email", value: g.email },
+            ...(group > 1
+              ? [
+                  {
+                    label: "Ticket type",
+                    value: `One ticket for ${group} people`,
+                  },
+                ]
+              : []),
             {
               label: "Order",
               value: (
@@ -169,7 +178,7 @@ export function GuestSheet({
               ),
             },
             {
-              label: g.free ? "Given" : "Bought",
+              label: g.free ? "Put on the guest list" : "Bought",
               value: order
                 ? `${shortDay(order.at)}, ${clock(order.at.slice(11, 16))}`
                 : "",

@@ -360,6 +360,18 @@ export const moneyService = {
   updateWallet: async (tripId: string, patch: WalletPatch) =>
     toWallet(await api.put<BackendWallet>(tripUrl(tripId, "/wallet"), patch)),
 
+  /** Changes only when people pay and how much each time. It has to add up to the share. */
+  saveSchedule: async (tripId: string, schedule: WalletInput["schedule"]) =>
+    toWallet(
+      await api.put<BackendWallet>(tripUrl(tripId, "/wallet"), {
+        installments: schedule.map((i) => ({
+          name: i.label,
+          amount: i.amount,
+          dueDate: i.dueDate,
+        })),
+      }),
+    ),
+
   /**
    * The organizer pays in the cash people gave them. TODO(backend): take it
    * from their BRDRS Wallet, with their PIN, like contribute.

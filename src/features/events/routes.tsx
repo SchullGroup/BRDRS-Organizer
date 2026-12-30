@@ -51,6 +51,9 @@ export const routes: RouteObject[] = [
       page("merch", async () => ({
         Component: (await import("./sell/Merch")).Merch,
       })),
+      page("marketing", async () => ({
+        Component: (await import("./marketing/MarketingPage")).MarketingPage,
+      })),
       page("attendees", async () => ({
         Component: (await import("./people/Attendees")).Attendees,
       })),
@@ -123,7 +126,7 @@ export const bareRoutes: RouteObject[] = [
   },
 ];
 
-/** Door staff open these from a text, without an account. TODO(backend): the link's token decides who gets in. */
+/** Door staff and people who sell open these from a link, without an account. TODO(backend): the link's token decides who gets in. */
 export const publicRoutes: RouteObject[] = [
   {
     path: "/events/:eventId",
@@ -140,6 +143,18 @@ export const publicRoutes: RouteObject[] = [
         path: "door",
         lazy: async () => ({
           Component: (await import("./door/DoorInvite")).DoorInvite,
+        }),
+      },
+      {
+        path: "pin",
+        lazy: async () => ({
+          Component: (await import("./door/PinPage")).PinPage,
+        }),
+      },
+      {
+        path: "sell",
+        lazy: async () => ({
+          Component: (await import("./marketing/SellPage")).SellPage,
         }),
       },
     ],

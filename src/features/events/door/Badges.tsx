@@ -3,17 +3,21 @@ import { Shuffle } from "lucide-react";
 import { Btn, Card, Notice, Page, PickOne, Pills, Toggle } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
-import { many, num, useTitle } from "../lib";
+import { many, num, useShow, useTitle } from "../lib";
 import { useEv } from "../parts/useEv";
 import { edit } from "../store";
 import type { BadgeDesign } from "../types";
 import { BATCHES, SIZES, wearers, type Batch } from "./badge";
 import { BadgeCard } from "./BadgeCard";
+import { PhonePreview, PhoneRules } from "./PhoneBadge";
+import { onPhone, rulesOf, type When } from "./phoneRules";
 
 export function Badges() {
   const e = useEv();
   useTitle(`Badges, ${e.name}`);
   const b = e.badge;
+  const [phone, setPhone] = useState(useShow() === "phone");
+  const [time, setTime] = useState<When>("day");
   const [side, setSide] = useState<"front" | "back">("front");
   const [at, setAt] = useState(0);
   const [which, setWhich] = useState<Batch[]>(["guests", "people", "team"]);
@@ -37,20 +41,63 @@ export function Badges() {
   const who = faces[at % faces.length];
   const all = wearers(e, which);
   const sheets = Math.ceil(all.length / SIZES[b.size].page);
-  const nameless = which.includes("guests")
+  const nameless = (phone ? rulesOf(b).who : which).includes("guests")
     ? guests.filter((g) => !g.name).length
     : 0;
   const twoSides = b.back !== "blank" && b.size === "a6";
+  const askNames = nameless > 0 && (
+    <Notice
+      title={`${many(nameless, "ticket")} ${nameless === 1 ? "has" : "have"} no name yet`}
+      actions={
+        <Btn
+          small
+          kind="white"
+          onClick={() =>
+            toast(`Asked ${num(nameless)} people to add their names`)
+          }
+        >
+          Ask for names
+        </Btn>
+      }
+    >
+      {phone
+        ? "Their badge appears once the ticket has a name."
+        : "Those badges print with a line to write on."}
+    </Notice>
+  );
 
   return (
     <Page title="Badges" intro="Changes save as you go.">
       <div className="bg-desk">
-        <div className="bg-show" data-size={b.size}>
-          <div className="turn" data-side={side} key={`${who.id}${side}`}>
-            <BadgeCard e={e} b={b} who={who} side={side} />
+        <div
+          className="bg-show"
+          data-size={phone ? "phone" : b.size}
+          data-off={(phone && !onPhone(e)) || undefined}
+        >
+          <div
+            className="turn"
+            data-side={side}
+            key={`${who.id}${side}${phone ? time : ""}`}
+          >
+            {phone ? (
+              <PhonePreview e={e} b={b} who={who} at={time} />
+            ) : (
+              <BadgeCard e={e} b={b} who={who} side={side} />
+            )}
           </div>
           <div className="k-bar justify-center">
-            {b.size === "a6" && (
+            {phone && (
+              <Pills
+                label="When"
+                value={time}
+                onPick={setTime}
+                items={[
+                  { id: "before", name: "Before the day" },
+                  { id: "day", name: "On the day" },
+                ]}
+              />
+            )}
+            {!phone && b.size === "a6" && (
               <Pills
                 label="Side"
                 value={side}
@@ -75,33 +122,49 @@ export function Badges() {
           </div>
         </div>
         <div className="grid gap-7">
-          <PickOne
-            label="Size"
-            value={b.size}
+          <PickOne<BadgeDesign["size"] | "phone">
+            label="Kind of badge"
+            value={phone ? "phone" : b.size}
             onPick={(size) => {
-              put({ size });
+              setPhone(size === "phone");
               setSide("front");
+              if (size !== "phone") put({ size });
             }}
-            items={(Object.keys(SIZES) as BadgeDesign["size"][]).map((id) => ({
-              id,
-              title: SIZES[id].name,
-              note: SIZES[id].note,
-            }))}
+            items={[
+              ...(Object.keys(SIZES) as BadgeDesign["size"][]).map((id) => ({
+                id,
+                title: SIZES[id].name,
+                note: SIZES[id].note,
+              })),
+              {
+                id: "phone",
+                title: "On their phone",
+                note: "In the BRDRS app, even with no signal",
+              },
+            ]}
           />
-          <div className="grid gap-3">
-            <Toggle
-              title="Print in your event colour"
-              note="Off saves ink and prints on white"
-              on={b.accent}
-              onChange={(accent) => put({ accent })}
-            />
+          {phone && <PhoneRules e={e} b={b} put={put} />}
+          {phone && onPhone(e) && askNames}
+          <div className="grid gap-3" hidden={phone && !onPhone(e)}>
+            {phone ? (
+              <span className="k-legend">
+                What it shows, the same as your printed ones
+              </span>
+            ) : (
+              <Toggle
+                title="Print in your event colour"
+                note="Off saves ink and prints on white"
+                on={b.accent}
+                onChange={(accent) => put({ accent })}
+              />
+            )}
             <Toggle
               title="What they do"
               note="Speakers have this already. Guests add their own when they name their ticket"
               on={b.company}
               onChange={(company) => put({ company })}
             />
-            {b.size !== "wrist" && (
+            {(phone || b.size !== "wrist") && (
               <Toggle
                 title="Photo"
                 note="Only where you have one"
@@ -109,19 +172,21 @@ export function Badges() {
                 onChange={(photo) => put({ photo })}
               />
             )}
-            <Toggle
-              title="Code to scan"
-              note="For sessions, stands and swapping details"
-              on={b.code}
-              onChange={(code) => put({ code })}
-            />
+            {!phone && (
+              <Toggle
+                title="Code to scan"
+                note="For sessions, stands and swapping details"
+                on={b.code}
+                onChange={(code) => put({ code })}
+              />
+            )}
             <Toggle
               title="Days they can come"
               on={b.days}
               onChange={(days) => put({ days })}
             />
           </div>
-          {b.size === "a6" && (
+          {!phone && b.size === "a6" && (
             <div className="grid gap-3">
               <span className="k-legend">On the back</span>
               <Pills
@@ -141,57 +206,42 @@ export function Badges() {
           )}
         </div>
       </div>
-      <Card title="Print">
-        <div className="grid gap-5">
-          <Pills
-            label="Who to print for"
-            value={which}
-            onPick={(id) =>
-              setWhich(
-                which.includes(id)
-                  ? which.filter((x) => x !== id)
-                  : [...which, id],
-              )
-            }
-            items={BATCHES}
-          />
-          <p className="k-soft leading-relaxed">
-            {all.length
-              ? `${many(all.length, "badge")} on ${many(sheets, "sheet")} of A4${twoSides ? ", printed on both sides" : ""}. In name order, so they’re easy to hand out.`
-              : "Choose who to print for."}
-          </p>
-          {nameless > 0 && (
-            <Notice
-              title={`${many(nameless, "ticket")} ${nameless === 1 ? "has" : "have"} no name yet`}
-              actions={
-                <Btn
-                  small
-                  kind="white"
-                  onClick={() =>
-                    toast(`Asked ${num(nameless)} people to add their names`)
-                  }
-                >
-                  Ask for names
-                </Btn>
+      {!phone && (
+        <Card title="Print">
+          <div className="grid gap-5">
+            <Pills
+              label="Who to print for"
+              value={which}
+              onPick={(id) =>
+                setWhich(
+                  which.includes(id)
+                    ? which.filter((x) => x !== id)
+                    : [...which, id],
+                )
               }
-            >
-              Those badges print with a line to write on.
-            </Notice>
-          )}
-          <div className="k-acts">
-            <Btn
-              to={
-                all.length
-                  ? eventPath(e.id, `badges/print?for=${which.join(",")}`)
-                  : undefined
-              }
-              disabled={!all.length}
-            >
-              Open the print sheets
-            </Btn>
+              items={BATCHES}
+            />
+            <p className="k-soft leading-relaxed">
+              {all.length
+                ? `${many(all.length, "badge")} on ${many(sheets, "sheet")} of A4${twoSides ? ", printed on both sides" : ""}. In name order, so they’re easy to hand out.`
+                : "Choose who to print for."}
+            </p>
+            {askNames}
+            <div className="k-acts">
+              <Btn
+                to={
+                  all.length
+                    ? eventPath(e.id, `badges/print?for=${which.join(",")}`)
+                    : undefined
+                }
+                disabled={!all.length}
+              >
+                Open the print sheets
+              </Btn>
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
     </Page>
   );
 }

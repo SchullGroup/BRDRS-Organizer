@@ -209,6 +209,8 @@ export interface Trip extends TripBasics {
   deposit: number | null;
   /** The organiser's choice: true when it goes back to someone who pulls out before the rest is due. */
   depositBack?: boolean;
+  /** The last day to pay it, while it isn't in the group wallet yet. */
+  depositDue?: string | null;
   maxGroupSize: number | null;
   /** Places on the trip, besides its destination. */
   cities: string[];

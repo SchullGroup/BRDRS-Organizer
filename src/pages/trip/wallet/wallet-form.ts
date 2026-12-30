@@ -6,6 +6,7 @@ import {
   toISODate,
 } from "@/components/format";
 import type { InstallmentDraft, WalletFormValues } from "@/lib/schemas/money";
+import { depositSchedule } from "@/lib/schemas/trip";
 import { memberOwes } from "@/lib/trip-stats";
 import type { Member, Trip } from "@/types/trip";
 import { isLate } from "../late";
@@ -25,11 +26,22 @@ const addDays = (date: Date, days: number) => {
   return next;
 };
 
-/** Half as a deposit in two weeks, the rest two weeks before the trip. */
+/**
+ * The deposit from the trip's settings and the rest. Without one: half as a
+ * deposit in two weeks, the rest two weeks before the trip.
+ */
 export function suggestedSchedule(
   trip: Trip,
   perPerson: number,
 ): InstallmentDraft[] {
+  const agreed = depositSchedule({ ...trip, budgetPerPerson: perPerson });
+  if (agreed) {
+    return agreed.map((p) => ({
+      ...p,
+      id: newRowId(),
+      amount: String(p.amount),
+    }));
+  }
   const start = trip.startDate ? parseISODate(trip.startDate) : null;
   const today = startOfToday();
   let deposit = addDays(today, 14);

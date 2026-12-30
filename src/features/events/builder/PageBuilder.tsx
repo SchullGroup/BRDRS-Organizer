@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Monitor, Redo2, Smartphone, Undo2 } from "lucide-react";
+import {
+  AppWindow,
+  ArrowLeft,
+  Monitor,
+  Redo2,
+  Smartphone,
+  Undo2,
+} from "lucide-react";
 import { Btn, Confirm, Tabs } from "@/kit/kit";
 import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
@@ -10,14 +17,15 @@ import { useEv } from "../parts/useEv";
 import { skin } from "../skin";
 import { publishPage, savePage } from "../store";
 import type { PageId } from "../types";
+import { AppPreview } from "./AppPreview";
 import { LivePage } from "./LivePage";
 import { LookPanel, PagesPanel, WordsPanel } from "./panels";
 import { useDesign } from "./useDesign";
 import "./builder.css";
 
 type Panel = "look" | "words" | "pages";
-type Device = "desktop" | "phone";
-const WIDTH: Record<Device, number> = { desktop: 1280, phone: 390 };
+type Device = "desktop" | "phone" | "app";
+const WIDTH: Record<Device, number> = { desktop: 1280, phone: 390, app: 390 };
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -51,8 +59,9 @@ export function PageBuilder() {
   const [panel, setPanel] = useState<Panel>(
     asked === "words" || asked === "pages" ? asked : "look",
   );
+  const wanted = params.get("device");
   const [device, setDevice] = useState<Device>(
-    params.get("device") === "phone" ? "phone" : "desktop",
+    wanted === "phone" || wanted === "app" ? wanted : "desktop",
   );
   const [side, setSide] = useState<"edit" | "see">(
     params.get("side") === "see" ? "see" : "edit",
@@ -188,6 +197,14 @@ export function PageBuilder() {
               <Smartphone aria-hidden />
               <span>Phone</span>
             </button>
+            <button
+              type="button"
+              aria-pressed={device === "app"}
+              onClick={() => setDevice("app")}
+            >
+              <AppWindow aria-hidden />
+              <span>App</span>
+            </button>
           </div>
         </div>
         <div className="acts">
@@ -276,7 +293,17 @@ export function PageBuilder() {
       </aside>
 
       <section className="stage" style={skin(design)} aria-label="Preview">
-        <div className="frame" data-device={device} key={device}>
+        {device === "app" && (
+          <p className="ev-appnote">
+            This is what people see in the BRDRS app. It keeps its own
+            background and order.
+          </p>
+        )}
+        <div
+          className="frame"
+          data-device={device === "desktop" ? "desktop" : "phone"}
+          key={device}
+        >
           {device === "desktop" && (
             <div className="url">
               <i />
@@ -290,21 +317,36 @@ export function PageBuilder() {
               className="scroll"
               ref={scroller}
               tabIndex={0}
-              aria-label="Your page, scrollable"
+              aria-label={
+                device === "app"
+                  ? "Your event in the app, scrollable"
+                  : "Your page, scrollable"
+              }
               style={{
                 width: WIDTH[device],
                 height,
                 transform: `scale(${scale})`,
               }}
             >
-              <LivePage
-                e={e}
-                d={design}
-                onEdit={change}
-                onPart={pick}
-                active={active}
-                phone={device === "phone"}
-              />
+              {device === "app" ? (
+                <AppPreview
+                  e={e}
+                  d={design}
+                  onEdit={change}
+                  onPart={pick}
+                  active={active}
+                  height={height}
+                />
+              ) : (
+                <LivePage
+                  e={e}
+                  d={design}
+                  onEdit={change}
+                  onPart={pick}
+                  active={active}
+                  phone={device === "phone"}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -320,13 +362,23 @@ export function PageBuilder() {
         </button>
         <button
           type="button"
-          aria-pressed={side === "see"}
+          aria-pressed={side === "see" && device !== "app"}
           onClick={() => {
             setDevice("phone");
             setSide("see");
           }}
         >
-          Preview
+          Web page
+        </button>
+        <button
+          type="button"
+          aria-pressed={side === "see" && device === "app"}
+          onClick={() => {
+            setDevice("app");
+            setSide("see");
+          }}
+        >
+          App
         </button>
       </div>
 

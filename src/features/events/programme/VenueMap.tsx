@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -6,6 +7,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  Check,
   DoorOpen,
   HeartPulse,
   Mic2,
@@ -21,7 +23,12 @@ import { eventPath } from "@/config/navigation";
 import { liveUrl, newId, useShow, useTitle } from "../lib";
 import { useEv } from "../parts/useEv";
 import { edit } from "../store";
-import type { MapPlace, PlaceKind } from "../types";
+import type { Ev, MapPlace, PlaceKind } from "../types";
+import { MapGround } from "./MapGround";
+import { OwnPlanEditor, OwnPlanFrame, OwnPlanRow } from "./OwnPlan";
+import { SAMPLE_PLAN } from "./sitePlan";
+import { TALL, useSwing, viewAt } from "./tilt";
+import "./map.css";
 
 const KINDS: {
   id: PlaceKind;
@@ -67,6 +74,20 @@ export function VenueMap() {
     () => new Set(show === "empty" ? e.places.map((p) => p.id) : []),
   );
   const places = e.places.filter((p) => !hidden.has(p.id));
+  const first = e.plan.first ?? "2d";
+  const [seen, setSeen] = useState<"2d" | "3d">(show === "3d" ? "3d" : first);
+  const view = viewAt(useSwing(seen === "3d" ? 1 : 0));
+  const own = e.plan.own;
+  const [placing, setPlacing] = useState(show === "plan");
+  const draw = (change: Partial<Ev["plan"]>) =>
+    edit(e.id, (x) => ({ plan: { ...x.plan, ...change } }));
+  const wanted = show === "plan" && !own;
+  // ?show=plan puts a made-up site plan on the sample, to look at the tools with one there.
+  useEffect(() => {
+    if (wanted)
+      edit(e.id, (x) => ({ plan: { ...x.plan, own: { ...SAMPLE_PLAN } } }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the way in: removing it afterwards has to work
+  }, []);
   const [on, setOn] = useState<string | null>(
     show === "place" ? (places[0]?.id ?? null) : null,
   );
@@ -80,12 +101,12 @@ export function VenueMap() {
     }));
   const at = (x: PointerEvent) => {
     const r = plan.current?.getBoundingClientRect();
-    return r
-      ? {
-          x: ((x.clientX - r.left) / r.width) * 100,
-          y: ((x.clientY - r.top) / r.height) * 120,
-        }
-      : { x: 50, y: 60 };
+    if (!r) return { x: 50, y: 60 };
+    const [px, py] = view.from(
+      ((x.clientX - r.left) / r.width) * 100,
+      ((x.clientY - r.top) / r.height) * 120,
+    );
+    return { x: px, y: py };
   };
   const down = (x: PointerEvent<HTMLElement>, p: MapPlace) => {
     x.currentTarget.setPointerCapture(x.pointerId);
@@ -145,6 +166,14 @@ export function VenueMap() {
     }));
     setOn(id);
   };
+  const takeOff = () => {
+    draw({ own: undefined });
+    setPlacing(false);
+    toast("Site plan removed", {
+      label: "Undo",
+      run: () => draw({ own }),
+    });
+  };
   const drop = (p: MapPlace) => {
     edit(e.id, (x) => ({ places: x.places.filter((o) => o.id !== p.id) }));
     setOn(null);
@@ -171,67 +200,113 @@ export function VenueMap() {
       }
     >
       <div className="ev-plan-wrap">
-        <div
-          className="ev-plan"
-          ref={plan}
-          onPointerDown={(x) => (thumb.current = x.pointerType === "touch")}
-          onClick={(x) => {
-            // Not on the way down: that thumb may be about to scroll the page.
-            if (x.target === x.currentTarget)
-              setOn(thumb.current ? nearest(x) : null);
-          }}
-          onPointerMove={move}
-          onPointerUp={() => (grab.current = null)}
-          onPointerCancel={() => (grab.current = null)}
-        >
-          <svg viewBox="0 0 100 120" aria-hidden>
-            <path className="ground" d={e.plan.ground} />
-            {e.plan.lines && <path className="lines" d={e.plan.lines} />}
-          </svg>
-          {places.map((p) => {
-            const Glyph = kindOf(p.kind).glyph;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                data-id={p.id}
-                data-kind={p.kind}
-                data-area={p.w > 0 ? "" : undefined}
-                aria-pressed={on === p.id}
-                title={tiny(p) ? p.name : undefined}
-                aria-label={`${p.name}. Press the arrow keys to move it.`}
-                style={{
-                  left: `${p.x}%`,
-                  top: `${(p.y / 120) * 100}%`,
-                  ...(p.w > 0 && {
-                    width: `${p.w}%`,
-                    height: `${(p.h / 120) * 100}%`,
-                  }),
-                }}
-                onPointerDown={(x) => down(x, p)}
-                onFocus={() => setOn(p.id)}
-                onKeyDown={(x) => keys(x, p)}
-              >
-                {tiny(p) ? (
-                  <span>
-                    {e.stands.find((s) => s.name === p.name)?.stand ??
-                      p.name[0]}
-                  </span>
-                ) : (
-                  <>
-                    <Glyph aria-hidden />
-                    <span>{p.name}</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-          {!places.length && (
-            <p className="none">An empty yard. Start with the way in.</p>
-          )}
+        <div className="ev-mapside">
+          <div className="bar">
+            <div
+              className="ev-mapview"
+              role="group"
+              aria-label="How the map looks"
+            >
+              {(["2d", "3d"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={seen === v}
+                  onClick={() => setSeen(v)}
+                >
+                  {v.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            {seen === first ? (
+              <p>
+                <Check aria-hidden />
+                Visitors see this first
+              </p>
+            ) : (
+              <Btn kind="ghost" small onClick={() => draw({ first: seen })}>
+                Show visitors this first
+              </Btn>
+            )}
+          </div>
+          <div
+            className="ev-plan"
+            data-tilt={view.t > 0 || undefined}
+            data-placing={(placing && !!own) || undefined}
+            ref={plan}
+            onPointerDown={(x) => (thumb.current = x.pointerType === "touch")}
+            onClick={(x) => {
+              // Not on the way down: that thumb may be about to scroll the page.
+              if (x.target === x.currentTarget)
+                setOn(thumb.current ? nearest(x) : null);
+            }}
+            onPointerMove={move}
+            onPointerUp={() => (grab.current = null)}
+            onPointerCancel={() => (grab.current = null)}
+          >
+            <MapGround plan={e.plan} places={places} view={view} on={on} />
+            {places.map((p) => {
+              const Glyph = kindOf(p.kind).glyph;
+              const [x, y] = view.to(p.x, p.y, TALL[p.kind]);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-id={p.id}
+                  data-kind={p.kind}
+                  data-area={p.w > 0 ? "" : undefined}
+                  aria-pressed={on === p.id}
+                  title={tiny(p) ? p.name : undefined}
+                  aria-label={`${p.name}. Press the arrow keys to move it.`}
+                  style={{
+                    left: `${x}%`,
+                    top: `${(y / 120) * 100}%`,
+                    ...(p.w > 0 &&
+                      !view.t && {
+                        width: `${p.w}%`,
+                        height: `${(p.h / 120) * 100}%`,
+                      }),
+                  }}
+                  onPointerDown={(x) => down(x, p)}
+                  onFocus={() => setOn(p.id)}
+                  onKeyDown={(x) => keys(x, p)}
+                >
+                  {tiny(p) ? (
+                    <span>
+                      {e.stands.find((s) => s.name === p.name)?.stand ??
+                        p.name[0]}
+                    </span>
+                  ) : (
+                    <>
+                      <Glyph aria-hidden />
+                      <span>{p.name}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+            {placing && own && !view.t && (
+              <OwnPlanFrame
+                own={own}
+                map={plan}
+                onChange={(change) => draw({ own: { ...own, ...change } })}
+              />
+            )}
+            {!places.length && !own && (
+              <p className="none">An empty yard. Start with the way in.</p>
+            )}
+          </div>
         </div>
         <aside aria-label="Map tools">
-          {place ? (
+          {placing && own ? (
+            <OwnPlanEditor
+              flat={seen === "2d"}
+              own={own}
+              onChange={(change) => draw({ own: { ...own, ...change } })}
+              onRemove={takeOff}
+              onDone={() => setPlacing(false)}
+            />
+          ) : place ? (
             <div className="k-form ev-form gap-5!" key={place.id}>
               <div className="flex items-center justify-between">
                 <h2 className="k-h2">{kindOf(place.kind).name}</h2>
@@ -301,6 +376,18 @@ export function VenueMap() {
             </div>
           ) : (
             <>
+              <OwnPlanRow
+                own={own}
+                onPick={(p) => {
+                  draw({ own: p });
+                  setSeen("2d");
+                  setPlacing(true);
+                }}
+                onOpen={() => {
+                  setSeen("2d");
+                  setPlacing(true);
+                }}
+              />
               <h2 className="k-h2">Add to the map</h2>
               <div className="ev-kinds">
                 {KINDS.map(({ glyph: Glyph, ...k }) => (

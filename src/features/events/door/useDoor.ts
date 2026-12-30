@@ -3,6 +3,7 @@ import { NOW, TODAY } from "../lib";
 import { doorDay, expected, inside } from "../stats";
 import { checkIn, undoCheckIn, undoVisit, useEvents, visit } from "../store";
 import type { Ev, Guest } from "../types";
+import { tally, type Who } from "./pins";
 import { look, type Result, type Seen, type Verdict } from "./scan";
 import { stamp, visits, type Spot } from "./spots";
 
@@ -14,7 +15,7 @@ interface Last {
 const NOBODY: Seen = {};
 
 /** Everything the scanner knows. Before the event it runs as practice, and nothing it scans counts. */
-export function useDoor(e: Ev, spot: Spot, show: string | null) {
+export function useDoor(e: Ev, spot: Spot, show: string | null, who?: Who) {
   const events = useEvents();
   const day = spot.day ?? doorDay(e);
   const practice = day !== TODAY;
@@ -96,6 +97,7 @@ export function useDoor(e: Ev, spot: Spot, show: string | null) {
     if (practice) setSeen({ ...now, [r.code]: { at: NOW, gate: spot.name } });
     else if (spot.kind === "gate") checkIn(e.id, r.code, day, spot.name, NOW);
     else visit(e.id, spot.id, r.code, NOW);
+    if (!practice && who) tally(e.id, who, 1);
     setLast({ code: r.code, name: r.guest?.name ?? r.code });
     if (link === "offline") setWaiting((n) => n + 1);
   };
@@ -109,6 +111,7 @@ export function useDoor(e: Ev, spot: Spot, show: string | null) {
       );
     else if (spot.kind === "gate") undoCheckIn(e.id, last.code, day);
     else undoVisit(e.id, spot.id, last.code);
+    if (!practice && who) tally(e.id, who, -1);
     if (link === "offline") setWaiting((n) => Math.max(0, n - 1));
     setLast(null);
     setResult(null);

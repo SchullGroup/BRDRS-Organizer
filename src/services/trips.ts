@@ -80,6 +80,8 @@ interface BackendTrip extends BackendTripBasics {
   depositAmount?: BackendDecimal;
   /** TODO(backend): not on the trip yet either. */
   depositRefundable?: boolean;
+  /** TODO(backend): not on the trip yet. A draft needs it to remember the date; once the wallet is on, it's the first payment's. */
+  depositDueDate?: string | null;
   maxGroupSize: number | null;
   rsvpDeadline: string | null;
   approvalThreshold: BackendDecimal;
@@ -449,6 +451,8 @@ export interface TripInput {
   /** What holds a place. The wallet's payment dates are worked out from it. */
   deposit: number | null;
   depositBack?: boolean;
+  /** YYYY-MM-DD: the last day to pay it. */
+  depositDue?: string | null;
   maxGroupSize: number | null;
   approvalThreshold: number | null;
   currencies: Currency[];
@@ -473,6 +477,7 @@ const toTripBody = (input: TripInput) => ({
   budgetPerPerson: input.budgetPerPerson,
   depositAmount: input.deposit,
   depositRefundable: input.depositBack ?? true,
+  depositDueDate: (input.deposit && input.depositDue) || null,
   maxGroupSize: input.maxGroupSize,
   approvalThreshold: input.approvalThreshold,
   acceptedCurrencies: input.currencies,
@@ -496,6 +501,7 @@ const savedBody = (trip: Trip): TripBody => ({
   budgetPerPerson: trip.budgetPerPerson || null,
   depositAmount: trip.deposit,
   depositRefundable: trip.depositBack ?? true,
+  depositDueDate: trip.depositDue ?? null,
   maxGroupSize: trip.maxGroupSize,
   approvalThreshold: trip.approvalThreshold,
   acceptedCurrencies: trip.currencies,
@@ -711,6 +717,7 @@ export const tripsService = {
       budgetPerPerson,
       deposit: Number(trip.depositAmount ?? 0) || null,
       depositBack: trip.depositRefundable ?? true,
+      depositDue: trip.depositDueDate ? toDay(trip.depositDueDate) : null,
       maxGroupSize: trip.maxGroupSize,
       cities: trip.cities,
       approvalThreshold:
@@ -757,6 +764,17 @@ export const tripsService = {
     await api.patch(tripUrl(trip.id), {
       ...changes,
       ...(publish && { publish: true }),
+    });
+  },
+
+  /** Keeps the invitation in step when the deposit is changed in the group wallet. */
+  setDeposit: async (
+    tripId: string,
+    deposit: { amount: number; due: string | null } | null,
+  ) => {
+    await api.patch(tripUrl(tripId), {
+      depositAmount: deposit?.amount ?? null,
+      depositDueDate: deposit?.due ?? null,
     });
   },
 
