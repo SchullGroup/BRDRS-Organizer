@@ -1,16 +1,19 @@
 import { useState } from "react";
 import { Shuffle } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { Btn, Card, Notice, Page, PickOne, Pills, Toggle } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
 import { many, num, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { tap } from "../live/saving";
 import { useEv } from "../parts/useEv";
-import { edit } from "../store";
 import type { BadgeDesign } from "../types";
 import { BATCHES, SIZES, wearers, type Batch } from "./badge";
 import { BadgeCard } from "./BadgeCard";
 import { PhonePreview, PhoneRules } from "./PhoneBadge";
 import { onPhone, rulesOf, type When } from "./phoneRules";
+import { askForNames, setBadge } from "./printing";
 
 export function Badges() {
   const e = useEv();
@@ -21,14 +24,17 @@ export function Badges() {
   const [side, setSide] = useState<"front" | "back">("front");
   const [at, setAt] = useState(0);
   const [which, setWhich] = useState<Batch[]>(["guests", "people", "team"]);
-  const put = (change: Partial<BadgeDesign>) =>
-    edit(e.id, { badge: { ...b, ...change } });
+  const edits = may(e, "page");
+  const put = (change: Partial<BadgeDesign>) => void setBadge(e, change);
+  const [asking, setAsking] = useState(false);
   // One of each kind to look at: someone on the bill, someone on the team, a guest, and a very long name.
   const guests = wearers(e, ["guests"]);
   const faces = [
-    ...wearers(e, ["people"]).slice(0, 1),
-    ...guests.slice(0, 1),
-    ...wearers(e, ["team"]).slice(0, 1),
+    ...(LIVE && phone ? guests.filter((g) => g.name).slice(0, 5) : []),
+    ...(LIVE && phone ? [] : wearers(e, ["people"]).slice(0, 1)),
+    ...(LIVE && phone
+      ? []
+      : [...guests.slice(0, 1), ...wearers(e, ["team"]).slice(0, 1)]),
     {
       id: "long",
       name: "Oluwaseyifunmi Adebayo-Richardson",
@@ -41,7 +47,7 @@ export function Badges() {
   const who = faces[at % faces.length];
   const all = wearers(e, which);
   const sheets = Math.ceil(all.length / SIZES[b.size].page);
-  const nameless = (phone ? rulesOf(b).who : which).includes("guests")
+  const nameless = (phone && !LIVE ? rulesOf(b).who : which).includes("guests")
     ? guests.filter((g) => !g.name).length
     : 0;
   const twoSides = b.back !== "blank" && b.size === "a6";
@@ -52,9 +58,19 @@ export function Badges() {
         <Btn
           small
           kind="white"
-          onClick={() =>
-            toast(`Asked ${num(nameless)} people to add their names`)
-          }
+          busy={asking}
+          onClick={async () => {
+            setAsking(true);
+            await tap(async () => {
+              const asked = await askForNames(e, nameless);
+              toast(
+                asked === 1
+                  ? "Asked 1 person to add their names"
+                  : `Asked ${num(asked)} people to add their names`,
+              );
+            });
+            setAsking(false);
+          }}
         >
           Ask for names
         </Btn>
@@ -67,7 +83,7 @@ export function Badges() {
   );
 
   return (
-    <Page title="Badges" intro="Changes save as you go.">
+    <Page title="Badges" intro={edits && "Changes save as you go."}>
       <div className="bg-desk">
         <div
           className="bg-show"
@@ -80,7 +96,15 @@ export function Badges() {
             key={`${who.id}${side}${phone ? time : ""}`}
           >
             {phone ? (
-              <PhonePreview e={e} b={b} who={who} at={time} />
+              <PhonePreview
+                e={e}
+                // What the badge on the live page shows.
+                b={
+                  LIVE ? { ...b, company: true, photo: false, days: false } : b
+                }
+                who={who}
+                at={time}
+              />
             ) : (
               <BadgeCard e={e} b={b} who={who} side={side} />
             )}
@@ -121,7 +145,7 @@ export function Badges() {
             </Btn>
           </div>
         </div>
-        <div className="grid gap-7">
+        <fieldset disabled={!edits} className="grid min-w-0 gap-7">
           <PickOne<BadgeDesign["size"] | "phone">
             label="Kind of badge"
             value={phone ? "phone" : b.size}
@@ -145,7 +169,7 @@ export function Badges() {
           />
           {phone && <PhoneRules e={e} b={b} put={put} />}
           {phone && onPhone(e) && askNames}
-          <div className="grid gap-3" hidden={phone && !onPhone(e)}>
+          <div className="grid gap-3" hidden={phone && (LIVE || !onPhone(e))}>
             {phone ? (
               <span className="k-legend">
                 What it shows, the same as your printed ones
@@ -160,7 +184,11 @@ export function Badges() {
             )}
             <Toggle
               title="What they do"
-              note="Speakers have this already. Guests add their own when they name their ticket"
+              note={
+                LIVE
+                  ? "For your line-up and team. Guests have their name and ticket"
+                  : "Speakers have this already. Guests add their own when they name their ticket"
+              }
               on={b.company}
               onChange={(company) => put({ company })}
             />
@@ -175,7 +203,11 @@ export function Badges() {
             {!phone && (
               <Toggle
                 title="Code to scan"
-                note="For sessions, stands and swapping details"
+                note={
+                  LIVE
+                    ? "On guests’ badges, for the gate, sessions and stands"
+                    : "For sessions, stands and swapping details"
+                }
                 on={b.code}
                 onChange={(code) => put({ code })}
               />
@@ -204,7 +236,7 @@ export function Badges() {
               />
             </div>
           )}
-        </div>
+        </fieldset>
       </div>
       {!phone && (
         <Card title="Print">

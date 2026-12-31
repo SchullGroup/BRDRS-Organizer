@@ -52,30 +52,58 @@ function topicOf(metadata: Record<string, unknown>): NotificationTopic {
   return "trip";
 }
 
-/**
- * TODO(backend): send `eventId` with event notifications, and `topic` with these.
- * Without a topic, a trip's go to its home page.
- */
+/** By `topic` in the samples. For real, `path` says which page. */
 const EVENT_PAGES: Record<string, string> = {
   refund: "orders?tab=asked",
   sales: "sales",
   "sold-out": "tickets",
   summary: "summary",
 };
-const MONEY_PAGES: Record<string, string> = {
+/** By `topic` in the samples, and by `event` or `kind` for real. The rest open the trip's home page. */
+const TRIP_PAGES: Record<string, string> = {
   late: "collect?tab=late",
   paid: "collect",
   refund: "refund",
   deadline: "members",
+  UNPAID: "collect?tab=late",
+  PAYMENT: "collect",
+  AUTO_CHARGE: "collect",
+  AUTO_CHARGE_FAILED: "collect?tab=late",
+  AUTO_CHARGE_GAVE_UP: "collect?tab=late",
+  MEMBER_LEFT: "collect",
+  SHARE_ASK: "collect",
+  RSVP: "members",
+  RSVP_CLOSED: "members",
+  INVITE_DECLINED: "members",
+  HANDED_OVER: "team",
+  STOPPED_HELPING: "team",
+  REVIEWS_ASKED: "finished",
+  TRIP_CANCELLED: "cancel",
+  SPLIT_NUDGE: "splits",
+  SETTLE_UP: "settlement",
+};
+const ABOUT: Record<string, string> = {
+  refundId: "collect",
+  pollId: "itinerary",
+  suggestionId: "itinerary",
+  messageId: "messages",
 };
 function pageOf(metadata: Record<string, unknown> | null) {
   const topic = text(metadata?.topic) ?? "";
   const eventId = text(metadata?.eventId);
-  if (eventId) return eventPath(eventId, EVENT_PAGES[topic]);
+  if (eventId)
+    return eventPath(
+      eventId,
+      text(metadata?.path)?.replace(/^\//, "") || EVENT_PAGES[topic],
+    );
   const tripId = text(metadata?.tripId);
-  return tripId && MONEY_PAGES[topic]
-    ? tripPath(tripId, MONEY_PAGES[topic])
-    : undefined;
+  const about = Object.keys(ABOUT).find((key) => text(metadata?.[key]));
+  const page =
+    TRIP_PAGES[
+      topic || (text(metadata?.event) ?? text(metadata?.kind) ?? "")
+    ] ??
+    (about && ABOUT[about]);
+  return tripId && page ? tripPath(tripId, page) : undefined;
 }
 
 const toNotification = (n: BackendNotification): AppNotification => {

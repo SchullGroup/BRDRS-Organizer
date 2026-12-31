@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronDown, EllipsisVertical } from "lucide-react";
-import { Empty } from "@/kit/kit";
+import { Empty, Notice } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
 import { PageHeader } from "@/components/PageHeader";
 import { Avatar } from "@/components/ui/Avatar";
@@ -24,6 +25,7 @@ import { RSVP_SECTION, tripPath } from "@/config/navigation";
 import { useAction } from "@/hooks/useAction";
 import {
   daysUntil,
+  firstName,
   formatMoney,
   formatShortDate,
   formatTimeAgo,
@@ -35,13 +37,14 @@ import {
 import {
   canChangeMoney,
   isUnanswered,
-  memberOwes,
+  STANDING_LABELS,
+  stillOwes,
   memberShare,
   reminderCandidates,
   tripStats,
 } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
-import type { ReminderKind } from "@/services/trips";
+import { tripsService, type ReminderKind } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type { AssignableRole, Member, Rsvp, Trip } from "@/types/trip";
 import { InviteDialog } from "./InviteDialog";
@@ -77,7 +80,7 @@ const RSVP_BADGE: Record<Rsvp, { label: string; tone: BadgeTone }> = {
 };
 
 /** Owes some of their share: anyone who hasn't declined, as the backend counts it. */
-const isUnpaid = (trip: Trip, m: Member) => memberOwes(trip, m) > 0;
+const isUnpaid = stillOwes;
 
 function matchesTab(trip: Trip, member: Member, tab: Tab) {
   if (tab === "going") return member.rsvp === "going";
@@ -111,6 +114,7 @@ export const MembersPage = () => {
   const [inviting, setInviting] = useState(false);
   const { pending, error, run } = useAction();
   const invited = trip.members.filter((m) => !m.isYou);
+  const cancelled = LIVE && trip.status === "cancelled";
 
   const tab = (TABS.find((t) => t.value === params.get("tab"))?.value ??
     "all") as Tab;
@@ -157,54 +161,63 @@ export const MembersPage = () => {
         title="Members & RSVP"
         description="Who’s in, who’s thinking about it and who still owes."
         actions={
-          <>
-            <Button onClick={() => setInviting(true)}>Invite people</Button>
-            <ReminderMenu
-              trip={trip}
-              selected={[]}
-              onPick={(kind) =>
-                remind(
-                  kind,
-                  reminderCandidates(trip, kind).map((m) => m.id),
-                )
-              }
-            />
-          </>
+          !cancelled && (
+            <>
+              <Button onClick={() => setInviting(true)}>Invite people</Button>
+              <ReminderMenu
+                trip={trip}
+                selected={[]}
+                onPick={(kind) =>
+                  remind(
+                    kind,
+                    reminderCandidates(trip, kind).map((m) => m.id),
+                  )
+                }
+              />
+            </>
+          )
         }
       />
+      {cancelled && (
+        <Notice title="This trip was cancelled">
+          You can look back at who was coming. Nobody can join it now.
+        </Notice>
+      )}
 
       <FormAlert message={error} />
 
       {trip.joinRequests.length > 0 && <JoinRequestsCard trip={trip} />}
 
-      <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-2">
-        {invited.length > 0 && (
-          <AnswersCard
-            trip={trip}
-            onRemind={() =>
-              remind(
-                "rsvp",
-                reminderCandidates(trip, "rsvp").map((m) => m.id),
-              )
+      {!cancelled && (
+        <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-2">
+          {invited.length > 0 && (
+            <AnswersCard
+              trip={trip}
+              onRemind={() =>
+                remind(
+                  "rsvp",
+                  reminderCandidates(trip, "rsvp").map((m) => m.id),
+                )
+              }
+            />
+          )}
+          <SectionCard
+            title="Invite link"
+            className={cn(!invited.length && "xl:col-span-2")}
+            note={
+              trip.approveJoinRequests
+                ? "People who open it ask to join, and you say yes or no."
+                : "Anyone who opens it can join."
             }
-          />
-        )}
-        <SectionCard
-          title="Invite link"
-          className={cn(!invited.length && "xl:col-span-2")}
-          note={
-            trip.approveJoinRequests
-              ? "People who open it ask to join, and you say yes or no."
-              : "Anyone who opens it can join."
-          }
-        >
-          <InviteLink trip={trip} />
-          <InviteLinkSettings
-            trip={trip}
-            className="mt-6 border-t border-(--line) pt-5"
-          />
-        </SectionCard>
-      </div>
+          >
+            <InviteLink trip={trip} />
+            <InviteLinkSettings
+              trip={trip}
+              className="mt-6 border-t border-(--line) pt-5"
+            />
+          </SectionCard>
+        </div>
+      )}
 
       <InviteDialog
         trip={trip}
@@ -732,6 +745,10 @@ const MemberRow = ({
               ? `Had paid ${formatMoney(member.paid, trip.currency)}`
               : "Nothing to pay"}
           </span>
+        ) : member.standing ? (
+          <Badge tone={STANDING_LABELS[member.standing].tone}>
+            {STANDING_LABELS[member.standing].label}
+          </Badge>
         ) : (
           <div className="flex w-42 flex-col gap-2 min-[721px]:max-xl:w-30">
             <p className="tabular-nums text-(--soft)">
@@ -831,7 +848,8 @@ const MemberMenu = ({
   // The organizer's role can't change, nor can you change your own; the
   // organizer can still be excused from paying.
   const fixed = isFixed(member);
-  const hasPaid = member.paid > 0;
+  const hasPaid =
+    member.paid > 0 || member.standing === "paid" || member.standing === "part";
   const documents = trip.documents.filter((d) => d.ownerId === member.id);
   const promoted = member.role === "co-organizer";
 
@@ -862,7 +880,7 @@ const MemberMenu = ({
                 {promoted ? "Make them a member" : "Make them a co-organiser"}
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!memberOwes(trip, member)}
+                disabled={!stillOwes(trip, member)}
                 onSelect={() => onRemind("payment")}
               >
                 Remind them to pay
@@ -873,6 +891,21 @@ const MemberMenu = ({
               >
                 Ask to answer the RSVP
               </DropdownMenuItem>
+              {LIVE && member.rsvp === "pending" && (
+                <DropdownMenuItem
+                  disabled={busy || trip.status === "draft"}
+                  onSelect={() =>
+                    void run(async () => {
+                      await tripsService.inviteAgain(trip.id, member.id);
+                      toast(
+                        `${firstName(member.name)} has been sent a new link`,
+                      );
+                    }, `We couldn’t send ${member.name} a new link. Try again.`)
+                  }
+                >
+                  Send the invitation again
+                </DropdownMenuItem>
+              )}
             </>
           )}
           <DropdownMenuItem

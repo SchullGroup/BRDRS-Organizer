@@ -1,38 +1,46 @@
 /* Every number shown on the pages is worked out here from the orders and guests, so they always agree. */
+import { LIVE } from "@/config/env";
 import { addDays, eventDays, many, shortDay, TODAY } from "./lib";
 import { noPin } from "./places";
-import type { Ev, Guest, Masquerader, Tier } from "./types";
+import type { Ev, Guest, Masquerader, Sums, Tier } from "./types";
 import type { Tone } from "@/kit/kit";
 
 /** Tickets sold or given away, not counting refunds. */
 export const sold = (e: Ev, tier: Tier) =>
+  tier.count?.sold ??
   e.guests.filter((g) => g.tier === tier.id && g.state === "valid").length /
-  tier.people;
+    tier.people;
 export const held = (e: Ev, tier: Tier) =>
+  tier.count?.held ??
   e.holds.filter((h) => h.tier === tier.id).reduce((n, h) => n + h.count, 0);
 /** Kept aside for people on the waiting list who have been offered one. */
 export const offered = (e: Ev, tier: Tier) =>
+  tier.count?.offered ??
   e.waiting
     .filter((w) => w.state === "offered" && (w.offer ?? w.tier) === tier.id)
     .reduce((n, w) => n + w.count, 0);
 export const left = (e: Ev, tier: Tier) =>
+  tier.count?.left ??
   Math.max(0, tier.capacity - sold(e, tier) - held(e, tier) - offered(e, tier));
 
 export type TierState = "onsale" | "soldout" | "early" | "ended" | "paused";
 export const tierState = (e: Ev, t: Tier): TierState =>
   isOver(e)
     ? "ended"
-    : t.paused || e.status === "postponed" || e.status === "unpublished"
-      ? "paused"
-      : t.opens && t.opens > TODAY
-        ? "early"
-        : t.closes && t.closes < TODAY
-          ? "ended"
-          : left(e, t) === 0
-            ? "soldout"
-            : "onsale";
+    : t.count
+      ? t.count.state
+      : t.paused || e.status === "postponed" || e.status === "unpublished"
+        ? "paused"
+        : t.opens && t.opens > TODAY
+          ? "early"
+          : t.closes && t.closes < TODAY
+            ? "ended"
+            : left(e, t) === 0
+              ? "soldout"
+              : "onsale";
 
-export function totals(e: Ev) {
+export function totals(e: Ev): Sums {
+  if (e.sums) return e.sums;
   const money = e.orders.filter(
     (o) => o.state === "paid" || o.state === "part" || o.state === "refunded",
   );
@@ -54,8 +62,13 @@ export function totals(e: Ev) {
 
 /** Everything BRDRS is holding for this event. Fees a vendor paid the organiser directly aren't part of it. */
 export function holding(e: Ev) {
+  if (e.payoutPlan) {
+    const { merch, total } = e.payoutPlan.holding;
+    return { costumes: 0, merch, fees: 0, total };
+  }
   const tickets = totals(e);
-  const costumes = e.masquerade.reduce((n, m) => n + m.paid, 0);
+  // A real band's money is its own, whoever's event it's on.
+  const costumes = LIVE ? 0 : e.masquerade.reduce((n, m) => n + m.paid, 0);
   const merch = e.merch.reduce((n, m) => n + m.sold * m.price, 0);
   const fees = e.stands
     .filter((s) => s.state === "confirmed" && !s.direct)
@@ -77,8 +90,19 @@ export const expected = (e: Ev, day: string) => {
 export const inside = (e: Ev, day: string) =>
   expected(e, day).filter((g) => g.in[day]);
 
+/** How many are inside today, for when the whole guest list isn't here. */
+export const cameIn = (e: Ev) => e.sums?.inside ?? inside(e, doorDay(e)).length;
+
 /** Tickets and money for each day of the last `n` days on sale. */
 export function byDay(e: Ev, n: number) {
+  if (e.sums?.byDay) {
+    const last = e.sums.byDay.slice(-n);
+    return {
+      days: last.map((d) => shortDay(d.day)),
+      tickets: last.map((d) => d.tickets),
+      money: last.map((d) => d.money),
+    };
+  }
   const end =
     e.status === "finished" || e.status === "cancelled"
       ? (e.start ?? TODAY).slice(0, 10)
@@ -106,6 +130,7 @@ export function byDay(e: Ev, n: number) {
 }
 
 export function byCity(e: Ev) {
+  if (e.sums?.byCity) return e.sums.byCity;
   const count = new Map<string, number>();
   for (const o of e.orders)
     if (o.state === "paid" && !o.free)
@@ -136,7 +161,8 @@ export const costume = (e: Ev, m: Masquerader) =>
     .find((s) => s.id === m.section)
     ?.tiers.find((t) => t.id === m.tier);
 export const owes = (e: Ev, m: Masquerader) =>
-  m.released ? 0 : Math.max(0, (costume(e, m)?.price ?? 0) - m.paid);
+  m.owed ??
+  (m.released ? 0 : Math.max(0, (costume(e, m)?.price ?? 0) - m.paid));
 export const taken = (e: Ev, section: string, tier: string, size?: string) =>
   e.masquerade.filter(
     (m) =>
@@ -148,6 +174,8 @@ export const taken = (e: Ev, section: string, tier: string, size?: string) =>
 
 export const STATUS: Record<Ev["status"], { tone: Tone; name: string }> = {
   draft: { tone: "plain", name: "Draft" },
+  checking: { tone: "info", name: "With BRDRS to check" },
+  changes: { tone: "warn", name: "Changes needed" },
   onsale: { tone: "good", name: "On sale" },
   live: { tone: "info", name: "Happening now" },
   unpublished: { tone: "warn", name: "Taken down" },
@@ -165,6 +193,10 @@ export interface Job {
   /** Can't go on sale without it. */
   must: boolean;
 }
+/** Orders whose buyer is waiting to hear about their money. */
+export const askedBack = (e: Ev) =>
+  e.sums?.asked ?? e.orders.filter((o) => o.asked).length;
+
 /** What's left before launch. */
 export function jobs(e: Ev): Job[] {
   const { line, about } = e.page.saved;
@@ -266,7 +298,7 @@ export function needs(e: Ev): Job[] {
   ) => {
     if (n) list.push({ id, title, note, to, done: false, must: false });
   };
-  const asked = e.orders.filter((o) => o.asked).length;
+  const asked = askedBack(e);
   add(
     asked,
     "refunds",
@@ -300,7 +332,9 @@ export function needs(e: Ev): Job[] {
     "Say yes or no, and give them a place",
     "stands",
   );
-  const unnamed = e.guests.filter((g) => g.state === "valid" && !g.name).length;
+  const unnamed =
+    e.sums?.unnamed ??
+    e.guests.filter((g) => g.state === "valid" && !g.name).length;
   add(
     unnamed,
     "names",
@@ -323,10 +357,14 @@ export const blockers = (e: Ev) => jobs(e).filter((j) => j.must && !j.done);
 export const guestName = (g: Guest) => g.name ?? "No name yet";
 export const tierName = (e: Ev, id: string) =>
   e.tiers.find((t) => t.id === id)?.name ?? "Ticket";
+/** Not public yet: still being built, or with BRDRS to check. */
+export const isDraft = (e: Ev) =>
+  e.status === "draft" || e.status === "checking" || e.status === "changes";
 export const isOver = (e: Ev) =>
   e.status === "finished" || e.status === "cancelled";
 /** The event day the door is working on: today if it's one of them, otherwise the first. */
 export const doorDay = (e: Ev) => {
+  if (e.today) return e.today;
   const days = eventDays(e);
   return days.includes(TODAY) ? TODAY : (days[0] ?? TODAY);
 };

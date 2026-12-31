@@ -1,11 +1,11 @@
-import type { Currency } from "@/types/trip";
+import type { Currency, Permission } from "@/types/trip";
 
 export interface Due {
   /** YYYY-MM-DD */
   on: string;
   amount: number;
 }
-export type Can = "invite" | "plan" | "money" | "remind" | "bookings";
+export type Can = Permission;
 export interface Person {
   id: string;
   name: string;
@@ -28,13 +28,44 @@ export interface Person {
     state: "waiting" | "returned";
     why?: string;
   };
-  history: { on: string; amount: number; how: string }[];
+  history: {
+    /** Set while a payment made by hand can still be taken off again. */
+    undo?: string;
+    on: string;
+    amount: number;
+    how: string;
+  }[];
+  /** Paid to the organiser by hand, and not in the group wallet yet. */
+  cash?: number;
+  /** Parts of their share they don't have to pay. */
+  waived?: { on: string; amount: number; why?: string }[];
   reminded?: string;
   /** They can't come any more. */
   out?: { on: string; said?: string };
   refund?: { amount: number; on: string; state: "sent" | "stuck" };
   /** What a co-organiser is allowed to do. */
   can?: Can[];
+}
+/** One amount going back to one person. A refund can be several: one for each payment it came from. */
+export interface Refund {
+  id: string;
+  person: string;
+  name: string;
+  amount: number;
+  /** `short` waits for money in the wallet; `hand` is cash the organiser gives back themselves. */
+  state: "coming" | "hand" | "short" | "stuck" | "sent";
+  why?: string;
+  on: string;
+}
+/** Part of someone's share the group no longer has, since they left. */
+export interface Gap {
+  id: string;
+  name: string;
+  amount: number;
+  /** `asked` is everyone, to pay a part each. `offered` is their place, to somebody new. */
+  state: "open" | "asked" | "offered";
+  yes: number;
+  toAnswer: number;
 }
 export interface Cost {
   id: string;
@@ -57,6 +88,9 @@ export interface GroupTrip {
   currency: Currency;
   img: string;
   people: Person[];
+  /** Every refund, newest first. Samples only have the ones on each person. */
+  refunds?: Refund[];
+  gaps?: Gap[];
   costs: Cost[];
   /** BRDRS service fee, inside what people pay. */
   fee: number;
@@ -64,6 +98,8 @@ export interface GroupTrip {
   autoRemind: boolean;
   /** The group wallet has no payment dates yet, so nothing can be late. */
   noDates?: boolean;
+  /** What everyone pays and when, unless they have their own dates. */
+  dates?: Due[];
   /** Co-organisers who haven't answered yet. */
   asked: { id?: string; name?: string; contact: string; can: Can[] }[];
   cancelled?: { on: string; why: string };

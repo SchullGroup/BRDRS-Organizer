@@ -1,10 +1,13 @@
 import { daysUntil } from "@/components/format";
 import type { Trip } from "@/types/trip";
 
-export const INVITE_HOST = "brdrs.app/join";
+const base = (trip: Trip) => trip.inviteBase ?? "https://brdrs.app/join/";
 
-export const inviteUrl = (trip: Trip) =>
-  `https://${INVITE_HOST}/${trip.inviteCode}`;
+export const inviteUrl = (trip: Trip) => base(trip) + trip.inviteCode;
+
+/** The same, the way people read it: "brdrs.app/join/". */
+export const inviteHost = (trip: Trip) =>
+  base(trip).replace(/^https?:\/\//, "");
 
 /** What's typed for the end of the link, as it will look: "Old Girls 27!" → "old-girls-27". */
 export const cleanCode = (typed: string) =>

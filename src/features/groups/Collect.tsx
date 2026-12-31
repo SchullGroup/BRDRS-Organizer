@@ -1,5 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
+import { LIVE } from "@/config/env";
 import { errorMessage } from "@/services/api/client";
 import {
   Btn,
@@ -16,7 +17,7 @@ import {
 } from "@/kit/kit";
 import { Mascot } from "@/kit/Mascot";
 import { toast } from "@/kit/toast";
-import { TripGate, type TripProps } from "./Gate";
+import { MoneyOff, TripGate, type TripProps } from "./Gate";
 import {
   day,
   daysTo,
@@ -32,6 +33,8 @@ import {
   waiting,
   type Standing,
 } from "./lib";
+import { Gaps } from "./Gaps";
+import { RefundList } from "./RefundList";
 import { PersonSheet } from "./PersonSheet";
 import { RemindSheet } from "./Remind";
 import { Strip } from "./Strip";
@@ -43,7 +46,7 @@ export const Collect = () => (
 
 const LOOK: Record<Standing, [Tone, string]> = {
   paid: ["good", "Paid"],
-  waiting: ["info", "On its way"],
+  waiting: ["info", LIVE ? "Bank transfer started" : "On its way"],
   returned: ["bad", "Bank sent it back"],
   late: ["bad", "Late"],
   track: ["plain", "On track"],
@@ -53,7 +56,7 @@ const LOOK: Record<Standing, [Tone, string]> = {
 const TABS = ["all", "late", "bank", "plans"] as const;
 type Tab = (typeof TABS)[number];
 
-function CollectPage({ trip, path, co, does }: TripProps) {
+function CollectPage({ trip, path, co, blind, does }: TripProps) {
   const [q, setQ] = useSearchParams(),
     tab = TABS.find((t) => t === q.get("tab")) ?? "all",
     [open, setOpen] = useState<string | null>(q.get("person")),
@@ -69,6 +72,9 @@ function CollectPage({ trip, path, co, does }: TripProps) {
   const bank = all.filter((p) => p.bank),
     plans = all.filter((p) => p.onPlan),
     out = trip.people.filter((p) => p.out && p.paid && !p.refund),
+    unsent = (trip.refunds ?? []).filter(
+      (r) => r.state !== "sent" && r.state !== "coming",
+    ),
     done = target > 0 && paid >= target,
     next = all
       .flatMap(toCome)
@@ -86,6 +92,12 @@ function CollectPage({ trip, path, co, does }: TripProps) {
     );
   const rows = tab === "late" ? late : tab === "plans" ? plans : all,
     chase = late.filter((p) => !p.you).map((p) => p.id);
+  if (blind)
+    return (
+      <Page title="Collect money" back={{ to: path(), label: trip.name }}>
+        <MoneyOff boss={boss?.name} to={path("messages")} />
+      </Page>
+    );
   if (trip.status === "cancelled" || trip.status === "finished")
     return (
       <Page title="Collect money" back={{ to: path(), label: trip.name }}>
@@ -130,8 +142,9 @@ function CollectPage({ trip, path, co, does }: TripProps) {
           <div>
             <h2>Everyone’s paid</h2>
             <p>
-              All {money(target, c)} is in the group wallet, ready to pay for
-              the trip.
+              {trip.cash
+                ? `All ${money(target, c)} is in. ${money(trip.cash, c)} of it was paid by hand and isn’t in the group wallet yet.`
+                : `All ${money(target, c)} is in the group wallet, ready to pay for the trip.`}
             </p>
           </div>
           <Btn to={path("wallet")}>Open the group wallet</Btn>
@@ -151,6 +164,12 @@ function CollectPage({ trip, path, co, does }: TripProps) {
             : "Say how much each person pays and by when, and it all shows up here."}
         </Notice>
       )}
+      {unsent.length > 0 && (
+        <Card flush title="Refunds still to go">
+          <RefundList {...{ trip, does, co }} refunds={unsent} />
+        </Card>
+      )}
+      <Gaps {...{ trip, does }} />
       {out.map((p) => (
         <Notice
           key={p.id}
@@ -184,9 +203,13 @@ function CollectPage({ trip, path, co, does }: TripProps) {
           label="Payments"
           items={[
             {
-              label: "On its way",
+              label: LIVE ? "By bank transfer" : "On its way",
               value: money(way, c),
-              note: way ? "From people’s banks" : "Nothing waiting",
+              note: !way
+                ? "Nothing waiting"
+                : LIVE
+                  ? "Started, not in yet"
+                  : "From people’s banks",
             },
             {
               label: "Late",
@@ -196,7 +219,10 @@ function CollectPage({ trip, path, co, does }: TripProps) {
             },
             {
               label: "Still to come",
-              value: money(Math.max(0, target - paid - way - lateSum), c),
+              value: money(
+                Math.max(0, target - paid - (LIVE ? 0 : way) - lateSum),
+                c,
+              ),
               note: next ? `From ${day(next)}` : undefined,
             },
           ]}
@@ -314,7 +340,11 @@ function CollectPage({ trip, path, co, does }: TripProps) {
         <Card title="When we remind people for you">
           <Toggle
             title="Remind anyone with a payment coming up"
-            note="Three days before it’s due, on the day, and three days after. We stop as soon as they pay."
+            note={
+              LIVE
+                ? "Three days before it’s due, on the day, then every three days until they pay."
+                : "Three days before it’s due, on the day, and three days after. We stop as soon as they pay."
+            }
             on={trip.autoRemind}
             onChange={(on) => {
               does.autoRemind(on).then(
@@ -369,7 +399,11 @@ function Bank({
   return (
     <Card
       title="From people’s banks"
-      note="These usually take about 4 working days. We hold their place while we wait."
+      note={
+        LIVE
+          ? "They chose to pay by bank transfer. It counts once it lands."
+          : "These usually take about 4 working days. We hold their place while we wait."
+      }
     >
       {bank.map(
         (p) =>
@@ -379,12 +413,12 @@ function Bank({
               title={`${money(p.bank.amount, c)} from ${p.name}`}
               note={
                 p.bank.state === "waiting"
-                  ? `Sent ${day(p.bank.sent)}`
-                  : `Sent ${day(p.bank.sent)}, then returned. ${p.bank.why}.`
+                  ? `${LIVE ? "Started" : "Sent"} ${day(p.bank.sent)}`
+                  : `Sent ${day(p.bank.sent)}, then returned.${p.bank.why ? ` ${p.bank.why}.` : ""}`
               }
               end={
                 p.bank.state === "waiting" ? (
-                  <Status tone="info">On its way</Status>
+                  <Status tone="info">{LOOK.waiting[1]}</Status>
                 ) : (
                   <span className="flex flex-wrap items-center justify-end gap-2">
                     <Status tone="bad">Sent back</Status>

@@ -9,8 +9,10 @@ import {
   Table,
   TextArea,
 } from "@/kit/kit";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { downloadCsv } from "@/lib/csv";
 import { many, num } from "../lib";
+import { useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
 import { firstOpen, left, tierName } from "../stats";
 import { giveTickets } from "../store";
@@ -24,6 +26,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
   const [tier, setTier] = useState(firstOpen(e));
   const [step, setStep] = useState<"add" | "check" | "done">("add");
   const [sent, setSent] = useState(0);
+  const { busy, error, run } = useSaving();
   const known = useMemo(
     () =>
       new Set(
@@ -62,13 +65,14 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
           <>
             <Btn
               disabled={!good.length || over}
-              onClick={() => {
-                giveTickets(
-                  e.id,
-                  tier,
-                  good.map((r) => ({ name: r.name || null, email: r.email })),
-                );
-                setSent(good.length);
+              busy={busy}
+              onClick={async () => {
+                const people = good.map((r) => ({
+                  name: r.name || null,
+                  email: r.email,
+                }));
+                if (!(await run(() => giveTickets(e.id, tier, people)))) return;
+                setSent(people.length);
                 setStep("done");
               }}
             >
@@ -81,6 +85,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
         }
       >
         <div className="ev-gap">
+          <FormAlert message={error} />
           <Select
             label="Give them"
             value={tier}

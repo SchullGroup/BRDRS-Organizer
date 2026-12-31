@@ -1,4 +1,5 @@
 import type { Currency } from "@/types/trip";
+import { LIVE } from "@/config/env";
 import { formatMoney } from "@/lib/format";
 import type { GroupTrip, Person } from "./types";
 
@@ -44,12 +45,14 @@ export const first = (p: Person) => (p.you ? "You" : p.name.split(" ")[0]);
 /* ---------- Who owes what ---------- */
 export const waiting = (p: Person) =>
   p.bank?.state === "waiting" ? p.bank.amount : 0;
+/** A bank transfer someone has only started doesn't count until it lands. */
+const coming = (p: Person) => (LIVE ? 0 : waiting(p));
 export const owed = (p: Person) =>
-  p.out ? 0 : Math.max(0, p.share - p.paid - waiting(p));
+  p.out ? 0 : Math.max(0, p.share - p.paid - coming(p));
 /** The payments that what they've sent so far doesn't cover, oldest first. */
 export function toCome(p: Person) {
   if (p.out) return [];
-  let left = p.paid + waiting(p);
+  let left = p.paid + coming(p);
   return p.dues.flatMap((d) => {
     const short = Math.max(0, d.amount - left);
     left = Math.max(0, left - d.amount);
@@ -71,7 +74,7 @@ export const standing = (p: Person): Standing =>
         ? "late"
         : p.paid >= p.share
           ? "paid"
-          : waiting(p) && !owed(p)
+          : waiting(p) && (LIVE || !owed(p))
             ? "waiting"
             : p.paid || waiting(p)
               ? "track"

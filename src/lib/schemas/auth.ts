@@ -13,6 +13,18 @@ export const loginSchema = z.object({
 
 export const forgotPasswordSchema = z.object({ email });
 
+export const askCodeSchema = z.object({ email });
+export const joinSchema = z.object({
+  email,
+  name: z.string().trim().min(1, "Add your name").max(100),
+});
+export const codeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, "Enter the 6 numbers from the email"),
+});
+
 export const MIN_PASSWORD = 8;
 
 export const resetPasswordSchema = z

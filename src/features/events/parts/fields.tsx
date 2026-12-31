@@ -1,11 +1,20 @@
 /* The questions about an event, used when creating it and when editing it later. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import { Btn, Field, Pills, PickOne, Select, TextArea } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { CURRENCY_NAMES } from "@/lib/format";
 import { CURRENCIES } from "@/types/trip";
 import { addDays, day, newId, sign, TODAY } from "../lib";
-import { AGES, CITIES, FAR, KINDS } from "../places";
+import {
+  AGES,
+  CITIES,
+  COUNTRIES,
+  FAR,
+  KINDS,
+  moneyOf,
+  worldOf,
+} from "../places";
 import type { Person } from "../types";
 import { PhotoPick } from "./bits";
 import type { Bad, Known } from "./check";
@@ -126,6 +135,26 @@ export function WhenFields({ v, set, bad = {} }: Part) {
   );
 }
 
+/** Every country in Africa and the Caribbean. Anything passed in goes last. */
+export const Countries = ({ children }: { children?: ReactNode }) => (
+  <>
+    <option value="" disabled>
+      Choose a country
+    </option>
+    <optgroup label="Africa">
+      {Object.keys(COUNTRIES.detty).map((c) => (
+        <option key={c}>{c}</option>
+      ))}
+    </optgroup>
+    <optgroup label="The Caribbean">
+      {Object.keys(COUNTRIES.mash).map((c) => (
+        <option key={c}>{c}</option>
+      ))}
+    </optgroup>
+    {children}
+  </>
+);
+
 const ELSEWHERE = "Somewhere else";
 export function WhereFields({ v, set, bad = {}, sold }: Part) {
   const [own, setOwn] = useState(
@@ -137,8 +166,14 @@ export function WhereFields({ v, set, bad = {}, sold }: Part) {
     const c = CITIES.find((x) => x.name === name);
     setOwn(!c);
     setFar(!c);
-    if (!c) return set({ city: "", at: FAR[v.world] });
+    if (!c)
+      return set({
+        city: "",
+        at: FAR[v.world],
+        ...(LIVE && { country: "" }),
+      });
     set({
+      ...(LIVE && { country: c.country }),
       city: c.name,
       world: c.world,
       at: c.at,
@@ -184,6 +219,25 @@ export function WhereFields({ v, set, bad = {}, sold }: Part) {
             autoComplete="off"
           />
         )}
+        {own && LIVE && (
+          <Select
+            label="Country"
+            value={v.country ?? ""}
+            onChange={(x) => {
+              const country = x.target.value;
+              const world = worldOf(country);
+              set({
+                ...(!sold && { currency: moneyOf(country) }),
+                country,
+                world,
+                ...(far && { at: FAR[world] }),
+              });
+            }}
+            error={bad.country}
+          >
+            <Countries />
+          </Select>
+        )}
         <Field
           label="Venue"
           value={v.venue}
@@ -192,7 +246,7 @@ export function WhereFields({ v, set, bad = {}, sold }: Part) {
           placeholder="Poui Tree Grounds"
         />
       </div>
-      {own && (
+      {own && !LIVE && (
         <div className="grid gap-3">
           <span className="k-legend">Which side of BRDRS should show it?</span>
           <Pills
@@ -219,7 +273,7 @@ export function WhereFields({ v, set, bad = {}, sold }: Part) {
         hint={
           sold
             ? "Fixed now that people have paid"
-            : "We set this from the city. Change it if you sell in something else"
+            : `We set this from the ${LIVE && own ? "country" : "city"}. Change it if you sell in something else`
         }
       >
         {CURRENCIES.map((c) => (

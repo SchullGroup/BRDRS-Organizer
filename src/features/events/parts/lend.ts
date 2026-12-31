@@ -1,6 +1,6 @@
 /* The sample events live in one tab's memory, so a PIN or an invite made here would mean nothing in a new tab.
-   This leaves a copy where another tab in the same browser can find it.
-   TODO(backend): delete this file. The server knows every PIN, link and invite. */
+   This leaves a copy where another tab in the same browser can find it. Demo only: the backend knows the real ones. */
+import { LIVE } from "@/config/env";
 import { marketing } from "../marketing/sums";
 import { edit, findEvent } from "../store";
 import type { Ev } from "../types";
@@ -8,6 +8,7 @@ import type { Ev } from "../types";
 const at = (id: string) => `brdrs-sample-${id}`;
 
 export function lend(id: string) {
+  if (LIVE) return;
   const e = findEvent(id);
   if (!e) return;
   try {
@@ -21,6 +22,7 @@ export function lend(id: string) {
 }
 /** Add what another tab made. Call it when a PIN or an invite isn't one this tab knows. */
 export function borrow(id: string) {
+  if (LIVE) return;
   const extra = <T extends { id: string }>(mine: T[], theirs: T[] = []) => [
     ...mine,
     ...theirs.filter((x) => !mine.some((m) => m.id === x.id)),

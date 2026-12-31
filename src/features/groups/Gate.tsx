@@ -9,6 +9,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { tripPath } from "@/config/navigation";
 import { Btn, Loading, Notice, Outcome, Page } from "@/kit/kit";
 import { ApiError, errorMessage } from "@/services/api/client";
+import { seesMoney } from "@/lib/trip-stats";
 import { useTrips } from "@/stores/trips-context";
 import { realActions, sampleActions, type Actions } from "./actions";
 import { fromTrip } from "./service";
@@ -22,6 +23,7 @@ export interface TripProps {
   at: string;
   show: string | null;
   /** The person signed in helps with this trip but isn't its main organiser. `?as=co` shows it. */ co: boolean;
+  /** They help, and weren't given the money to look after. */ blind?: boolean;
   /** An address on this trip, keeping the state it's shown in. */ path: (
     section?: string,
   ) => string;
@@ -131,6 +133,7 @@ function RealGate({
     at: id,
     show: show.get("show"),
     co: loaded.myRole !== "organizer",
+    blind: !seesMoney(loaded),
     path: (section = "") => tripPath(id, section),
     does: realActions(loaded, app),
   });
@@ -155,6 +158,31 @@ function SampleGate({ id, children }: { id: string; children: Children }) {
   });
 }
 
+/** Shown to a helper who wasn't given the money to look after. */
+export function MoneyOff({
+  boss,
+  to,
+  children,
+}: {
+  /** Who runs the trip. */
+  boss?: string;
+  /** This trip's messages. */
+  to: string;
+  children?: ReactNode;
+}) {
+  return (
+    <Notice
+      title="You don’t look after the money on this trip"
+      actions={
+        <Btn small to={to}>
+          Message {boss?.split(" ")[0] ?? "the organiser"}
+        </Btn>
+      }
+    >
+      {children} {boss ?? "The main organiser"} can switch it on for you.
+    </Notice>
+  );
+}
 /** Something only the main organiser can do. */
 export function NotYours({
   trip,

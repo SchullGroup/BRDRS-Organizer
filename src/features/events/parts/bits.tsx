@@ -1,7 +1,9 @@
 /* Small pieces several event pages share. */
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { ImagePlus } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { Status } from "@/kit/kit";
+import { qr } from "@/lib/qr";
 import { LIBRARY } from "../media";
 import { pct } from "../lib";
 import { STATUS } from "../stats";
@@ -34,8 +36,43 @@ export function Meter({
   );
 }
 
-/** Stand-in for a real ticket code. TODO(backend): draw the signed code from the API. */
-export function QR({
+/** A code to scan. Real events get a real one. The samples have a stand-in that only looks like one. */
+export const QR = (code: {
+  seed: string;
+  className?: string;
+  label?: string;
+}) => (LIVE ? <RealQR {...code} /> : <SampleQR {...code} />);
+function RealQR({
+  seed,
+  className = "",
+  label = "Ticket code",
+}: {
+  seed: string;
+  className?: string;
+  label?: string;
+}) {
+  const rows = qr(seed);
+  const size = rows.length + 4;
+  return (
+    <svg
+      className={`ev-qr ${className}`}
+      viewBox={`-2 -2 ${size} ${size}`}
+      shapeRendering="crispEdges"
+      {...(label
+        ? { role: "img", "aria-label": label }
+        : { "aria-hidden": true })}
+    >
+      <rect x="-2" y="-2" width={size} height={size} fill="#fff" />
+      <path
+        d={rows
+          .flatMap((row, y) => row.map((on, x) => on && `M${x} ${y}h1v1h-1z`))
+          .filter(Boolean)
+          .join("")}
+      />
+    </svg>
+  );
+}
+function SampleQR({
   seed,
   className = "",
   label = "Sample ticket code",

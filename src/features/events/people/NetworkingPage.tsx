@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { LIVE } from "@/config/env";
 import { Plus, X } from "lucide-react";
+import { FormAlert } from "@/components/ui/FormAlert";
 import {
   Btn,
   Card,
@@ -13,13 +15,13 @@ import {
   Stats,
   Toggle,
 } from "@/kit/kit";
-import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
-import { many, num, pct, useTitle } from "../lib";
+import { eventDays, many, num, pct, useTitle } from "../lib";
+import { useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
 import { totals } from "../stats";
-import { edit } from "../store";
 import type { Networking } from "../types";
+import { setNetworking, turnNetworking } from "./tell";
 
 /** What attendees may do with each other. The directory itself lives on the event page. */
 export function NetworkingPage() {
@@ -28,37 +30,37 @@ export function NetworkingPage() {
   const n = e.networking;
   const [place, setPlace] = useState("");
   const [stopping, setStopping] = useState(false);
-  const put = (change: Partial<Networking>) =>
-    edit(e.id, { networking: { ...n, ...change } });
+  const { busy, error, run } = useSaving();
+  const put = (change: Partial<Networking>) => void setNetworking(e, change);
   const hidden = e.page.saved.off.includes("meet");
-  const on = (yes: boolean) => {
-    setStopping(false);
-    edit(e.id, (x) => {
-      const off = yes
-        ? x.page.saved.off.filter((p) => p !== "meet")
-        : [...new Set([...x.page.saved.off, "meet" as const])];
-      return {
-        networking: { ...x.networking, on: yes },
-        page: { ...x.page, saved: { ...x.page.saved, off } },
-      };
-    });
-    toast(
+  const on = async (yes: boolean) => {
+    const done = await run(
+      () => turnNetworking(e, yes),
       yes
         ? "Networking is on"
         : "Networking is off. Nobody can see the directory",
     );
+    if (done) setStopping(false);
   };
+  const tiers = n.tiers ?? [];
+  /** The ones that work every day, to start from. Leaving every ticket out would let everybody in. */
+  const passes = e.tiers.filter((t) => t.days.length === eventDays(e).length);
   if (!n.on)
     return (
       <Page title="Networking">
         <Empty
           title="Help people find each other"
           mood="hello"
-          actions={<Btn onClick={() => on(true)}>Turn on networking</Btn>}
+          actions={
+            <Btn busy={busy} onClick={() => on(true)}>
+              Turn on networking
+            </Btn>
+          }
         >
           Ticket holders choose to join, say who they are, and ask to meet. Best
           for summits, workshops and markets. You can turn it off at any time.
         </Empty>
+        <FormAlert message={error} />
       </Page>
     );
   const people = totals(e).people;
@@ -68,6 +70,7 @@ export function NetworkingPage() {
       actions={
         <Btn
           kind="soft"
+          busy={busy && !stopping}
           onClick={() => (n.joined ? setStopping(true) : on(false))}
         >
           Turn off
@@ -116,26 +119,53 @@ export function NetworkingPage() {
             onChange={(messages) => put({ messages })}
             disabled={!n.requests}
           />
-          <Toggle
-            title="Swap details by scanning a badge"
-            note="Each person approves the swap on their own phone"
-            on={n.scan}
-            onChange={(scan) => put({ scan })}
-          />
+          {/* Nothing swaps details yet, so a real event doesn't offer it. */}
+          {!LIVE && (
+            <Toggle
+              title="Swap details by scanning a badge"
+              note="Each person approves the swap on their own phone"
+              on={n.scan}
+              onChange={(scan) => put({ scan })}
+            />
+          )}
           <h2 className="k-h2 mt-6">Who can join</h2>
           <PickOne
             label="Who can join"
             value={n.who}
-            onPick={(who) => put({ who })}
+            onPick={(who) =>
+              put({
+                who,
+                ...(LIVE && {
+                  tiers:
+                    who === "everyone"
+                      ? []
+                      : (passes.length ? passes : e.tiers).map((t) => t.id),
+                }),
+              })
+            }
             items={[
               { id: "everyone", title: "Anyone with a ticket" },
               {
                 id: "passes",
-                title: "Only full passes",
+                title: LIVE ? "Only some tickets" : "Only full passes",
                 note: "Leaves out tickets for a single part, like a dinner",
+                off: LIVE && !e.tiers.length,
               },
             ]}
           />
+          {LIVE && n.who === "passes" && (
+            <Pills
+              label="Which tickets"
+              value={tiers}
+              onPick={(id) => {
+                const next = tiers.includes(id)
+                  ? tiers.filter((t) => t !== id)
+                  : [...tiers, id];
+                if (next.length) put({ tiers: next });
+              }}
+              items={e.tiers}
+            />
+          )}
         </div>
         <Card title="Meetings" note="People book these with each other.">
           <div className="grid gap-5">
@@ -186,6 +216,7 @@ export function NetworkingPage() {
                 <Field
                   label="Add a place"
                   value={place}
+                  maxLength={40}
                   onChange={(x) => setPlace(x.target.value)}
                   placeholder="Courtyard benches"
                   autoComplete="off"
@@ -198,6 +229,7 @@ export function NetworkingPage() {
           </div>
         </Card>
       </div>
+      <FormAlert message={stopping ? "" : error} />
       <Notice title="People choose what they share">
         {many(people - n.joined, "ticket holder")}{" "}
         {people - n.joined === 1 ? "hasn’t" : "haven’t"} joined, and nobody can
@@ -210,12 +242,14 @@ export function NetworkingPage() {
         title="Turn off networking?"
         action="Turn it off"
         danger
+        busy={busy}
         onConfirm={() => on(false)}
       >
         {many(n.joined, "person has", "people have")} joined
         {n.meetings > 0 && `, with ${many(n.meetings, "meeting")} agreed`}. They
         won’t be able to find or message each other. If you turn it back on,
         everything comes back.
+        <FormAlert message={error} />
       </Confirm>
     </Page>
   );

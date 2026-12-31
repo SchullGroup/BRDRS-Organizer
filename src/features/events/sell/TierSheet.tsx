@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { Btn, Field, Pills, Sheet, Toggle } from "@/kit/kit";
-import { toast } from "@/kit/toast";
+import { Btn, Confirm, Field, Pills, Sheet, Toggle } from "@/kit/kit";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { showMistake } from "@/lib/showMistake";
-import { day, eventDays, many, money, newId, toCents, TODAY } from "../lib";
+import { day, eventDays, many, money, toCents, TODAY } from "../lib";
+import { useSaving } from "../live/saving";
 import { MoneyField } from "../parts/MoneyField";
 import { useEv } from "../parts/useEv";
 import { held, sold } from "../stats";
-import { edit } from "../store";
 import type { Tier } from "../types";
+import { addTicket, deleteTicket, editTicket, type TierForm } from "./actions";
 
 const digits = (s: string) => s.replace(/[^\d]/g, "");
 
@@ -30,11 +32,16 @@ export function TierSheet({
   const [people, setPeople] = useState(String(Math.max(2, tier?.people ?? 6)));
   const [perOrder, setPerOrder] = useState(String(tier?.perOrder ?? 8));
   const [timed, setTimed] = useState(!!(tier?.opens || tier?.closes));
-  const [opens, setOpens] = useState(tier?.opens ?? "");
-  const [closes, setCloses] = useState(tier?.closes ?? "");
+  const [opens, setOpens] = useState(tier?.opens?.slice(0, 10) ?? "");
+  const [closes, setCloses] = useState(tier?.closes?.slice(0, 10) ?? "");
   const [works, setWorks] = useState<string[]>(tier?.days ?? days);
   const [selling, setSelling] = useState(!tier?.paused);
+  const [hidden, setHidden] = useState(!!tier?.hidden);
+  const [deleting, setDeleting] = useState(false);
   const [tried, setTried] = useState(false);
+  const { busy, error, run } = useSaving();
+  // As it was when they opened it, to tell what they changed from what somebody else did meanwhile.
+  const [was] = useState(tier);
 
   const n = Number(capacity);
   const bad = {
@@ -42,9 +49,13 @@ export function TierSheet({
     price: price === null ? "Enter a price, or 0 if it’s free" : undefined,
     capacity: !n
       ? "How many can you sell?"
-      : n < used
+      : !LIVE && n < used
         ? `${many(used, "ticket")} already sold or held. Set it to ${used} or more`
-        : undefined,
+        : n > 200_000
+          ? "200,000 is the most"
+          : undefined,
+    people: group && Number(people) > 50 ? "50 is the most" : undefined,
+    perOrder: Number(perOrder) > 50 ? "50 is the most" : undefined,
     closes:
       timed && opens && closes && closes < opens
         ? "This is before it opens"
@@ -52,38 +63,61 @@ export function TierSheet({
     works:
       days.length > 1 && !works.length ? "Choose at least one day" : undefined,
   };
-  const save = () => {
+  /** A sale window can have a time on it. Leave it alone unless they pick another day. */
+  const at = (was: string | null | undefined, now: string) =>
+    !timed || !now ? null : was?.slice(0, 10) === now ? was : now;
+  const save = async () => {
     setTried(true);
     showMistake();
     if (Object.values(bad).some(Boolean)) return;
-    const next: Tier = {
-      id: tier?.id ?? newId(),
+    const next: TierForm = {
       name: name.trim(),
       about: about.trim(),
       price: price ?? 0,
       capacity: n,
       people: group ? Math.max(2, Number(people)) : 1,
       perOrder: Math.max(1, Number(perOrder) || 1),
-      opens: timed && opens ? opens : null,
-      closes: timed && closes ? closes : null,
+      opens: at(was?.opens, opens),
+      closes: at(was?.closes, closes),
       days: works,
       paused: !selling,
+      ...(LIVE && { hidden }),
     };
-    edit(e.id, (x) => ({
-      tiers: tier
-        ? x.tiers.map((t) => (t.id === tier.id ? next : t))
-        : [...x.tiers, next],
-    }));
-    toast(tier ? "Ticket saved" : `${next.name} added`);
-    onClose();
+    if (
+      await run(
+        () => (was ? editTicket(e, was, next) : addTicket(e, next)),
+        was ? "Ticket saved" : `${next.name} added`,
+      )
+    )
+      onClose();
   };
-  const remove = () => {
-    edit(e.id, (x) => ({ tiers: x.tiers.filter((t) => t.id !== tier?.id) }));
-    toast("Ticket deleted");
-    onClose();
+  const remove = async () => {
+    if (tier && (await run(() => deleteTicket(e, tier.id), "Ticket deleted")))
+      onClose();
   };
   const err = (k: keyof typeof bad) => (tried ? bad[k] : undefined);
 
+  // Deleting a real one can't be undone, so it asks.
+  if (deleting)
+    return (
+      <Confirm
+        open
+        onClose={() => setDeleting(false)}
+        title={`Delete ${tier?.name}?`}
+        action="Delete ticket"
+        danger
+        busy={busy}
+        onConfirm={remove}
+      >
+        It leaves your page straight away, with any you’ve held back and its
+        waiting list.
+        {error && (
+          <div className="mt-4 text-(--text)">
+            <FormAlert message={error} />
+          </div>
+        )}
+      </Confirm>
+    );
   return (
     <Sheet
       open
@@ -92,9 +126,11 @@ export function TierSheet({
       title={tier ? tier.name : "New ticket"}
       actions={
         <>
-          <Btn onClick={save}>{tier ? "Save ticket" : "Add ticket"}</Btn>
+          <Btn busy={busy} onClick={save}>
+            {tier ? "Save ticket" : "Add ticket"}
+          </Btn>
           {tier && !bought && (
-            <Btn kind="ghost" onClick={remove}>
+            <Btn kind="ghost" onClick={LIVE ? () => setDeleting(true) : remove}>
               Delete
             </Btn>
           )}
@@ -157,6 +193,7 @@ export function TierSheet({
             value={people}
             onChange={(x) => setPeople(digits(x.target.value))}
             disabled={bought > 0}
+            error={err("people")}
             hint={
               bought
                 ? "Fixed, because some are already sold"
@@ -216,7 +253,20 @@ export function TierSheet({
           inputMode="numeric"
           value={perOrder}
           onChange={(x) => setPerOrder(digits(x.target.value))}
+          error={err("perOrder")}
         />
+        {LIVE && (
+          <Toggle
+            title="Hide it until someone types a code"
+            note={
+              hidden
+                ? "It isn’t on your page. Make the code that shows it under Codes."
+                : "For members, partners or a presale"
+            }
+            on={hidden}
+            onChange={setHidden}
+          />
+        )}
         {tier && (
           <Toggle
             title="People can buy this ticket"
@@ -229,6 +279,7 @@ export function TierSheet({
             onChange={setSelling}
           />
         )}
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );

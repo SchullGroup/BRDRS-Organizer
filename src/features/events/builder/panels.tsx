@@ -1,6 +1,7 @@
 import { useRef, type CSSProperties } from "react";
 import { Check, Eye, EyeOff, Pipette, Plus, X } from "lucide-react";
 import { Btn, Field, Pills, TextArea } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { ON_FRONT, PAGES } from "../blank";
 import { ACCENTS } from "../media";
 import { PhotoPick } from "../parts/bits";
@@ -202,12 +203,14 @@ export function WordsPanel({ d, change }: PanelProps) {
         You can also click any words in the preview and type there.
       </p>
       <section>
-        <Field
-          label="Name on the page"
-          value={d.title}
-          maxLength={48}
-          onChange={(x) => change({ title: x.target.value })}
-        />
+        {!LIVE && (
+          <Field
+            label="Name on the page"
+            value={d.title}
+            maxLength={48}
+            onChange={(x) => change({ title: x.target.value })}
+          />
+        )}
         <TextArea
           label="One line about it"
           value={d.line}
@@ -221,13 +224,15 @@ export function WordsPanel({ d, change }: PanelProps) {
           onChange={(x) => change({ about: x.target.value })}
           hint="What the day feels like, who it’s for, what to bring"
         />
-        <Field
-          label="Button"
-          value={d.button}
-          maxLength={24}
-          onChange={(x) => change({ button: x.target.value })}
-          hint="It always opens tickets"
-        />
+        {!LIVE && (
+          <Field
+            label="Button"
+            value={d.button}
+            maxLength={24}
+            onChange={(x) => change({ button: x.target.value })}
+            hint="It always opens tickets"
+          />
+        )}
       </section>
       <section>
         <h2>Good to know</h2>
@@ -276,7 +281,7 @@ export function PagesPanel({
   active,
   onActive,
 }: PanelProps & { active: string | null; onActive: (p: PageId) => void }) {
-  const list = d.order.filter((p) => p !== "band" || e.mas);
+  const list = d.order.filter((p) => p !== "band" || (!LIVE && e.mas));
   return (
     <>
       <p className="tip">

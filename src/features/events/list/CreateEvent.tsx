@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Btn, Lines, Outcome, Steps } from "@/kit/kit";
+import { Btn, Lines, Loading, Outcome, Steps } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
 import { useKeepTyped } from "@/hooks/useKeepTyped";
+import { CURRENCY_NAMES } from "@/lib/format";
 import { showMistake } from "@/lib/showMistake";
-import { blank } from "../blank";
+import { api } from "@/services/api/client";
 import { clock, useTitle, when } from "../lib";
+import { useSaving } from "../live/saving";
 import { PHOTOS } from "../media";
 import { check, type Bad, type Known } from "../parts/check";
 import {
@@ -17,8 +21,16 @@ import {
   WhereFields,
 } from "../parts/fields";
 import { AGES } from "../places";
-import { addEvent } from "../store";
 import type { Ev } from "../types";
+import {
+  badHost,
+  createEvent,
+  fetchCompanies,
+  NEW,
+  type Company,
+  type Host,
+} from "./actions";
+import { HostFields } from "./Company";
 import "../events.css";
 
 const STEPS = [
@@ -102,8 +114,32 @@ export function CreateEvent() {
   const [v, setV] = useState<Known>(EMPTY);
   const [bad, setBad] = useState<Bad>({});
   const [made, setMade] = useState<string | null>(null);
+  const [companies, setCompanies] = useState<Company[] | null>(
+    LIVE ? null : [],
+  );
+  const [lost, setLost] = useState(false);
+  const [host, setHost] = useState<Host>({ id: NEW, name: "", country: "" });
+  const [hostTried, setHostTried] = useState(false);
+  const { busy, error, run } = useSaving();
+  const load = useCallback(() => {
+    fetchCompanies().then(
+      (found) => {
+        const all = found.filter((c) => c.status !== "declined");
+        setLost(false);
+        setCompanies(all);
+        // Only somebody with several has to say which.
+        if (all.length)
+          setHost((h) => ({ ...h, id: all.length > 1 ? "" : all[0].id }));
+      },
+      () => setLost(true),
+    );
+  }, []);
+  useEffect(() => {
+    if (LIVE) load();
+  }, [load]);
+  const noHost = LIVE ? badHost(host) : {};
   const { ask, letGo } = useKeepTyped(
-    !made && JSON.stringify(v) !== JSON.stringify(EMPTY),
+    !made && (JSON.stringify(v) !== JSON.stringify(EMPTY) || !!host.name),
   );
   const set = (change: Partial<Known>) => {
     setV((old) => ({ ...old, ...change }));
@@ -115,9 +151,10 @@ export function CreateEvent() {
     document.querySelector("main")?.scrollIntoView();
   };
   const next = () => {
+    if (at === 1) setHostTried(true);
     const wrong =
       at === 1
-        ? check(v, "basics")
+        ? { ...check(v, "basics"), ...noHost }
         : at === 2
           ? { ...check(v, "when"), ...check(v, "where") }
           : {};
@@ -125,30 +162,58 @@ export function CreateEvent() {
     showMistake();
     if (!Object.keys(wrong).length) goTo(at + 1);
   };
-  const save = () =>
-    addEvent(blank({ ...v, name: v.name.trim(), rooms: ["Main stage"] }));
-  const finishLater = () => {
-    const wrong = check(v, "basics");
+  const save = async () => {
+    let company = companies?.find((c) => c.id === host.id);
+    if (LIVE && !company) {
+      company = await api.post<Company>("/organiser/companies", {
+        name: host.name.trim(),
+        country: host.country,
+      });
+      // It's theirs now, so trying again doesn't add it twice.
+      setCompanies([...(companies ?? []), company]);
+      setHost({ ...host, id: company.id });
+    }
+    const { id, missed } = await createEvent(v, company);
+    if (missed.length)
+      toast(`We couldn’t add ${missed.join(", ")}. Try again in Line-up`);
+    return id;
+  };
+  const finishLater = async () => {
+    const wrong = { ...check(v, "basics"), ...noHost };
+    setHostTried(true);
     setBad(wrong);
     showMistake();
     if (Object.keys(wrong).length) return at === 1 ? undefined : goTo(1);
+    if (!(await run(save, "Draft saved"))) return;
     letGo();
-    save();
-    toast("Draft saved");
     go("/events?tab=drafts");
   };
   const create = () => {
+    setHostTried(true);
     const wrong = {
+      ...noHost,
       ...check(v, "basics"),
       ...check(v, "when"),
       ...check(v, "where"),
     };
     setBad(wrong);
     showMistake();
-    if (wrong.name) return goTo(1);
+    if (wrong.name || Object.keys(noHost).length) return goTo(1);
     if (Object.keys(wrong).length) return goTo(2);
-    setMade(save());
+    void run(async () => setMade(await save()));
   };
+
+  if (lost)
+    return (
+      <Outcome
+        mood="oops"
+        title="We couldn’t open this"
+        actions={<Btn onClick={load}>Try again</Btn>}
+      >
+        Check your connection, then try again.
+      </Outcome>
+    );
+  if (!companies) return <Loading>Getting things ready</Loading>;
 
   if (made)
     return (
@@ -184,6 +249,14 @@ export function CreateEvent() {
           {step.intro && <p className="k-intro">{step.intro}</p>}
         </header>
         <div className="k-form gap-5!">
+          {at === 1 && LIVE && (
+            <HostFields
+              all={companies}
+              v={host}
+              set={(change) => setHost({ ...host, ...change })}
+              bad={hostTried ? noHost : {}}
+            />
+          )}
           {at === 1 && <BasicsFields v={v} set={set} bad={bad} />}
           {at === 2 && (
             <>
@@ -196,6 +269,24 @@ export function CreateEvent() {
           {at === 5 && (
             <Lines
               rows={[
+                ...(LIVE
+                  ? [
+                      {
+                        label: "Run by",
+                        value:
+                          companies.find((c) => c.id === host.id)?.name ??
+                          (host.name || (
+                            <button
+                              type="button"
+                              className="k-link"
+                              onClick={() => goTo(1)}
+                            >
+                              Say who
+                            </button>
+                          )),
+                      },
+                    ]
+                  : []),
                 {
                   label: "Name",
                   value: v.name || (
@@ -237,6 +328,9 @@ export function CreateEvent() {
                     </button>
                   ),
                 },
+                ...(LIVE && v.city
+                  ? [{ label: "Prices in", value: CURRENCY_NAMES[v.currency] }]
+                  : []),
                 {
                   label: "Line-up",
                   value: v.people.map((p) => p.name).join(", ") || "Add later",
@@ -249,20 +343,28 @@ export function CreateEvent() {
             />
           )}
         </div>
+        <FormAlert message={error} />
         <div className="k-acts">
           {at < STEPS.length ? (
             <Btn onClick={next}>
               {at === 3 && !v.people.length ? "Skip for now" : "Continue"}
             </Btn>
           ) : (
-            <Btn onClick={create}>Create draft</Btn>
+            <Btn busy={busy} onClick={create}>
+              Create draft
+            </Btn>
           )}
           {at > 1 && (
             <Btn kind="soft" onClick={() => goTo(at - 1)}>
               Back
             </Btn>
           )}
-          <Btn kind="ghost" className="sm:ml-auto" onClick={finishLater}>
+          <Btn
+            kind="ghost"
+            className="sm:ml-auto"
+            busy={busy}
+            onClick={finishLater}
+          >
             Save and finish later
           </Btn>
         </div>

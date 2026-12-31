@@ -1,7 +1,7 @@
 import { z } from "zod";
+import { formatShortDate } from "@/components/format";
 import {
   formatMoney,
-  formatShortDate,
   parseAmount,
   sameAmount,
   shortName,
@@ -145,23 +145,23 @@ export const walletSchema = (trip: Trip) => {
       }
 
       if (!values.schedule.length) {
-        issue("schedule", "Add at least one installment");
+        issue("schedule", "Add at least one instalment");
         return;
       }
       for (const [index, row] of values.schedule.entries()) {
         const problems = installmentProblems(row, trip);
         const n = index + 1;
-        if (problems.label) return issue("schedule", `Name installment ${n}`);
+        if (problems.label) return issue("schedule", `Name instalment ${n}`);
         if (problems.amount) {
-          return issue("schedule", `Enter an amount for installment ${n}`);
+          return issue("schedule", `Enter an amount for instalment ${n}`);
         }
         if (!row.dueDate) {
-          return issue("schedule", `Choose a due date for installment ${n}`);
+          return issue("schedule", `Choose a due date for instalment ${n}`);
         }
         if (problems.dueDate && trip.startDate) {
           return issue(
             "schedule",
-            `Installment ${n} is due after the trip starts on ${formatShortDate(trip.startDate)}`,
+            `Instalment ${n} is due after the trip starts on ${formatShortDate(trip.startDate)}`,
           );
         }
       }
@@ -172,7 +172,7 @@ export const walletSchema = (trip: Trip) => {
       if (perPerson >= min && !sameAmount(total, perPerson)) {
         issue(
           "schedule",
-          `The installments add up to ${money(total)}. Make them ${money(perPerson)}.`,
+          `The instalments add up to ${money(total)}. Make them ${money(perPerson)}.`,
         );
       }
     })

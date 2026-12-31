@@ -1,6 +1,5 @@
-/* Payments person by person, refunds, co-organisers' permissions and copying a trip.
-   TODO(backend): these routes don't exist in BRDRS-BACKEND yet. The practice server answers them, so its data/organizer.mjs
-   shows what each one takes and gives. Without them the pages still show what the trip itself says, and saving fails out loud. */
+/* Payments person by person, refunds, co-organisers' permissions, templates and copying a trip. */
+import { LIVE } from "@/config/env";
 import { ApiError, api } from "@/services/api/client";
 import { toDay, tripUrl } from "@/services/trips";
 import { depositOf } from "@/lib/schemas/trip";
@@ -9,13 +8,25 @@ import { tripDays } from "@/lib/itinerary";
 import type { Trip } from "@/types/trip";
 import hammock from "./media/hammock.jpg";
 import { today } from "./lib";
-import type { Can, Due, GroupTrip, Person } from "./types";
+import type {
+  Can,
+  Due,
+  Gap,
+  GroupTrip,
+  Person,
+  Refund,
+  Template,
+} from "./types";
 
 interface ApiPayments {
   people: {
     memberId: string;
     /** Their own dates; empty when they follow the group's. */
     dues: { dueDate: string; amount: number }[];
+    /** What they pay and when, whoever's dates they follow. */
+    dates?: { dueDate: string; amount: number }[];
+    heldInCash?: number;
+    waived?: { at: string; amount: number; reason: string | null }[];
     inParts: boolean;
     bank: {
       amount: number;
@@ -23,7 +34,14 @@ interface ApiPayments {
       state: "WAITING" | "RETURNED";
       reason: string | null;
     } | null;
-    history: { paidAt: string; amount: number; method: string }[];
+    history: {
+      id?: string;
+      paidAt: string;
+      amount: number;
+      method: string;
+      outsideBrdrs?: boolean;
+      bankedAt?: string | null;
+    }[];
     droppedOut: { at: string; note: string | null } | null;
     refund: { amount: number; at: string; state: "SENT" | "STUCK" } | null;
     permissions: Can[] | null;
@@ -42,7 +60,68 @@ interface ApiPayments {
   cancelled: { at: string; reason: string | null } | null;
   reviews: { askedAt: string; done: string[] } | null;
 }
-export type Payments = ApiPayments;
+interface ApiRefund {
+  id: string;
+  memberId: string | null;
+  name: string;
+  amount: number;
+  status: "PENDING" | "SENT" | "STUCK" | "WAITING";
+  byHand: boolean;
+  why: string | null;
+  createdAt: string;
+  sentAt: string | null;
+}
+interface ApiGap {
+  id: string;
+  name: string;
+  amount: number;
+  status: "OPEN" | "ASKED" | "OFFERED" | "COVERED" | "CLOSED";
+  asks: { status: "PENDING" | "ACCEPTED" | "DECLINED" }[];
+}
+export type Payments = ApiPayments & { refunds?: Refund[]; gaps?: Gap[] };
+
+const GAP: Partial<Record<ApiGap["status"], Gap["state"]>> = {
+  OPEN: "open",
+  ASKED: "asked",
+  OFFERED: "offered",
+};
+/** Only the ones nobody has covered yet. */
+const toGaps = (g: ApiGap): Gap[] => {
+  const state = GAP[g.status],
+    count = (status: string) =>
+      g.asks.filter((a) => a.status === status).length;
+  return state
+    ? [
+        {
+          id: g.id,
+          name: g.name,
+          amount: g.amount,
+          state,
+          yes: count("ACCEPTED"),
+          toAnswer: count("PENDING"),
+        },
+      ]
+    : [];
+};
+
+const toRefund = (r: ApiRefund): Refund => ({
+  id: r.id,
+  person: r.memberId ?? "",
+  name: r.name,
+  amount: r.amount,
+  state:
+    r.status === "PENDING"
+      ? r.byHand
+        ? "hand"
+        : "coming"
+      : r.status === "WAITING"
+        ? "short"
+        : r.status === "STUCK"
+          ? "stuck"
+          : "sent",
+  why: r.why ?? undefined,
+  on: toDay(r.sentAt ?? r.createdAt),
+});
 
 const at = (tripId: string, memberId: string, path = "") =>
   tripUrl(tripId, `/members/${encodeURIComponent(memberId)}${path}`);
@@ -60,12 +139,26 @@ const PARTS: Record<CopyPart, string> = {
 };
 
 export const groupsService = {
-  /** Null when the backend can't say, so the trip's own figures are used. */
-  payments: (tripId: string): Promise<Payments | null> =>
-    api.get<ApiPayments>(tripUrl(tripId, "/payments")).catch((error) => {
-      if (error instanceof ApiError && error.status === 404) return null;
+  /** Null when there's nothing to see, or it isn't yours to see: the trip's own figures are used. */
+  payments: async (tripId: string): Promise<Payments | null> => {
+    try {
+      const [payments, refunds, gaps] = await Promise.all([
+        api.get<ApiPayments>(tripUrl(tripId, "/payments")),
+        LIVE ? api.get<ApiRefund[]>(tripUrl(tripId, "/refunds")) : undefined,
+        LIVE ? api.get<ApiGap[]>(tripUrl(tripId, "/gaps")) : undefined,
+      ]);
+      // An agreed refund of nothing is kept as a record; there's nothing to follow.
+      return {
+        ...payments,
+        refunds: refunds?.filter((r) => r.amount > 0).map(toRefund),
+        gaps: gaps?.flatMap(toGaps),
+      };
+    } catch (error) {
+      if (error instanceof ApiError && [403, 404].includes(error.status))
+        return null;
       throw error;
-    }),
+    }
+  },
   record: (
     tripId: string,
     memberId: string,
@@ -77,6 +170,8 @@ export const groupsService = {
       method: p.how,
       paidOn: p.on,
     }),
+  unrecord: (tripId: string, paymentId: string) =>
+    api.delete(tripUrl(tripId, `/payments/${encodeURIComponent(paymentId)}`)),
   setDues: (tripId: string, memberId: string, dues: Due[], inParts: boolean) =>
     api.put(at(tripId, memberId, "/dues"), {
       dues: dues.map((d) => ({ dueDate: d.on, amount: d.amount })),
@@ -92,6 +187,18 @@ export const groupsService = {
       cover: r.cover.toUpperCase(),
       message: r.note || undefined,
     }),
+  retryRefund: async (tripId: string, id: string, toWallet: boolean) => {
+    const r = await api.post<ApiRefund>(
+      tripUrl(tripId, `/refunds/${encodeURIComponent(id)}/retry`),
+      { to: toWallet ? "WALLET" : "ORIGINAL" },
+    );
+    if (r.status === "STUCK")
+      throw new ApiError(`It didn’t go through again. ${r.why ?? ""}`, 409);
+  },
+  cover: (tripId: string, gap: string, how: "SHARE" | "COVER" | "OFFER") =>
+    api.post(tripUrl(tripId, `/gaps/${encodeURIComponent(gap)}`), { how }),
+  handedBack: (tripId: string, id: string) =>
+    api.post(tripUrl(tripId, `/refunds/${encodeURIComponent(id)}/handed-back`)),
   allow: (tripId: string, memberId: string, permissions: Can[]) =>
     api.patch(at(tripId, memberId), { permissions }),
   handOver: (tripId: string, memberId: string) =>
@@ -102,32 +209,70 @@ export const groupsService = {
     tripId: string,
     c: { name: string; start: string; include: CopyPart[] },
   ) =>
-    api.post<{ id: string }>(tripUrl(tripId, "/copy"), {
+    api.post<{ id: string; paymentDates?: boolean }>(tripUrl(tripId, "/copy"), {
       name: c.name,
       startDate: c.start,
       include: c.include.map((p) => PARTS[p]),
     }),
+  templates: async () => (await api.get<Template[]>(TEMPLATES)).map(withPhoto),
+  saveTemplate: async (t: Template) =>
+    withPhoto(await api.post<Template>(TEMPLATES, toTemplate(t))),
+  dropTemplate: (id: string) =>
+    api.delete(`${TEMPLATES}/${encodeURIComponent(id)}`),
 };
 
+const TEMPLATES = "/group-trips/templates";
+const withPhoto = (t: Template): Template => ({ ...t, img: t.img || hammock });
+/** What a saved template may hold. The rest of a very long plan is left behind. */
+const toTemplate = (t: Template) => ({
+  name: t.name,
+  note: t.note,
+  // Our own stand-in photo has no address of its own.
+  img: t.img.startsWith("https:") ? t.img : undefined,
+  each: t.each || undefined,
+  currency: t.currency,
+  people: t.people,
+  days: t.days.slice(0, 60).map((d) => ({
+    day: d.day.slice(0, 120),
+    plans: d.plans.slice(0, 30).map((p) => p.slice(0, 200)),
+  })),
+  payments: t.payments.slice(0, 36),
+  jobs: t.jobs.slice(0, 100),
+});
+
+const isBefore = (a?: { at: string } | null, b?: { at: string } | null) =>
+  !!a && !!b && a.at < b.at;
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 /** The trip these pages show, from the one the rest of the portal has loaded. */
 export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
   const start = t.startDate ?? today(),
-    phase = tripPhase(t);
+    phase = tripPhase(t),
+    /** Called off or closed, so everyone may have something coming back. */
+    gone = phase === "cancelled" || !!t.settledAt;
   const people = t.members.map((m): Person => {
     const p = pay?.people.find((x) => x.memberId === m.id),
-      share = memberShare(t, m),
+      share = m.standing ? 0 : memberShare(t, m),
       scale = t.budgetPerPerson ? share / t.budgetPerPerson : 1;
-    const dues: Due[] = p?.dues.length
-      ? p.dues.map((d) => ({ on: toDay(d.dueDate), amount: d.amount }))
-      : t.paymentSchedule.length
-        ? paymentDatesFor(t, m).map((d) => ({
-            on: d.dueDate,
-            amount: cents(d.amount * scale),
-          }))
-        : // Nothing is due before the trip until the wallet has dates.
-          [{ on: start, amount: share }];
+    const own = p?.dates?.length ? p.dates : p?.dues;
+    const dues: Due[] = m.standing
+      ? []
+      : own?.length
+        ? own.map((d) => ({ on: toDay(d.dueDate), amount: d.amount }))
+        : t.paymentSchedule.length
+          ? paymentDatesFor(t, m).map((d) => ({
+              on: d.dueDate,
+              amount: cents(d.amount * scale),
+            }))
+          : // Nothing is due before the trip until the wallet has dates.
+            [{ on: start, amount: share }];
+    // Someone who came back keeps the record of what they were sent when they left.
+    const refund =
+      LIVE &&
+      !gone &&
+      (m.rsvp !== "declined" || isBefore(p?.refund, p?.droppedOut))
+        ? null
+        : p?.refund;
     const reminded = t.reminders
       .filter((r) => r.kind === "payment" && r.memberIds.includes(m.id))
       .map((r) => toDay(r.lastSentAt ?? r.sentAt))
@@ -157,7 +302,14 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
             why: p.bank.reason ?? undefined,
           }
         : undefined,
+      cash: p?.heldInCash,
+      waived: p?.waived?.map((w) => ({
+        on: toDay(w.at),
+        amount: w.amount,
+        why: w.reason ?? undefined,
+      })),
       history: (p?.history ?? []).map((h) => ({
+        undo: h.outsideBrdrs && !h.bankedAt ? h.id : undefined,
         on: toDay(h.paidAt),
         amount: h.amount,
         how: h.method,
@@ -170,16 +322,16 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
               said: p?.droppedOut?.note ?? undefined,
             }
           : undefined,
-      refund: p?.refund
+      refund: refund
         ? {
-            amount: p.refund.amount,
-            on: toDay(p.refund.at),
-            state: p.refund.state === "STUCK" ? "stuck" : "sent",
+            amount: refund.amount,
+            on: toDay(refund.at),
+            state: refund.state === "STUCK" ? "stuck" : "sent",
           }
         : undefined,
       can:
         m.role === "co-organizer"
-          ? (p?.permissions ?? ["invite", "plan", "money", "remind"])
+          ? (m.can ?? p?.permissions ?? ["invite", "plan", "money", "remind"])
           : undefined,
     };
   });
@@ -236,6 +388,11 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
     fee: pay?.serviceFee ?? 0,
     autoRemind: t.wallet?.autoReminders ?? false,
     noDates: !t.wallet || !t.paymentSchedule.length,
+    dates: LIVE
+      ? t.paymentSchedule.map((d) => ({ on: d.dueDate, amount: d.amount }))
+      : undefined,
+    refunds: pay?.refunds,
+    gaps: pay?.gaps,
     asked: people
       .filter((p) => quiet.has(p.id))
       .map((p) => ({
@@ -257,12 +414,10 @@ export function fromTrip(t: Trip, pay: Payments | null): GroupTrip {
       : undefined,
     returned: !!t.settledAt,
     cash: t.walletCash,
-    plan: tripDays(t)
-      .map((date, i) => ({
-        day: `Day ${i + 1}`,
-        plans: t.plans.filter((p) => p.date === date).map((p) => p.title),
-      }))
-      .filter((d) => d.plans.length),
+    plan: tripDays(t).map((date, i) => ({
+      day: `Day ${i + 1}`,
+      plans: t.plans.filter((p) => p.date === date).map((p) => p.title),
+    })),
     jobs: t.checklist.map((c) => c.text),
   };
 }

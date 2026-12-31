@@ -1,7 +1,8 @@
-/* What each link and seller brought in, worked out from the orders so it always agrees with Sales. */
+/* What each link and seller brought in. The backend counts it. For the demo it's worked out from the sample orders. */
+import { LIVE } from "@/config/env";
 import { liveUrl, money, num, shortUrl, toCents } from "../lib";
 import type { Currency, Ev, Order } from "../types";
-import type { AdId, Marketing, Pay, Seller } from "./types";
+import type { AdId, Came, Marketing, Pay, Seller } from "./types";
 
 export const NONE: Marketing = {
   links: [],
@@ -10,16 +11,19 @@ export const NONE: Marketing = {
 };
 export const marketing = (e: Ev) => e.marketing ?? NONE;
 
-export interface Came {
-  buyers: number;
-  tickets: number;
-  money: number;
-  earned: number;
-}
 const NOBODY: Came = { buyers: 0, tickets: 0, money: 0, earned: 0 };
 
-/** Where every ticket came from. Refunded tickets don't count, here or in what a seller earns. */
+/** Where every ticket came from. */
 export function sources(e: Ev) {
+  if (LIVE) {
+    const { links, sellers, straight = 0, guestList = 0 } = marketing(e);
+    const all = [...links, ...sellers];
+    return {
+      of: (id: string) => all.find((x) => x.id === id)?.came ?? NOBODY,
+      straight,
+      guestList,
+    };
+  }
   const holding = new Map<string, number>();
   for (const g of e.guests)
     if (g.state === "valid")
@@ -63,11 +67,11 @@ export const cutOf = (pay: Pay, o: Pick<Order, "qty" | "total">) =>
     : pay.per === "share"
       ? toCents((o.total * pay.amount) / 100)
       : 0;
-export const paidTo = (s: Seller) =>
+export const paidTo = (s: Pick<Seller, "paid">) =>
   toCents(s.paid.reduce((n, p) => n + p.amount, 0));
 /** Never below nothing: a refund after they were paid comes off what they earn next. */
 export const owedTo = (s: Seller, came: Came) =>
-  Math.max(0, toCents(came.earned - paidTo(s)));
+  s.owed ?? Math.max(0, toCents(came.earned - paidTo(s)));
 
 export const payWords = (pay: Pay, c: Currency) =>
   pay.per === "ticket"
@@ -76,12 +80,12 @@ export const payWords = (pay: Pay, c: Currency) =>
       ? `${num(pay.amount)}% of each ticket`
       : "Not paid for sales";
 
-/** TODO(backend): the event page reads `via`, counts the visit, and sends it along with the order. */
-export const linkTo = (e: Ev, code: string) => `${liveUrl(e)}?via=${code}`;
-export const shownLink = (e: Ev, code: string) => `${shortUrl(e)}?via=${code}`;
+export const linkTo = (e: Pick<Ev, "id" | "slug">, code: string) =>
+  `${liveUrl(e)}?via=${code}`;
+export const shownLink = (e: Pick<Ev, "id" | "slug">, code: string) =>
+  `${shortUrl(e)}?via=${code}`;
 /** A tag nobody else on this event has. */
-export function newCode(e: Ev, name: string) {
-  const m = marketing(e);
+export function newCode(m: Marketing, name: string) {
   const taken = new Set([...m.links, ...m.sellers].map((x) => x.code));
   const base =
     name

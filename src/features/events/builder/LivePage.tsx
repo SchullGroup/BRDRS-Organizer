@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, MapPin, Menu } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { ON_FRONT, PAGES } from "../blank";
 import { clock, day, eventDays, money } from "../lib";
 import { MerchArt } from "../parts/MerchArt";
@@ -65,13 +66,19 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
   const people = e.people.filter((p) => p.state === "confirmed");
   const days = eventDays(e);
   if (id === "people") {
-    const talks = /summit|conference/i.test(e.kind);
+    const talks = (
+      LIVE
+        ? /conference|summit|talk|expo|trade|business/i
+        : /summit|conference/i
+    ).test(e.kind);
+    // The site shows photos when everybody has one.
+    const plain = talks || (LIVE && people.some((p) => !p.img));
     return (
       <div className="wrap">
         <h2>{talks ? "Who’s speaking" : "Who’s playing"}</h2>
         {!people.length ? (
           <Soon text="Names you add to your line-up appear here once they confirm." />
-        ) : talks ? (
+        ) : plain ? (
           <ul className="names">
             {people.map((p) => (
               <li key={p.id}>
@@ -99,9 +106,11 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
     return (
       <div className="wrap">
         <h2>
-          {name === "Programme" && days.length > 1
-            ? `${["", "One day", "Two days", "Three days", "Four days"][days.length] ?? `${days.length} days`}, one building`
-            : name}
+          {LIVE && days.length === 1
+            ? "How it runs"
+            : LIVE || (name === "Programme" && days.length > 1)
+              ? `${["", "One day", "Two days", "Three days", "Four days"][days.length] ?? `${days.length} days`}${LIVE ? "" : ", one building"}`
+              : name}
         </h2>
         {!e.sessions.length ? (
           <Soon text="Sessions you add to the programme appear here." />
@@ -166,8 +175,8 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
     );
   if (id === "map")
     return (
-      <div className="wrap venue">
-        <MapPin aria-hidden />
+      <div className="wrap venue" data-photo={LIVE ? "" : undefined}>
+        {LIVE ? <img src={d.cover} alt="" /> : <MapPin aria-hidden />}
         <h2>{e.venue || "Venue to come"}</h2>
         <p>{e.address || "Add the address in Event details"}</p>
         <span className="btn plain">
@@ -225,7 +234,7 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
     );
   return (
     <div className="wrap">
-      <h2>Sleep near {e.venue || "the venue"}</h2>
+      <h2>Sleep near {(LIVE && e.area) || e.venue || "the venue"}</h2>
       <Soon text="BRDRS adds places to stay near your venue. There’s nothing for you to set up." />
     </div>
   );
@@ -233,8 +242,9 @@ function Part({ id, e, d }: { id: PageId; e: Ev; d: PageDesign }) {
 
 /** The event's front page as buyers will see it, drawn from the unsaved design. */
 export function LivePage({ e, d, onEdit, onPart, active, phone }: Props) {
+  // TODO(website): show the band part when connected, once the event page can open a real band's costumes.
   const on = d.order.filter(
-    (p) => !d.off.includes(p) && (p !== "band" || e.mas),
+    (p) => !d.off.includes(p) && (p !== "band" || (!LIVE && e.mas)),
   );
   // Tickets already has its own button beside the menu.
   const menu = on.filter((p) => p !== "tickets");
@@ -259,6 +269,12 @@ export function LivePage({ e, d, onEdit, onPart, active, phone }: Props) {
     </section>
   );
   const notes = d.notes;
+  // The site answers this one itself, from Event details.
+  const age = LIVE &&
+    e.age !== "all" && {
+      title: "Is there an age limit?",
+      text: e.ageNote || `You need to be ${e.age} or over. Bring photo ID.`,
+    };
   const setNote = (i: number, change: Partial<(typeof notes)[number]>) =>
     onEdit?.({
       notes: notes.map((n, at) => (at === i ? { ...n, ...change } : n)),
@@ -277,13 +293,17 @@ export function LivePage({ e, d, onEdit, onPart, active, phone }: Props) {
           <Menu aria-hidden />
         ) : (
           <nav aria-label="Pages in this event">
-            {menu.slice(0, 5).map((p) => (
+            {menu.slice(0, LIVE ? 4 : 5).map((p) => (
               <span key={p}>{nameOf(p)}</span>
             ))}
-            {menu.length > 5 && <span>More</span>}
+            {(LIVE || menu.length > 5) && <span>More</span>}
           </nav>
         )}
-        {!phone && <span className="btn fill sm">Tickets</span>}
+        {!phone && (
+          <span className="btn fill sm">
+            {LIVE ? "Get tickets" : "Tickets"}
+          </span>
+        )}
       </header>
       <div ref={box}>
         {part("cover", <LiveCover e={e} d={d} onEdit={onEdit} />)}
@@ -309,12 +329,19 @@ export function LivePage({ e, d, onEdit, onPart, active, phone }: Props) {
           </div>,
         )}
         {front.map((p) => part(p, <Part id={p} e={e} d={d} />))}
-        {notes.length > 0 &&
+        {(age || notes.length > 0) &&
           part(
             "notes",
             <div className="wrap notes">
               <h2>Good to know</h2>
               <ul>
+                {age && (
+                  <li>
+                    <Editable className="q" block label="" value={age.title} />
+                    <ChevronDown aria-hidden />
+                    <Editable block lines label="" value={age.text} />
+                  </li>
+                )}
                 {notes.map((n, i) => (
                   <li key={i}>
                     <Editable

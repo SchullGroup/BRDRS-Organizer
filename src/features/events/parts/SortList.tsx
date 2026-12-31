@@ -22,6 +22,7 @@ export function SortList<T>({
   keyOf,
   nameOf,
   onOrder,
+  still,
   children,
 }: {
   label: string;
@@ -29,6 +30,8 @@ export function SortList<T>({
   keyOf: (item: T) => string;
   nameOf: (item: T) => string;
   onOrder: (items: T[]) => void;
+  /** For someone who can look and not change it. */
+  still?: boolean;
   children: (item: T, i: number) => ReactNode;
 }) {
   const list = useRef<HTMLUListElement>(null);
@@ -103,18 +106,20 @@ export function SortList<T>({
             data-held={drag?.from === i ? "" : undefined}
             style={{ transform: shift(i) }}
           >
-            <button
-              type="button"
-              className="grip"
-              aria-label={`Move ${nameOf(item)}. Press the up or down arrow.`}
-              onPointerDown={(e) => down(e, i)}
-              onPointerMove={move}
-              onPointerUp={up}
-              onPointerCancel={up}
-              onKeyDown={(e) => keys(e, i)}
-            >
-              <GripVertical aria-hidden />
-            </button>
+            {!still && (
+              <button
+                type="button"
+                className="grip"
+                aria-label={`Move ${nameOf(item)}. Press the up or down arrow.`}
+                onPointerDown={(e) => down(e, i)}
+                onPointerMove={move}
+                onPointerUp={up}
+                onPointerCancel={up}
+                onKeyDown={(e) => keys(e, i)}
+              >
+                <GripVertical aria-hidden />
+              </button>
+            )}
             {children(item, i)}
           </li>
         ))}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import {
   Btn,
@@ -76,7 +77,7 @@ export function PersonSheet({
           <Record {...{ trip, does, p }} onDone={() => setView("look")} />
         ) : (
           <Look
-            {...{ trip, p }}
+            {...{ trip, does, p }}
             go={setView}
             onRemind={() => {
               close();
@@ -91,12 +92,14 @@ export function PersonSheet({
 
 function Look({
   trip,
+  does,
   p,
   go,
   onRemind,
   refund,
 }: {
   trip: GroupTrip;
+  does: Actions;
   p: Person;
   go: (v: View) => void;
   onRemind: () => void;
@@ -105,7 +108,13 @@ function Look({
   const c = trip.currency,
     s = standing(p),
     left = owed(p),
-    late = lateBy(p);
+    late = lateBy(p),
+    { pending, error, run } = useAction();
+  const undo = (payment: string) =>
+    void run(
+      async () => does.unrecord?.(payment),
+      "We couldn’t take it off. Try again.",
+    ).then((ok) => ok && toast("Payment taken off"));
   return (
     <div className="grid gap-6">
       <div>
@@ -115,7 +124,9 @@ function Look({
             : left
               ? "Left to pay"
               : waiting(p)
-                ? "On its way from their bank"
+                ? LIVE
+                  ? "Bank transfer started"
+                  : "On its way from their bank"
                 : "All paid"}
         </p>
         <p className="groups-amt">
@@ -124,7 +135,10 @@ function Look({
       </div>
       {s === "returned" && (
         <Notice tone="bad" title="Their bank sent the money back">
-          {p.bank?.why}. We’ve told {first(p)} and asked for another way to pay.
+          {p.bank?.why && `${p.bank.why}. `}
+          {LIVE
+            ? "It hasn’t been paid, so remind them to try another way."
+            : `We’ve told ${first(p)} and asked for another way to pay.`}
         </Notice>
       )}
       {s === "late" && (
@@ -160,15 +174,49 @@ function Look({
           { label: "Their share", value: money(p.share, c) },
           { label: "Paid", value: money(p.paid, c) },
           ...(waiting(p)
-            ? [{ label: "On its way", value: money(waiting(p), c) }]
+            ? [
+                {
+                  label: LIVE ? "By bank transfer, not in yet" : "On its way",
+                  value: money(waiting(p), c),
+                },
+              ]
             : []),
+          ...(p.cash
+            ? [
+                {
+                  label: "By hand, not in the group wallet yet",
+                  value: money(p.cash, c),
+                },
+              ]
+            : []),
+          ...(p.waived ?? []).map((w) => ({
+            label: `Let off${w.why ? `. ${w.why}` : ""}`,
+            value: money(w.amount, c),
+          })),
         ]}
       />
       <Timeline
         items={[
           ...p.history.map((h) => ({
             title: `${money(h.amount, c)} paid`,
-            note: `${day(h.on)}, ${h.how.toLowerCase()}`,
+            note: (
+              <>
+                {day(h.on)}, {h.how.toLowerCase()}
+                {h.undo && (
+                  <>
+                    .{" "}
+                    <button
+                      type="button"
+                      className="k-link tap"
+                      disabled={pending}
+                      onClick={() => h.undo && undo(h.undo)}
+                    >
+                      Take it off
+                    </button>
+                  </>
+                )}
+              </>
+            ),
             state: "done" as const,
           })),
           ...(p.bank
@@ -177,7 +225,9 @@ function Look({
                   title: `${money(p.bank.amount, c)} from their bank`,
                   note:
                     p.bank.state === "waiting"
-                      ? `Sent ${day(p.bank.sent)}, usually lands within 4 working days`
+                      ? LIVE
+                        ? `Started ${day(p.bank.sent)}. It counts once it lands`
+                        : `Sent ${day(p.bank.sent)}, usually lands within 4 working days`
                       : `Sent ${day(p.bank.sent)}, then returned`,
                   state: "now" as const,
                 },
@@ -190,6 +240,7 @@ function Look({
           })),
         ]}
       />
+      <Failed>{error}</Failed>
       {!p.out && left > 0 && (
         <div className="grid gap-2.5">
           {!p.you && (
@@ -197,9 +248,11 @@ function Look({
               Send a reminder
             </Btn>
           )}
-          <Btn wide kind="soft" onClick={() => go("change")}>
-            Change how they pay
-          </Btn>
+          {(!LIVE || left > waiting(p)) && (
+            <Btn wide kind="soft" onClick={() => go("change")}>
+              Change how they pay
+            </Btn>
+          )}
           <Btn wide kind="soft" onClick={() => go("record")}>
             Record a payment made another way
           </Btn>
@@ -246,16 +299,26 @@ function Change({
   p: Person;
   onDone: () => void;
 }) {
+  // A bank transfer they've started has its own date, so only the rest can move.
+  const rest = LIVE ? { ...p, paid: p.paid + waiting(p) } : p,
+    [next, ...later] = toCome(rest),
+    soon = addDays(today(), 7);
   const [how, setHow] = useState<"time" | "pieces">(
       p.onPlan ? "pieces" : "time",
     ),
-    [start, setStart] = useState(addDays(today(), 7)),
+    [start, setStart] = useState(
+      LIVE && next && next.on > today() ? addDays(next.on, 7) : soon,
+    ),
     [n, setN] = useState<(typeof COUNTS)[number]["id"]>("3"),
     [gap, setGap] = useState<(typeof GAPS)[number]["id"]>("14");
-  const left = owed(p),
+  const left = owed(rest),
     dues =
       how === "time"
-        ? [{ on: start, amount: left }]
+        ? LIVE && next
+          ? [{ on: start, amount: next.amount }, ...later].sort((a, b) =>
+              a.on.localeCompare(b.on),
+            )
+          : [{ on: start, amount: left }]
         : pieces(left, Number(n)).map((amount, i) => ({
             on: addDays(start, i * Number(gap)),
             amount,

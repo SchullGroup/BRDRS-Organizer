@@ -120,6 +120,49 @@ export function withDeposit(
   );
 }
 
+/**
+ * The wallet's payments once a trip is saved with these amounts. A draft still
+ * on the usual plan follows its new dates; otherwise the dates stay as they
+ * are, and the last payment takes the difference.
+ */
+export function paymentsAfter(trip: Trip, input: DepositTerms): DepositPart[] {
+  const cents = (n: number) => Math.round(n * 100) / 100,
+    rows = payments(trip).map(({ label, amount, dueDate }) => ({
+      label,
+      amount,
+      dueDate,
+    })),
+    now = depositOf(trip),
+    next = input.deposit
+      ? { amount: input.deposit, due: input.depositDue ?? null }
+      : null,
+    usual = depositSchedule(input);
+  const untouched = depositSchedule({
+    ...trip,
+    deposit: now?.amount ?? null,
+    depositDue: now?.due,
+  });
+  if (
+    trip.status === "draft" &&
+    usual &&
+    JSON.stringify(rows) === JSON.stringify(untouched)
+  )
+    return usual;
+  const moved =
+      now?.amount !== next?.amount ||
+      (now?.due ?? null) !== (next?.due ?? null),
+    list = moved ? withDeposit(trip, next) : rows,
+    last = list.at(-1);
+  if (!last || !input.budgetPerPerson) return list;
+  const rest = cents(
+    input.budgetPerPerson -
+      list.slice(0, -1).reduce((sum, r) => sum + r.amount, 0),
+  );
+  return rest > 0
+    ? [...list.slice(0, -1), { ...last, amount: rest }]
+    : (usual ?? list);
+}
+
 /** The form filled in from a saved trip. */
 export const tripFormValues = (trip: Trip): TripFormValues => ({
   name: trip.name,
@@ -405,18 +448,19 @@ export interface DepositPart {
   /** YYYY-MM-DD */
   dueDate: string;
 }
-/**
- * When people pay, from the deposit: it's due by its own deadline, or with
- * their answer if it has none, and the rest two weeks before you set off.
- * Null without a deposit, or until there's enough to go on.
- */
-export function depositSchedule(trip: {
+export interface DepositTerms {
   budgetPerPerson: number | null;
   deposit: number | null;
   depositDue?: string | null;
   rsvpDeadline: string | null;
   startDate: string | null;
-}): DepositPart[] | null {
+}
+/**
+ * When people pay, from the deposit: it's due by its own deadline, or with
+ * their answer if it has none, and the rest two weeks before you set off.
+ * Null without a deposit, or until there's enough to go on.
+ */
+export function depositSchedule(trip: DepositTerms): DepositPart[] | null {
   const { budgetPerPerson: each, deposit, startDate } = trip,
     due = trip.depositDue ?? trip.rsvpDeadline;
   if (!each || !deposit || deposit >= each || !due || !startDate) return null;

@@ -1,19 +1,31 @@
 import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import { LIVE } from "@/config/env";
 import { CURRENCY_SYMBOLS as SIGN } from "@/lib/format";
 import type { Currency, Ev } from "./types";
 
-/** TODO(backend): use the real date. Fixed so the sample events stay upcoming, live and past. */
-export const TODAY = "2026-12-28";
-export const NOW = "20:40";
+/** Fixed for the sample events, so they stay upcoming, live and past. The real ones keep time below. */
+export let TODAY = "2026-12-28";
+export let NOW = "20:40";
+if (LIVE) {
+  const tick = () => {
+    const now = new Date();
+    TODAY = now.toLocaleDateString("en-CA");
+    NOW = now.toLocaleTimeString("en-GB").slice(0, 5);
+  };
+  tick();
+  setInterval(tick, 15_000);
+}
 
 /** The website's address. Set VITE_SITE_URL to point somewhere else, such as staging. */
 export const SITE_URL: string =
   import.meta.env.VITE_SITE_URL ??
   (import.meta.env.DEV ? "http://localhost:4621" : "https://brdrs.io");
-export const liveUrl = (e: Ev) => `${SITE_URL}/live/${e.id}`;
+export const liveUrl = (e: Pick<Ev, "id" | "slug">) =>
+  `${SITE_URL}/live/${e.slug ?? e.id}`;
 /** What people see and type. TODO(copy): confirm the public address. */
-export const shortUrl = (e: Ev) => `brdrs.io/live/${e.id}`;
+export const shortUrl = (e: Pick<Ev, "id" | "slug">) =>
+  `brdrs.io/live/${e.slug ?? e.id}`;
 
 const plain = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
 /** TT$25.50, not TT$25.5. */
@@ -68,7 +80,7 @@ export const clock = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${h % 12 || 12}${m ? `.${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
 };
-export const eventDays = (e: Ev) => {
+export const eventDays = (e: Pick<Ev, "start" | "end">) => {
   if (!e.start) return [];
   const first = e.start.slice(0, 10);
   const last = (e.end ?? e.start).slice(0, 10);
@@ -81,7 +93,7 @@ export const eventDays = (e: Ev) => {
   return Array.from({ length: span + 1 }, (_, i) => addDays(first, i));
 };
 /** "Sat 6 Feb 2027", or "Thu 21 to Sat 23 Jan 2027". */
-export const when = (e: Ev) => {
+export const when = (e: Pick<Ev, "start" | "end" | "status">) => {
   const days = eventDays(e);
   if (!days.length) return "Date not set";
   // The old date is off, so nothing should count down to it.
@@ -95,7 +107,7 @@ export const when = (e: Ev) => {
       : day(first);
   return `${start} to ${day(last, true)}`;
 };
-export const whereabouts = (e: Ev) =>
+export const whereabouts = (e: Pick<Ev, "venue" | "city">) =>
   e.venue ? `${e.venue}, ${e.city}` : e.city || "Venue not set";
 /** "Today", "Tomorrow", "In 24 days" */
 export const countdown = (iso: string) => {

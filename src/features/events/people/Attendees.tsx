@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Btn,
   Empty,
+  Notice,
   Page,
   Pills,
   SearchBox,
@@ -10,13 +11,17 @@ import {
   Status,
   Table,
 } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
 import { eventPath } from "@/config/navigation";
 import { clock, many, num, shortDay, useTitle } from "../lib";
+import { may } from "../live/may";
+import { tap } from "../live/saving";
 import { useEv } from "../parts/useEv";
-import { guestName, tierName } from "../stats";
+import { guestName, isOver, tierName } from "../stats";
 import type { Guest } from "../types";
+import { askForNames } from "./actions";
 import { GuestSheet } from "./GuestSheet";
 import { ImportSheet } from "./ImportSheet";
 
@@ -28,11 +33,13 @@ const WHO = [
   { id: "refunded", name: "Refunded" },
 ] as const;
 type Who = (typeof WHO)[number]["id"];
+/** The organiser gave it to them. A free ticket somebody took themselves isn't on the guest list. */
+const onList = (g: Guest) => g.gift ?? g.free;
 const fits: Record<Who, (g: Guest) => boolean> = {
   all: (g) => g.state === "valid",
   unnamed: (g) => g.state === "valid" && !g.name,
   in: (g) => Object.keys(g.in).length > 0,
-  free: (g) => g.state === "valid" && g.free,
+  free: (g) => g.state === "valid" && onList(g),
   refunded: (g) => g.state === "refunded",
 };
 const STEP = 25;
@@ -41,13 +48,31 @@ export function Attendees() {
   const e = useEv();
   useTitle(`Attendees, ${e.name}`);
   const [params, setParams] = useSearchParams();
-  const q = params.get("q") ?? "";
+  // Typed here and kept in the address a moment later: writing it there on every key would lose letters.
+  const inUrl = params.get("q") ?? "";
+  const [q, setQ] = useState(inUrl);
+  const [seen, setSeen] = useState(inUrl);
+  const [sent, setSent] = useState(inUrl);
+  if (inUrl !== seen) {
+    setSeen(inUrl);
+    // The search in the top bar opens this page with new words.
+    if (inUrl !== sent) setQ(inUrl);
+  }
   const asked = params.get("show") as Who | "empty" | null;
   const who: Who = asked && asked in fits ? (asked as Who) : "all";
   const [tier, setTier] = useState("all");
   const [shown, setShown] = useState(STEP);
   const [open, setOpen] = useState<string | null>(params.get("ticket"));
   const importing = params.get("import") !== null;
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    await tap(async () => {
+      const { asked } = await askForNames(e);
+      toast(`We’ve asked ${many(asked, "buyer")}`);
+    });
+    setAsking(false);
+  };
   const put = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -55,6 +80,22 @@ export function Attendees() {
     setParams(next, { replace: true });
     setShown(STEP);
   };
+  useEffect(() => {
+    if (q === inUrl) return;
+    const timer = setTimeout(() => {
+      setSent(q);
+      setParams(
+        (now) => {
+          const next = new URLSearchParams(now);
+          if (q) next.set("q", q);
+          else next.delete("q");
+          return next;
+        },
+        { replace: true },
+      );
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q, inUrl, setParams]);
   const guests = asked === "empty" ? [] : e.guests;
   const words = q.toLowerCase().trim();
   const rows = guests.filter(
@@ -83,7 +124,7 @@ export function Attendees() {
         g.name ?? "",
         g.email,
         tierName(e, g.tier),
-        g.free ? "Yes" : "",
+        onList(g) ? "Yes" : "",
         g.code,
         g.order,
         last(g)?.[0] ?? "",
@@ -91,9 +132,11 @@ export function Attendees() {
     ]);
     toast(`${many(rows.length, "person", "people")} exported`);
   };
-  const sheet = importing && (
+  const mine = may(e, "tickets") && (!LIVE || !isOver(e));
+  const sheet = importing && mine && (
     <ImportSheet onClose={() => put("import", null)} />
   );
+  const unnamed = guests.filter(fits.unnamed);
 
   if (!guests.length)
     return (
@@ -101,7 +144,7 @@ export function Attendees() {
         <Empty
           title="Nobody yet"
           actions={
-            e.tiers.length ? (
+            !mine ? undefined : e.tiers.length ? (
               <>
                 <Btn onClick={() => put("import", "1")}>Import people</Btn>
                 <Btn kind="soft" to={eventPath(e.id, "tickets?tab=free&new=1")}>
@@ -113,9 +156,11 @@ export function Attendees() {
             )
           }
         >
-          {e.tiers.length
-            ? "People appear here as soon as they buy. You can also bring in a guest list you already have."
-            : "Create a ticket first. Then people can buy, or you can import a guest list."}
+          {!mine
+            ? "People appear here as soon as they buy."
+            : e.tiers.length
+              ? "People appear here as soon as they buy. You can also bring in a guest list you already have."
+              : "Create a ticket first. Then people can buy, or you can import a guest list."}
         </Empty>
         {sheet}
       </Page>
@@ -133,16 +178,31 @@ export function Attendees() {
           <Btn kind="soft" onClick={save} disabled={!rows.length}>
             Export
           </Btn>
-          <Btn onClick={() => put("import", "1")}>Import people</Btn>
+          {mine && <Btn onClick={() => put("import", "1")}>Import people</Btn>}
         </>
       }
     >
+      {LIVE && !isOver(e) && who === "unnamed" && unnamed.length > 0 && (
+        <Notice
+          title={`${many(unnamed.length, "ticket")} without a name`}
+          actions={
+            <Btn small kind="white" busy={asking} onClick={ask}>
+              Ask the buyers
+            </Btn>
+          }
+        >
+          We’ll email whoever bought each one and ask who’s coming.
+        </Notice>
+      )}
       <div className="grid gap-3.5">
         <div className="k-bar">
           <SearchBox
             label="Name, email, code or order"
             value={q}
-            onChange={(v) => put("q", v)}
+            onChange={(v) => {
+              setQ(v);
+              setShown(STEP);
+            }}
           />
           {e.tiers.length > 1 && (
             <div className="ev-inline">
@@ -203,7 +263,7 @@ export function Attendees() {
               cell: (g) => (
                 <span>
                   {tierName(e, g.tier)}
-                  {g.free && <small>Guest list</small>}
+                  {onList(g) && <small>Guest list</small>}
                 </span>
               ),
             },

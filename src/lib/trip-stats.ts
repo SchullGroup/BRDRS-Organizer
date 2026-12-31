@@ -1,12 +1,15 @@
+import { LIVE } from "@/config/env";
 import type {
   ActionItem,
+  ActivityItem,
+  Currency,
   Member,
   Plan,
   ReadinessItem,
   Trip,
   TripBasics,
 } from "@/types/trip";
-import { daysUntil, formatShortDate } from "./format";
+import { daysUntil, formatMoney, formatShortDate } from "./format";
 
 export type TripPhase = "draft" | "upcoming" | "ongoing" | "past" | "cancelled";
 
@@ -35,7 +38,6 @@ export type InstallmentState = "collected" | "overdue" | "next" | "scheduled";
  * left, it's due when the trip starts.
  *
  * TODO(copy): our assumption, for BRDRS to confirm.
- * TODO(backend): count who's late the same way.
  */
 export function paymentDatesFor(
   trip: Pick<Trip, "paymentSchedule" | "startDate">,
@@ -68,13 +70,19 @@ export function installmentStates(trip: Trip) {
       payers.length > 0 &&
       payers.every(
         (m) =>
-          m.paid >= scaleToShare(trip, m, soFar) ||
+          (m.standing
+            ? m.standing === "paid" ||
+              (daysUntil(installment.dueDate) < 0 &&
+                !trip.figures.overdueMembers)
+            : m.paid >= scaleToShare(trip, m, soFar)) ||
           // It moved to a later date for them.
           (m.addedAt !== null && installment.dueDate <= m.addedAt),
       );
     let state: InstallmentState = "collected";
     if (!collected) {
-      if (daysUntil(installment.dueDate) < 0) state = "overdue";
+      // Someone given more time hasn't paid it, but isn't late.
+      if (daysUntil(installment.dueDate) < 0)
+        state = trip.figures.overdueMembers ? "overdue" : "scheduled";
       else {
         state = nextFound ? "scheduled" : "next";
         nextFound = true;
@@ -114,6 +122,7 @@ export function scaleToShare(trip: Trip, member: Member, amount: number) {
  * schedule, nothing is due until the trip starts, then all of it is.
  */
 function dueSoFar(trip: Trip, member: Member) {
+  if (member.standing) return 0;
   const share = memberOwedShare(trip, member);
   if (share <= 0) return 0;
   if (!trip.paymentSchedule.length) {
@@ -192,6 +201,8 @@ export function tripActionItems(trip: Trip): ActionItem[] {
   for (const action of trip.readiness?.actions ?? []) {
     // Once the trip is over, settlement evens out who paid in less.
     if (ended && action.id === "payments") continue;
+    // Too late for passports, beds and answers.
+    if (LIVE && ended && action.id !== "disputes") continue;
     items.push({
       id: `readiness-${action.id}`,
       title: action.label,
@@ -219,13 +230,38 @@ export function tripActionItems(trip: Trip): ActionItem[] {
 
 /**
  * What a member still has to pay of their share, room included. People who
- * declined owe nothing.
+ * declined owe nothing, and neither does anyone whose payments aren't yours to
+ * see: `stillOwes` says whether they've finished paying.
  */
 export function memberOwes(trip: Trip, member: Member) {
+  if (member.standing) return 0;
   return Math.max(
     0,
     Math.round((memberOwedShare(trip, member) - member.paid) * 100) / 100,
   );
+}
+
+/** Whether they have anything left to pay, whoever is asking. */
+export const stillOwes = (trip: Trip, member: Member) =>
+  member.standing
+    ? member.standing === "part" || member.standing === "nothing"
+    : memberOwes(trip, member) > 0;
+
+/** What to say in place of the amounts you can't see. */
+export const STANDING_LABELS: Record<
+  NonNullable<Member["standing"]>,
+  { label: string; tone: "success" | "info" | "neutral" }
+> = {
+  paid: { label: "Paid", tone: "success" },
+  part: { label: "Part paid", tone: "info" },
+  nothing: { label: "Not paid yet", tone: "neutral" },
+  free: { label: "Nothing to pay", tone: "neutral" },
+};
+
+/** You can see what everyone pays: you run the trip, or you were given the money to look after. */
+export function seesMoney(trip: Trip) {
+  const can = trip.members.find((m) => m.isYou)?.can;
+  return trip.myRole === "organizer" || !can || can.includes("money");
 }
 
 const pollFor = (trip: Trip, plan: Plan) =>
@@ -261,6 +297,32 @@ export const isUnanswered = (member: Member) =>
 /** Who a reminder of this kind is for, besides you. */
 export const reminderCandidates = (trip: Trip, kind: "payment" | "rsvp") =>
   trip.members.filter(
-    (m) =>
-      !m.isYou && (kind === "rsvp" ? isUnanswered(m) : memberOwes(trip, m) > 0),
+    (m) => !m.isYou && (kind === "rsvp" ? isUnanswered(m) : stillOwes(trip, m)),
   );
+
+/** The wallet's own entries, which arrive as "Ada Field: Contribution (50000)". */
+const WALLET_ENTRY = /^(.+?): (.+) \((\d+(?:\.\d+)?)\)$/;
+
+/** What happened, in words. */
+export function activityText({ type, text }: ActivityItem, currency: Currency) {
+  const [, who, what, n] = text.match(WALLET_ENTRY) ?? [];
+  if (!n)
+    return text.replace(
+      /^(payment|rsvp|documents) reminder/,
+      (_, kind: string) =>
+        ({
+          payment: "Payment reminder",
+          rsvp: "RSVP reminder",
+          documents: "Document reminder",
+        })[kind] ?? "Reminder",
+    );
+  const amount = formatMoney(Number(n), currency);
+  if (type === "REFUND") return `${amount} went back to ${who}`;
+  if (type === "CONTRIBUTION")
+    return what.includes("outside BRDRS")
+      ? `${amount} that ${who} paid by hand went into the wallet`
+      : `${who} paid ${amount}`;
+  return type === "BOOKING_RETURN"
+    ? `${amount} came back to the wallet. ${what}`
+    : `${amount} spent from the wallet. ${what}`;
+}

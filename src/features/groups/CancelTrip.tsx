@@ -11,11 +11,13 @@ import {
   Table,
   TextArea,
 } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
-import { Failed, NotYours, TripGate, type TripProps } from "./Gate";
+import { Failed, MoneyOff, NotYours, TripGate, type TripProps } from "./Gate";
 import { day, first, going, money, sharesBack, some, today } from "./lib";
+import { RefundList } from "./RefundList";
 import type { Cost, Person } from "./types";
 
 export const CancelTrip = () => (
@@ -234,16 +236,20 @@ function Form({ trip, path, co, does }: TripProps) {
         {some(going(trip).length, "person", "people")} will be told straight
         away{r.pot ? `, and ${money(r.pot, c)} starts going back` : ""}. You
         can’t undo this.
+        {LIVE &&
+          !!trip.cash &&
+          ` ${money(trip.cash, c)} was paid to you by hand. We’ll show you who to give it back to.`}
       </Confirm>
     </Page>
   );
 }
 
-function Cancelled({ trip, path, does }: TripProps) {
+function Cancelled({ trip, path, does, co, blind }: TripProps) {
   const c = trip.currency,
     back = trip.people.filter((p) => p.refund),
     total = back.reduce((n, p) => n + (p.refund?.amount ?? 0), 0),
     stuck = back.filter((p) => p.refund?.state === "stuck"),
+    left = trip.refunds?.some((r) => r.state !== "sent"),
     [asked, setAsked] = useState(false);
   // TODO(copy): how long refunds take, from the payment provider.
   return (
@@ -259,104 +265,139 @@ function Cancelled({ trip, path, does }: TripProps) {
         <Btn to={path("copy").split("?")[0]}>Copy it for another time</Btn>
       }
     >
-      {stuck.map((p) => (
-        <Notice
-          key={p.id}
-          tone="bad"
-          title={`${first(p)}’s refund didn’t go through`}
-          actions={
-            <Btn
-              small
-              disabled={asked}
-              onClick={() => {
-                setAsked(true);
-                does
-                  .remind([
-                    {
-                      id: p.id,
-                      text: `Hi ${first(p)}, your refund for ${trip.name} didn’t go through. Send us new account details and we’ll try again.`,
-                    },
-                  ])
-                  .then(
-                    () => toast(`${first(p)} has been asked for new details`),
-                    () => {
-                      setAsked(false);
-                      toast("We couldn’t ask them. Try again.");
-                    },
-                  );
-              }}
-            >
-              {asked ? "Asked for new details" : "Ask for new details"}
-            </Btn>
-          }
+      {blind ? (
+        <MoneyOff
+          boss={trip.people.find((p) => p.role === "organiser")?.name}
+          to={path("messages")}
         >
-          Their bank turned it down because the card is closed. The{" "}
-          {money(p.refund?.amount ?? 0, c)} is safe in the group wallet.
-        </Notice>
-      ))}
-      <Stats
-        label="Refunds"
-        items={[
-          {
-            label: "Going back",
-            value: money(total, c),
-            note: some(back.length, "person", "people"),
-          },
-          { label: "Cancelled on", value: day(trip.cancelled?.on ?? today()) },
-          {
-            label: "Usually arrives",
-            value: "3 to 7 days",
-            note: "Depends on each person’s bank",
-          },
-        ]}
-      />
-      <Card flush title="Refunds">
-        {back.length ? (
-          <Table<Person>
+          Everyone who paid gets their refund from BRDRS.
+        </MoneyOff>
+      ) : (
+        <>
+          {(trip.refunds ? [] : stuck).map((p) => (
+            <Notice
+              key={p.id}
+              tone="bad"
+              title={`${first(p)}’s refund didn’t go through`}
+              actions={
+                <Btn
+                  small
+                  disabled={asked}
+                  onClick={() => {
+                    setAsked(true);
+                    does
+                      .remind([
+                        {
+                          id: p.id,
+                          text: `Hi ${first(p)}, your refund for ${trip.name} didn’t go through. Send us new account details and we’ll try again.`,
+                        },
+                      ])
+                      .then(
+                        () =>
+                          toast(`${first(p)} has been asked for new details`),
+                        () => {
+                          setAsked(false);
+                          toast("We couldn’t ask them. Try again.");
+                        },
+                      );
+                  }}
+                >
+                  {asked ? "Asked for new details" : "Ask for new details"}
+                </Btn>
+              }
+            >
+              Their bank turned it down because the card is closed. The{" "}
+              {money(p.refund?.amount ?? 0, c)} is safe in the group wallet.
+            </Notice>
+          ))}
+          <Stats
             label="Refunds"
-            rows={back}
-            keyOf={(p) => p.id}
-            columns={[
-              { head: "Name", cell: (p) => <b>{p.you ? "You" : p.name}</b> },
-              { head: "Paid", end: true, cell: (p) => money(p.paid, c) },
+            items={[
               {
-                head: "Going back",
-                end: true,
-                cell: (p) => <b>{money(p.refund?.amount ?? 0, c)}</b>,
+                label: "Going back",
+                value: money(total, c),
+                note: some(back.length, "person", "people"),
               },
               {
-                head: "Status",
-                end: true,
-                cell: (p) =>
-                  p.refund?.state === "stuck" ? (
-                    <Status tone="bad">Needs new details</Status>
-                  ) : (
-                    <Status tone="info">On its way</Status>
-                  ),
+                label: "Cancelled on",
+                value: day(trip.cancelled?.on ?? today()),
               },
+              trip.refunds
+                ? {
+                    label: "Sent",
+                    value: money(
+                      trip.refunds
+                        .filter((r) => r.state === "sent")
+                        .reduce((n, r) => n + r.amount, 0),
+                      c,
+                    ),
+                    note: left
+                      ? "The rest is on its way, or needs you"
+                      : "Nothing left to send",
+                  }
+                : {
+                    label: "Usually arrives",
+                    value: "3 to 7 days",
+                    note: "Depends on each person’s bank",
+                  },
             ]}
           />
-        ) : (
-          <p className="k-soft px-6 pb-6">
-            Nobody had paid anything, so there was nothing to refund.
-          </p>
-        )}
-      </Card>
+          <Card flush title="Refunds">
+            {trip.refunds?.length ? (
+              <RefundList {...{ trip, does, co }} refunds={trip.refunds} />
+            ) : back.length ? (
+              <Table<Person>
+                label="Refunds"
+                rows={back}
+                keyOf={(p) => p.id}
+                columns={[
+                  {
+                    head: "Name",
+                    cell: (p) => <b>{p.you ? "You" : p.name}</b>,
+                  },
+                  { head: "Paid", end: true, cell: (p) => money(p.paid, c) },
+                  {
+                    head: "Going back",
+                    end: true,
+                    cell: (p) => <b>{money(p.refund?.amount ?? 0, c)}</b>,
+                  },
+                  {
+                    head: "Status",
+                    end: true,
+                    cell: (p) =>
+                      p.refund?.state === "stuck" ? (
+                        <Status tone="bad">Needs new details</Status>
+                      ) : (
+                        <Status tone="info">On its way</Status>
+                      ),
+                  },
+                ]}
+              />
+            ) : (
+              <p className="k-soft px-6 pb-6">
+                Nobody had paid anything, so there was nothing to refund.
+              </p>
+            )}
+          </Card>
+        </>
+      )}
       <p className="k-soft">
         You can still read the plan, messages and documents.{" "}
-        <button
-          type="button"
-          className="k-link tap"
-          onClick={() => {
-            downloadCsv(`${trip.id}-refunds.csv`, [
-              ["Name", `Paid (${c})`, `Going back (${c})`],
-              ...back.map((p) => [p.name, p.paid, p.refund?.amount ?? 0]),
-            ]);
-            toast("Refund list downloaded");
-          }}
-        >
-          Download the refund list
-        </button>
+        {!blind && (
+          <button
+            type="button"
+            className="k-link tap"
+            onClick={() => {
+              downloadCsv(`${trip.id}-refunds.csv`, [
+                ["Name", `Paid (${c})`, `Going back (${c})`],
+                ...back.map((p) => [p.name, p.paid, p.refund?.amount ?? 0]),
+              ]);
+              toast("Refund list downloaded");
+            }}
+          >
+            Download the refund list
+          </button>
+        )}
       </p>
     </Page>
   );

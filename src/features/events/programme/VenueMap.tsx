@@ -20,10 +20,19 @@ import {
 import { Btn, Field, Page, Pills, TextArea } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
-import { liveUrl, newId, useShow, useTitle } from "../lib";
+import { LIVE } from "@/config/env";
+import { liveUrl, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { tap } from "../live/saving";
 import { useEv } from "../parts/useEv";
-import { edit } from "../store";
 import type { Ev, MapPlace, PlaceKind } from "../types";
+import {
+  addPlace,
+  changePlace,
+  deletePlace,
+  drawPlan,
+  restorePlace,
+} from "./actions";
 import { MapGround } from "./MapGround";
 import { OwnPlanEditor, OwnPlanFrame, OwnPlanRow } from "./OwnPlan";
 import { SAMPLE_PLAN } from "./sitePlan";
@@ -65,10 +74,49 @@ const tiny = (p: MapPlace) => p.w > 0 && p.w < 13;
 const clamp = (n: number, a: number, b: number) =>
   Math.round(Math.max(a, Math.min(b, n)));
 
+/** What it's called and how to find it. Kept here while they type, so saving as they go can't take a space from them. */
+function PlaceWords({
+  place,
+  onChange,
+}: {
+  place: MapPlace;
+  onChange: (change: Partial<MapPlace>) => void;
+}) {
+  const [name, setName] = useState(place.name);
+  const [how, setHow] = useState(place.how);
+  return (
+    <>
+      <Field
+        label="Name"
+        value={name}
+        maxLength={60}
+        onChange={(x) => {
+          setName(x.target.value);
+          if (!LIVE || x.target.value.trim())
+            onChange({ name: x.target.value });
+        }}
+        error={LIVE && !name.trim() ? "Give it a name" : undefined}
+      />
+      <TextArea
+        label="How to find it"
+        value={how}
+        maxLength={300}
+        onChange={(x) => {
+          setHow(x.target.value);
+          onChange({ how: x.target.value });
+        }}
+        placeholder="Behind the main stage, up the ramp."
+        hint="People read this when they tap it"
+      />
+    </>
+  );
+}
+
 export function VenueMap() {
   const e = useEv();
   useTitle(`Venue map, ${e.name}`);
   const show = useShow();
+  const edits = may(e, "page");
   // ?show=empty hides what the sample came with, so you can still try adding to a bare map.
   const [hidden] = useState(
     () => new Set(show === "empty" ? e.places.map((p) => p.id) : []),
@@ -79,13 +127,11 @@ export function VenueMap() {
   const view = viewAt(useSwing(seen === "3d" ? 1 : 0));
   const own = e.plan.own;
   const [placing, setPlacing] = useState(show === "plan");
-  const draw = (change: Partial<Ev["plan"]>) =>
-    edit(e.id, (x) => ({ plan: { ...x.plan, ...change } }));
-  const wanted = show === "plan" && !own;
+  const draw = (change: Partial<Ev["plan"]>) => drawPlan(e, change);
+  const wanted = !LIVE && show === "plan" && !own;
   // ?show=plan puts a made-up site plan on the sample, to look at the tools with one there.
   useEffect(() => {
-    if (wanted)
-      edit(e.id, (x) => ({ plan: { ...x.plan, own: { ...SAMPLE_PLAN } } }));
+    if (wanted) void draw({ own: { ...SAMPLE_PLAN } });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the way in: removing it afterwards has to work
   }, []);
   const [on, setOn] = useState<string | null>(
@@ -95,10 +141,10 @@ export function VenueMap() {
   const thumb = useRef(false);
   const grab = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const place = places.find((p) => p.id === on);
-  const put = (id: string, change: Partial<MapPlace>) =>
-    edit(e.id, (x) => ({
-      places: x.places.map((p) => (p.id === id ? { ...p, ...change } : p)),
-    }));
+  const put = (id: string, change: Partial<MapPlace>) => {
+    const was = e.places.find((p) => p.id === id);
+    if (was) void changePlace(e, was, change);
+  };
   const at = (x: PointerEvent) => {
     const r = plan.current?.getBoundingClientRect();
     if (!r) return { x: 50, y: 60 };
@@ -111,7 +157,7 @@ export function VenueMap() {
   const down = (x: PointerEvent<HTMLElement>, p: MapPlace) => {
     x.currentTarget.setPointerCapture(x.pointerId);
     const from = at(x);
-    grab.current = { id: p.id, dx: p.x - from.x, dy: p.y - from.y };
+    if (edits) grab.current = { id: p.id, dx: p.x - from.x, dy: p.y - from.y };
     setOn(p.id);
   };
   /** The place a thumb meant: the nearest one, when it lands just beside a small marker. */
@@ -141,19 +187,18 @@ export function VenueMap() {
       ArrowUp: [0, -2],
       ArrowDown: [0, 2],
     }[x.key];
-    if (!by) return;
+    if (!by || !edits) return;
     x.preventDefault();
     put(p.id, { x: clamp(p.x + by[0], 3, 97), y: clamp(p.y + by[1], 3, 117) });
   };
-  const add = (k: PlaceKind) => {
+  const [adding, setAdding] = useState(false);
+  const add = async (k: PlaceKind) => {
     const kind = kindOf(k);
-    const id = newId();
     const n = places.filter((p) => p.kind === k).length;
-    edit(e.id, (x) => ({
-      places: [
-        ...x.places,
-        {
-          id,
+    setAdding(true);
+    await tap(async () =>
+      setOn(
+        await addPlace(e, {
           kind: k,
           name: n ? `${kind.name} ${n + 1}` : kind.name,
           x: 50,
@@ -161,10 +206,10 @@ export function VenueMap() {
           w: kind.w,
           h: kind.h,
           how: "",
-        },
-      ],
-    }));
-    setOn(id);
+        }),
+      ),
+    );
+    setAdding(false);
   };
   const takeOff = () => {
     draw({ own: undefined });
@@ -174,28 +219,32 @@ export function VenueMap() {
       run: () => draw({ own }),
     });
   };
-  const drop = (p: MapPlace) => {
-    edit(e.id, (x) => ({ places: x.places.filter((o) => o.id !== p.id) }));
+  const drop = async (p: MapPlace) => {
     setOn(null);
+    if (!(await deletePlace(e, p.id))) return;
     toast(`${p.name} removed`, {
       label: "Undo",
-      run: () => edit(e.id, (x) => ({ places: [...x.places, p] })),
+      run: () => void tap(() => restorePlace(e, p)),
     });
   };
 
   return (
     <Page
       title="Venue map"
-      intro="Drag things to where they’ll be. Changes save as you go."
+      intro={
+        edits && "Drag things to where they’ll be. Changes save as you go."
+      }
       actions={
         e.page.live && e.status !== "draft" ? (
           <Btn kind="soft" href={`${liveUrl(e)}/map`}>
             View live map
           </Btn>
         ) : (
-          <Btn kind="soft" to={eventPath(e.id, "page?panel=pages")}>
-            Show it on your page
-          </Btn>
+          edits && (
+            <Btn kind="soft" to={eventPath(e.id, "page?panel=pages")}>
+              Show it on your page
+            </Btn>
+          )
         )
       }
     >
@@ -224,9 +273,11 @@ export function VenueMap() {
                 Visitors see this first
               </p>
             ) : (
-              <Btn kind="ghost" small onClick={() => draw({ first: seen })}>
-                Show visitors this first
-              </Btn>
+              edits && (
+                <Btn kind="ghost" small onClick={() => draw({ first: seen })}>
+                  Show visitors this first
+                </Btn>
+              )
             )}
           </div>
           <div
@@ -257,7 +308,11 @@ export function VenueMap() {
                   data-area={p.w > 0 ? "" : undefined}
                   aria-pressed={on === p.id}
                   title={tiny(p) ? p.name : undefined}
-                  aria-label={`${p.name}. Press the arrow keys to move it.`}
+                  aria-label={
+                    edits
+                      ? `${p.name}. Press the arrow keys to move it.`
+                      : p.name
+                  }
                   style={{
                     left: `${x}%`,
                     top: `${(y / 120) * 100}%`,
@@ -273,8 +328,9 @@ export function VenueMap() {
                 >
                   {tiny(p) ? (
                     <span>
-                      {e.stands.find((s) => s.name === p.name)?.stand ??
-                        p.name[0]}
+                      {e.stands.find(
+                        (s) => s.place === p.id || s.name === p.name,
+                      )?.stand ?? p.name[0]}
                     </span>
                   ) : (
                     <>
@@ -298,7 +354,23 @@ export function VenueMap() {
           </div>
         </div>
         <aside aria-label="Map tools">
-          {placing && own ? (
+          {!edits ? (
+            <>
+              <h2 className="k-h2">{place?.name ?? "On the map"}</h2>
+              {place ? (
+                <p className="k-soft -mt-2 leading-relaxed">
+                  {place.how || kindOf(place.kind).name}
+                </p>
+              ) : (
+                <Pills
+                  label="On the map"
+                  value=""
+                  onPick={setOn}
+                  items={places}
+                />
+              )}
+            </>
+          ) : placing && own ? (
             <OwnPlanEditor
               flat={seen === "2d"}
               own={own}
@@ -319,17 +391,9 @@ export function VenueMap() {
                   <X aria-hidden />
                 </button>
               </div>
-              <Field
-                label="Name"
-                value={place.name}
-                onChange={(x) => put(place.id, { name: x.target.value })}
-              />
-              <TextArea
-                label="How to find it"
-                value={place.how}
-                onChange={(x) => put(place.id, { how: x.target.value })}
-                placeholder="Behind the main stage, up the ramp."
-                hint="People read this when they tap it"
+              <PlaceWords
+                place={place}
+                onChange={(change) => put(place.id, change)}
               />
               <Pills
                 label="What is it?"
@@ -395,6 +459,7 @@ export function VenueMap() {
                     key={k.id}
                     type="button"
                     data-kind={k.id}
+                    disabled={adding}
                     onClick={() => add(k.id)}
                   >
                     <i>

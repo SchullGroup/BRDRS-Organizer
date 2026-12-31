@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Btn, Field } from "@/kit/kit";
-import { toast } from "@/kit/toast";
+import { LIVE } from "@/config/env";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { showMistake } from "@/lib/showMistake";
 import { Head } from "../parts/bits";
+import { useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
-import { edit } from "../store";
-import { ADS, marketing, readAd } from "./sums";
+import { setAds } from "./actions";
+import { ADS, readAd } from "./sums";
 import type { AdId, Marketing } from "./types";
 
 /** The IDs ad companies give out, so their ads can count what happens on the event page. */
@@ -13,9 +15,10 @@ export function AdIds({ saved }: { saved: Marketing["ads"] }) {
   const e = useEv();
   const [typed, setTyped] = useState(saved);
   const [tried, setTried] = useState(false);
+  const { busy, error, run } = useSaving();
   const read = (id: AdId) => readAd(id, typed[id]);
   const changed = ADS.some((a) => typed[a.id].trim() !== saved[a.id]);
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (ADS.some((a) => read(a.id) === null)) return;
@@ -24,23 +27,26 @@ export function AdIds({ saved }: { saved: Marketing["ads"] }) {
       google: read("google") ?? "",
       tiktok: read("tiktok") ?? "",
     };
-    edit(e.id, (x) => ({ marketing: { ...marketing(x), ads } }));
+    if (!(await run(() => setAds(e, ads), "Ad tracking saved"))) return;
     setTyped(ads);
     setTried(false);
-    toast("Ad tracking saved");
   };
   return (
     <section className="ev-gap">
-      {/* TODO(backend): the event page loads each one only after someone accepts cookies. */}
       <Head
         title="Ad tracking"
-        note="Paste an ID from your ad account and it goes on your event page, so your ads can count visits and sales. It only counts people who accept cookies."
+        note={
+          // TODO(website): one sentence for both once the event page asks about cookies and loads these.
+          LIVE
+            ? "Paste an ID from your ad account and we’ll keep it with your event. Event pages don’t use these yet, so your ads won’t count visits or sales until they do."
+            : "Paste an ID from your ad account and it goes on your event page, so your ads can count visits and sales. It only counts people who accept cookies."
+        }
       />
       <form
         className="mk-ads"
         onSubmit={(x) => {
           x.preventDefault();
-          save();
+          void save();
         }}
         noValidate
       >
@@ -58,10 +64,11 @@ export function AdIds({ saved }: { saved: Marketing["ads"] }) {
             spellCheck={false}
           />
         ))}
-        <Btn type="submit" kind="soft" disabled={!changed}>
+        <Btn type="submit" kind="soft" busy={busy} disabled={!changed}>
           {changed || !ADS.some((a) => saved[a.id]) ? "Save" : "Saved"}
         </Btn>
       </form>
+      <FormAlert message={error} />
     </section>
   );
 }

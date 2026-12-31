@@ -16,6 +16,7 @@ import {
   TextArea,
   Timeline,
 } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
 import { Failed, NotYours, TripGate, type TripProps } from "./Gate";
@@ -32,7 +33,8 @@ import {
   today,
   wallet,
 } from "./lib";
-import type { Person } from "./types";
+import { RefundList } from "./RefundList";
+import type { GroupTrip, Person } from "./types";
 
 export const RefundPick = () => (
   <TripGate>{(p) => (p.co ? <Asked {...p} /> : <Pick {...p} />)}</TripGate>
@@ -97,6 +99,14 @@ function Find(props: TripProps) {
         They may already be off this trip.
       </Outcome>
     );
+  if (p.refund && props.trip.refunds)
+    return (
+      <Followed
+        {...props}
+        p={p}
+        refunds={props.trip.refunds.filter((r) => r.person === p.id)}
+      />
+    );
   if (p.refund || step === "sent" || step === "stuck")
     return (
       <Sent
@@ -121,7 +131,7 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
     // The deposit covers what's already gone first, so it's never taken twice.
     held = Math.max(0, Math.min(trip.keeps ?? 0, p.paid) - gone),
     fair = p.paid - gone - held,
-    balance = wallet(trip),
+    balance = wallet(trip) + (p.cash ?? 0),
     name = first(p);
   const [how, setHow] = useState<How>("fair"),
     [own, setOwn] = useState(""),
@@ -131,7 +141,9 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
   const typed = Number(own.replace(/[^\d.]/g, "")) || 0,
     back = how === "fair" ? fair : how === "all" ? p.paid : typed,
     over = back > p.paid,
-    short = back > balance;
+    short = back > balance,
+    // The wallet pays what went into it; the organiser hands back what they were given.
+    byHand = Math.max(0, back - (p.paid - (p.cash ?? 0)));
   const rest = going(trip).filter((x) => x.id !== p.id && !x.exempt),
     gap = Math.max(0, p.share - (p.paid - Math.min(back, p.paid))),
     each = Math.ceil(gap / Math.max(1, rest.length));
@@ -152,8 +164,11 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
     setSure(false);
     if (!sent) return;
     toast(
-      back
-        ? `${money(back, c)} is on its way to ${name}`
+      // Whether it went through is on the page.
+      back && !LIVE
+        ? byHand < back
+          ? `${money(back, c)} is on its way to ${name}`
+          : `${name} is off the trip. Give them their ${money(back, c)}.`
         : `${name} is off the trip`,
     );
     if (back) scrollTo({ top: 0 });
@@ -253,7 +268,11 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
       {short && !over && (
         <Notice
           tone="bad"
-          title={`There’s only ${money(balance, c)} in the group wallet`}
+          title={
+            p.cash
+              ? `Only ${money(balance, c)} is left to give back`
+              : `There’s only ${money(balance, c)} in the group wallet`
+          }
           actions={
             <Btn small to={path("wallet")}>
               Add money
@@ -281,8 +300,12 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
             },
             {
               id: "share",
-              title: "Share it between everyone",
-              note: `Added to the last payment for ${some(rest.length, "person", "people")}`,
+              title: LIVE
+                ? "Ask everyone to share it"
+                : "Share it between everyone",
+              note: LIVE
+                ? `${some(rest.length, "person", "people")} would ${rest.length > 1 ? "each " : ""}pay a bit more, if they say yes`
+                : `Added to the last payment for ${some(rest.length, "person", "people")}`,
               end: `${money(each, c)} each`,
             },
             {
@@ -328,11 +351,48 @@ function Form({ trip, path, does, p }: TripProps & { p: Person }) {
         action={back ? "Send the refund" : "Take them off"}
       >
         {back
-          ? `It goes back to the card or account ${name} paid from. You can’t stop it once it’s sent.`
+          ? byHand < back
+            ? `It goes back to the card or account ${name} paid from. You can’t stop it once it’s sent.`
+            : `${name} paid you by hand, so you give it back yourself.`
           : `${name} will be told, and loses their place.`}
+        {byHand > 0 &&
+          byHand < back &&
+          ` ${money(byHand, c)} of it was paid to you by hand, so you give that part back yourself.`}
         {place === "share" &&
-          ` ${names(rest.slice(0, 2).map(first))}${rest.length > 2 ? ` and ${rest.length - 2} others` : ""} will see a new amount to pay.`}
+          ` ${names(rest.slice(0, 2).map(first))}${rest.length > 2 ? ` and ${rest.length - 2} others` : ""} will ${LIVE ? "be asked to pay a bit more" : "see a new amount to pay"}.`}
       </Confirm>
+    </Page>
+  );
+}
+
+/** A real refund can be in several parts, each on its own way back. */
+function Followed({
+  trip,
+  path,
+  does,
+  co,
+  p,
+  refunds,
+}: TripProps & { p: Person; refunds: NonNullable<GroupTrip["refunds"]> }) {
+  return (
+    <Page
+      narrow
+      title={
+        refunds.length ? `${first(p)}’s refund` : `${first(p)} is off the trip`
+      }
+      intro={refunds.length ? undefined : "You agreed no refund."}
+      back={{ to: path("collect"), label: "Collect money" }}
+      actions={
+        <Btn kind="soft" to={path("members")}>
+          Invite someone instead
+        </Btn>
+      }
+    >
+      {refunds.length > 0 && (
+        <Card flush>
+          <RefundList {...{ trip, does, co, refunds }} />
+        </Card>
+      )}
     </Page>
   );
 }

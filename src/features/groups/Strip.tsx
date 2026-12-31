@@ -1,4 +1,5 @@
 import { Check, CircleAlert, Clock } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { day, first, money, standing, toCome, waiting } from "./lib";
 import type { GroupTrip, Person } from "./types";
 
@@ -24,7 +25,9 @@ export const Strip = ({
         : s === "paid"
           ? "Paid"
           : s === "waiting"
-            ? "On its way"
+            ? LIVE
+              ? "By bank"
+              : "On its way"
             : s === "returned"
               ? "Sent back"
               : late

@@ -3,6 +3,7 @@ import { Field } from "@/components/form/Field";
 import { PinInput } from "@/components/form/PinInput";
 import { formatMoney } from "@/components/format";
 import { Button } from "@/components/ui/Button";
+import { LIVE } from "@/config/env";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
@@ -16,20 +17,27 @@ import { showMistake } from "@/lib/showMistake";
 export const CashNotice = ({ trip }: { trip: Trip }) => {
   const [open, setOpen] = useState(false);
   const amount = formatMoney(trip.walletCash, trip.currency);
+  const yours = !LIVE || trip.myRole === "organizer";
   if (!trip.walletCash) return null;
   return (
     <>
       <Notice
         tone="warn"
-        title={`${amount} was paid to you directly`}
+        title={
+          yours
+            ? `${amount} was paid to you directly`
+            : `${amount} was paid by hand`
+        }
         actions={
-          <Btn small onClick={() => setOpen(true)}>
-            Put it in the wallet
-          </Btn>
+          yours && (
+            <Btn small onClick={() => setOpen(true)}>
+              Put it in the wallet
+            </Btn>
+          )
         }
       >
         It counts towards people’s shares, but you can’t book with it until it’s
-        in here.
+        in here.{!yours && " The main organiser puts it in."}
       </Notice>
       <Dialog
         open={open}
@@ -76,7 +84,11 @@ const CashIn = ({
         void run(
           () => addCash(trip.id, pin),
           "Nothing was taken from your wallet. Check your PIN and try again.",
-        ).then((done) => (done ? onDone() : setPin("")));
+        ).then((done) => {
+          if (done) return onDone();
+          setPin("");
+          setTried(false);
+        });
       }}
       className="mt-6 flex flex-col gap-6"
     >

@@ -15,6 +15,7 @@ export default defineConfig({
       VITE_SITE_URL: at.website,
       VITE_VENDOR_LOGIN_URL: `${at.vendor}/login`,
       VITE_VENDOR_SIGNUP: `${at.vendor}/join`,
+      VITE_SAMPLES: "true",
     })),
   ],
   resolve: {

@@ -1,3 +1,4 @@
+import { LIVE } from "@/config/env";
 import { TODAY } from "../lib";
 import type { Ev } from "../types";
 
@@ -20,9 +21,11 @@ export type Known = Pick<
   | "ageNote"
   | "people"
   | "mas"
+  /** Only on real events. */
+  | "country"
 >;
 export type Bad = Partial<
-  Record<"name" | "start" | "end" | "city" | "venue", string>
+  Record<"name" | "start" | "end" | "city" | "country" | "venue", string>
 >;
 /** What's missing, in words that say how to fix it. */
 /** `was` is the start already saved: an event that has begun keeps its own past date. */
@@ -47,6 +50,7 @@ export function check(
     };
   return {
     ...(!v.city && { city: "Choose a city" }),
+    ...(LIVE && !v.country && { country: "Choose the country" }),
     ...(!v.venue.trim() && { venue: "Name the venue, or “To be announced”" }),
   };
 }

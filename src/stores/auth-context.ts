@@ -6,6 +6,8 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   /** Throws an ApiError when the details are wrong or the server fails. */
   login: (credentials: LoginCredentials) => Promise<void>;
+  /** The same, with the six numbers they were emailed. */
+  enter: (email: string, code: string) => Promise<void>;
   logout: () => void;
 }
 

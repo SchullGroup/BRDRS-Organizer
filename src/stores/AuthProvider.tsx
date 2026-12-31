@@ -17,6 +17,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(await authService.login(credentials));
   }, []);
 
+  const enter = useCallback<AuthContextValue["enter"]>(async (email, code) => {
+    setSession(await authService.enterCode(email, code));
+  }, []);
+
   const logout = useCallback(() => setSession(null), []);
 
   const value = useMemo<AuthContextValue>(
@@ -24,9 +28,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       isAuthenticated: !!session,
       login,
+      enter,
       logout,
     }),
-    [session, login, logout],
+    [session, login, enter, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

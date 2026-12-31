@@ -11,12 +11,14 @@ import type { AuthLocationState } from "@/components/auth/ProtectedRoute";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { Input } from "@/components/ui/Input";
+import { LIVE } from "@/config/env";
 import { useZodForm } from "@/hooks/useZodForm";
 import { loginSchema } from "@/lib/schemas/auth";
 import { errorMessage } from "@/services/api/client";
 import { isUnverifiedEmailError } from "@/services/auth";
 import { useAuth } from "@/stores/auth-context";
-import { PasswordInput } from "./AuthCard";
+import { LinkButton, PasswordInput } from "./AuthCard";
+import { CodeSignIn } from "./CodeSignIn";
 import { AuthHeading, PartnerAuthLayout } from "./PartnerAuthLayout";
 import type { VerifyLocationState } from "./VerifyEmailPage";
 
@@ -25,8 +27,11 @@ export const LoginPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const isEvents = params.get("as") === "events";
   const state = location.state as AuthLocationState | null;
+  // Someone signed out while working on an event comes back to it.
+  const isEvents =
+    params.get("as") === "events" ||
+    Boolean(state?.from?.pathname.startsWith("/events"));
   const notice = state?.notice;
   const { values, errors, setValue, validate } = useZodForm({
     email: state?.email ?? "",
@@ -34,6 +39,11 @@ export const LoginPage = () => {
   });
   const [isLoading, setIsLoading] = useState(false);
   const [failure, setFailure] = useState("");
+  // Someone who has just changed their password means to type it.
+  const [byCode, setByCode] = useState(LIVE && !notice);
+  const subtitle = isEvents
+    ? "Sign in to run your events."
+    : "Sign in to run your group trips.";
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -62,18 +72,36 @@ export const LoginPage = () => {
     }
   };
 
+  const elsewhere = (
+    <p className="mt-6 text-center text-[15px] text-(--soft)">
+      Not {isEvents ? "events" : "group trips"}?{" "}
+      <Link
+        to="/choose-account"
+        state={state}
+        viewTransition
+        className="rounded font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+      >
+        Sign in to something else
+      </Link>
+    </p>
+  );
+  if (byCode)
+    return (
+      <PartnerAuthLayout>
+        <CodeSignIn
+          subtitle={subtitle}
+          email={values.email}
+          onPassword={() => setByCode(false)}
+        />
+        {elsewhere}
+      </PartnerAuthLayout>
+    );
+
   return (
     <PartnerAuthLayout
       mood={failure ? "oops" : isLoading ? "loading" : undefined}
     >
-      <AuthHeading
-        title="Good to see you"
-        subtitle={
-          isEvents
-            ? "Sign in to run your events."
-            : "Sign in to run your group trips."
-        }
-      />
+      <AuthHeading title="Good to see you" subtitle={subtitle} />
 
       <form className="mt-8 space-y-5" noValidate onSubmit={handleSubmit}>
         {notice && !failure && (
@@ -130,17 +158,14 @@ export const LoginPage = () => {
           Sign in
         </Button>
       </form>
-      <p className="mt-6 text-center text-[15px] text-(--soft)">
-        Not {isEvents ? "events" : "group trips"}?{" "}
-        <Link
-          to="/choose-account"
-          state={state}
-          viewTransition
-          className="rounded font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          Sign in to something else
-        </Link>
-      </p>
+      {LIVE && (
+        <p className="mt-6 text-center text-[15px]">
+          <LinkButton onClick={() => setByCode(true)}>
+            Email me a code instead
+          </LinkButton>
+        </p>
+      )}
+      {elsewhere}
     </PartnerAuthLayout>
   );
 };

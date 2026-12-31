@@ -1,14 +1,19 @@
 import { useState } from "react";
 import { BarList, LineChart } from "@/kit/charts";
 import { Btn, Card, Empty, Page, Pills, Stats, Table, Toggle } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
 import { eventPath } from "@/config/navigation";
 import { many, money, moneyShort, num, pct, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { tap } from "../live/saving";
 import { Head } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import { byCity, byDay, isOver, sold, totals } from "../stats";
-import { edit } from "../store";
+import { NO_CITIES, whereKnown } from "./cities";
+import type { Ev } from "../types";
+import { setTell } from "./actions";
 
 const SPANS = [
   { id: "7", name: "7 days" },
@@ -25,7 +30,7 @@ export function Sales() {
   const paid = e.orders.filter(
     (o) => !o.free && (o.state === "paid" || o.state === "part"),
   );
-  if (empty || !e.orders.length)
+  if (empty || (e.sums ? !e.sums.tickets && !e.sums.gross : !e.orders.length))
     return (
       <Page title="Sales">
         <Empty
@@ -54,15 +59,42 @@ export function Sales() {
   const shift = before ? Math.round(((inSpan - before) / before) * 100) : null;
   const show = (n: number) =>
     what === "money" ? money(n, e.currency) : num(n);
-  const cities = byCity(e);
+  const cities = byCity(e).filter(whereKnown);
   const away = cities
     .filter((c) => c.name !== e.city)
     .reduce((n, c) => n + c.value, 0);
   const all = sum(cities.map((c) => c.value));
-  const tell = (change: Partial<typeof e.tell>, words: string) => {
-    edit(e.id, { tell: { ...e.tell, ...change } });
-    toast(words);
-  };
+  const tell = (change: Partial<Ev["tell"]>, words: string) =>
+    void tap(() => setTell(e, change), words);
+  const inOrders = sum(paid.map((o) => o.total));
+  const orders = e.sums?.orders ?? paid.length;
+  /** What each ticket brought in, after refunds. */
+  const tookBy = (tier: string) =>
+    e.sums?.byTier
+      ? sum(e.sums.byTier.filter((x) => x.tier === tier).map((x) => x.money))
+      : sum(
+          e.orders
+            .filter(
+              (o) =>
+                o.tier === tier &&
+                o.state !== "pending" &&
+                o.state !== "failed",
+            )
+            .map((o) => o.total - o.refunded),
+        );
+  const promos = e.sums?.byPromo
+    ? e.sums.byPromo.map((p) => ({
+        name: p.code,
+        value: p.orders,
+        note: `gave ${money(p.off, e.currency)} off`,
+      }))
+    : e.promos
+        .filter((p) => p.used)
+        .map((p) => ({
+          name: p.code,
+          value: p.used,
+          note: `took ${money(sum(paid.filter((o) => o.promo === p.code).map((o) => o.total)), e.currency)}`,
+        }));
   const save = () => {
     downloadCsv(`${e.id}-sales.csv`, [
       ["Day", "Tickets", `Money (${e.currency})`],
@@ -91,6 +123,7 @@ export function Sales() {
               {shift !== null &&
                 Math.abs(shift) < 1000 &&
                 `, ${shift >= 0 ? `up ${shift}%` : `down ${-shift}%`} on the ${span} before`}
+              {LIVE && what === "money" && ", after refunds"}
             </span>
           </div>
           <div className="k-bar">
@@ -129,11 +162,15 @@ export function Sales() {
               all ? `${pct(away, all)}% are travelling to ${e.city}` : undefined
             }
           >
-            <BarList
-              label="Tickets by city"
-              items={cities.slice(0, 7)}
-              format={(n) => `${pct(n, all)}%`}
-            />
+            {all || !LIVE ? (
+              <BarList
+                label="Tickets by city"
+                items={cities.slice(0, 7)}
+                format={(n) => `${pct(n, all)}%`}
+              />
+            ) : (
+              <p className="k-soft leading-relaxed">{NO_CITIES}</p>
+            )}
           </Card>
         </div>
       </section>
@@ -153,11 +190,12 @@ export function Sales() {
           {
             label: "Average order",
             value: money(
-              Math.round(
-                sum(paid.map((o) => o.total)) / Math.max(1, paid.length),
-              ),
+              Math.round((e.sums ? t.net : inOrders) / Math.max(1, orders)),
               e.currency,
             ),
+            note: LIVE
+              ? `After refunds, from ${many(orders, "paid order")}`
+              : undefined,
           },
         ]}
       />
@@ -178,44 +216,25 @@ export function Sales() {
                 },
                 {
                   head: "Money",
-                  cell: (x) =>
-                    money(
-                      sum(
-                        e.orders
-                          .filter(
-                            (o) =>
-                              o.tier === x.id &&
-                              o.state !== "pending" &&
-                              o.state !== "failed",
-                          )
-                          .map((o) => o.total - o.refunded),
-                      ),
-                      e.currency,
-                    ),
+                  cell: (x) => money(tookBy(x.id), e.currency),
                   end: true,
                 },
               ]}
             />
           </div>
         </div>
-        {e.promos.some((p) => p.used) && (
+        {promos.length > 0 && (
           <div className="ev-gap">
             <Head title="By promo code" />
             <BarList
               label="Orders by promo code"
-              items={e.promos
-                .filter((p) => p.used)
-                .map((p) => ({
-                  name: p.code,
-                  value: p.used,
-                  note: `took ${money(sum(paid.filter((o) => o.promo === p.code).map((o) => o.total)), e.currency)}`,
-                }))}
+              items={promos}
               format={(n) => many(n, "order")}
             />
           </div>
         )}
       </div>
-      {!isOver(e) && (
+      {!isOver(e) && may(e, "page") && (
         <div className="grid max-w-2xl gap-3">
           <Head title="Tell me when" note="By push and email." />
           <Toggle

@@ -16,14 +16,20 @@ import {
   Timeline,
   type Tone,
 } from "@/kit/kit";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
 import { eventPath } from "@/config/navigation";
 import { clock, many, money, num, shortDay, useTitle } from "../lib";
+import { useSaving } from "../live/saving";
+import { useGet } from "../live/useGet";
 import { useEv } from "../parts/useEv";
 import { guestName, tierName, totals } from "../stats";
 import { declineRefund } from "../store";
-import type { Order } from "../types";
+import type { Ev, Order } from "../types";
+import { itemName, orderAt, sendAgain, type OrderMore } from "./actions";
+import { Notes } from "./Notes";
 import { RefundSheet } from "./RefundSheet";
 
 const FILTERS = [
@@ -54,7 +60,10 @@ const OrderStatus = ({ o }: { o: Order }) =>
   ) : (
     <Status tone={STATE[o.state].tone}>{STATE[o.state].name}</Status>
   );
-const time = (o: Order) => `${shortDay(o.at)}, ${clock(o.at.slice(11, 16))}`;
+const when = (at: string) => `${shortDay(at)}, ${clock(at.slice(11, 16))}`;
+const time = (o: Order) => when(o.at);
+const whatIn = (e: Ev, o: Order) =>
+  o.items?.map(itemName).join(", ") ?? `${o.qty} × ${tierName(e, o.tier)}`;
 
 function OrderSheet({
   order: o,
@@ -66,8 +75,17 @@ function OrderSheet({
   const e = useEv();
   const [doing, setDoing] = useState<"look" | "refund" | "decline">("look");
   const [why, setWhy] = useState("");
+  const { busy, error, run } = useSaving();
+  const where = orderAt(e, o.ref);
+  const {
+    got: more,
+    error: noMore,
+    again,
+  } = useGet<OrderMore>(LIVE ? where : null);
   const guests = e.guests.filter((g) => g.order === o.ref);
   const paid = o.state === "paid" || o.state === "part";
+  /** A real order lists what's left of it, not what it had to begin with. */
+  const some = LIVE && o.state === "part";
   const discount = o.promo ? e.promos.find((p) => p.code === o.promo) : null;
   if (doing === "refund") return <RefundSheet order={o} onClose={onClose} />;
   if (doing === "decline")
@@ -80,11 +98,16 @@ function OrderSheet({
         actions={
           <>
             <Btn
+              busy={busy}
               disabled={why.trim().length < 5}
-              onClick={() => {
-                declineRefund(e.id, o.ref);
-                toast(`${o.buyer} has been told`);
-                onClose();
+              onClick={async () => {
+                if (
+                  await run(
+                    () => declineRefund(e.id, o.ref, why.trim()),
+                    `${o.buyer} has been told`,
+                  )
+                )
+                  onClose();
               }}
             >
               Decline and send
@@ -98,11 +121,13 @@ function OrderSheet({
         <TextArea
           label={`Tell ${o.buyer.split(" ")[0]} why`}
           rows={5}
+          maxLength={500}
           value={why}
           onChange={(x) => setWhy(x.target.value)}
           hint="We email this to them word for word. Their tickets keep working."
           placeholder="Refunds closed last week, but you can move your ticket to a friend."
         />
+        <FormAlert message={error} />
       </Sheet>
     );
   return (
@@ -121,19 +146,27 @@ function OrderSheet({
           </>
         ) : paid ? (
           <>
-            <Btn
-              onClick={() => {
-                toast(`Order sent again to ${o.email}`);
-                onClose();
-              }}
-            >
-              Send again
-            </Btn>
+            {o.qty > 0 && (
+              <Btn
+                busy={busy}
+                onClick={async () => {
+                  if (
+                    await run(
+                      () => sendAgain(where),
+                      `Order sent again to ${o.email}`,
+                    )
+                  )
+                    onClose();
+                }}
+              >
+                Send again
+              </Btn>
+            )}
             <Btn kind="ghost" onClick={() => setDoing("refund")}>
               {o.free ? "Cancel ticket" : "Refund"}
             </Btn>
           </>
-        ) : o.state === "refunded" ? undefined : (
+        ) : o.state === "refunded" || LIVE ? undefined : (
           <Btn
             onClick={() => {
               toast(`Payment link sent to ${o.email}`);
@@ -146,6 +179,7 @@ function OrderSheet({
       }
     >
       <div className="ev-gap">
+        <FormAlert message={error || noMore} />
         {o.asked && (
           <Notice
             tone="warn"
@@ -168,12 +202,23 @@ function OrderSheet({
           rows={[
             { label: "Buyer", value: o.buyer },
             { label: "Email", value: o.email },
-            { label: "From", value: o.from },
+            ...(more?.phone ? [{ label: "Phone", value: more.phone }] : []),
+            ...(o.from ? [{ label: "From", value: o.from }] : []),
+            ...(o.viaName ? [{ label: "Came from", value: o.viaName }] : []),
+            ...(o.viaName && o.cut
+              ? [{ label: "They earn", value: money(o.cut, e.currency) }]
+              : []),
             { label: "Ordered", value: time(o) },
             {
-              label: `${o.qty} × ${tierName(e, o.tier)}`,
-              value: o.free ? "Free" : money(o.total, e.currency),
+              label: some ? "Bought" : whatIn(e, o),
+              value: o.free
+                ? "Free"
+                : money(o.total - (o.fee ?? 0), e.currency),
             },
+            ...(some ? [{ label: "Still theirs", value: whatIn(e, o) }] : []),
+            ...(o.fee
+              ? [{ label: "Service fee", value: money(o.fee, e.currency) }]
+              : []),
             ...(o.promo
               ? [
                   {
@@ -190,7 +235,14 @@ function OrderSheet({
             o.free
               ? undefined
               : {
-                  label: paid || o.state === "refunded" ? "Kept" : "To pay",
+                  label:
+                    !paid && o.state !== "refunded"
+                      ? "To pay"
+                      : !LIVE
+                        ? "Kept"
+                        : o.refunded
+                          ? "Left after the refund"
+                          : "They paid",
                   value: money(o.total - o.refunded, e.currency),
                 }
           }
@@ -211,7 +263,31 @@ function OrderSheet({
             </ul>
           </div>
         )}
-        {o.state === "refunded" && !o.free && (
+        {more && more.answers.length > 0 && (
+          <Lines
+            rows={more.answers.map((a) => ({
+              label: a.question,
+              value: a.answer,
+            }))}
+          />
+        )}
+        {more && more.refunds.length > 0 && (
+          <Timeline
+            items={[
+              { title: "Paid", note: time(o), state: "done" },
+              ...[...more.refunds]
+                .sort((a, b) => a.at.localeCompare(b.at))
+                .map((r) => ({
+                  title: `${money(r.amount, e.currency)} ${r.state === "sent" ? "sent back" : "on its way back"}`,
+                  note: [when(r.at), r.reason].filter(Boolean).join(". "),
+                  state:
+                    r.state === "sent" ? ("done" as const) : ("now" as const),
+                })),
+            ]}
+          />
+        )}
+        {more && <Notes notes={more.notes} at={where} again={again} />}
+        {!LIVE && o.state === "refunded" && !o.free && (
           <Timeline
             items={[
               { title: "Paid", note: time(o), state: "done" },
@@ -263,7 +339,7 @@ export function Orders() {
     (o) =>
       fits[filter](o) &&
       (!words ||
-        `${o.ref} ${o.buyer} ${o.email} ${o.promo ?? ""}`
+        `${o.ref} ${o.buyer} ${o.email} ${o.promo ?? ""} ${o.viaName ?? ""}`
           .toLowerCase()
           .includes(words)),
   );
@@ -282,18 +358,20 @@ export function Orders() {
         "Code",
         "Status",
         "Ordered",
+        ...(LIVE ? [`Service fee (${e.currency})`, "Came from"] : []),
       ],
       ...rows.map((o) => [
         o.ref,
         o.buyer,
         o.email,
-        tierName(e, o.tier),
+        o.items ? whatIn(e, o) : tierName(e, o.tier),
         o.qty,
         o.total,
         o.refunded,
         o.promo ?? "",
         STATE[o.state].name,
         o.at.replace("T", " "),
+        ...(LIVE ? [o.fee ?? 0, o.viaName ?? ""] : []),
       ]),
     ]);
     toast(`${many(rows.length, "order")} exported`);
@@ -310,7 +388,11 @@ export function Orders() {
       <Stats
         label="Order totals"
         items={[
-          { label: "Paid", value: money(t.gross, e.currency) },
+          {
+            label: "Paid",
+            value: money(t.gross, e.currency),
+            note: LIVE ? "For tickets, without the service fee" : undefined,
+          },
           { label: "Refunded", value: money(t.refunded, e.currency) },
           {
             label: "Kept",
@@ -380,7 +462,7 @@ export function Orders() {
             },
             {
               head: "Tickets",
-              cell: (o) => `${o.qty} × ${tierName(e, o.tier)}`,
+              cell: (o) => whatIn(e, o),
             },
             { head: "Ordered", cell: time },
             { head: "Status", cell: (o) => <OrderStatus o={o} /> },

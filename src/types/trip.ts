@@ -1,7 +1,6 @@
 /**
  * What a trip can be priced in, and what people can pay in: our markets'
  * own money first, then the money people are paid in abroad.
- * TODO(backend): it takes NGN, USD, GBP and EUR today; the rest need adding.
  */
 export const CURRENCIES = [
   "NGN",
@@ -27,6 +26,8 @@ export type MemberRole = "organizer" | "co-organizer" | "member" | "invitee";
 export type ManagerRole = Extract<MemberRole, "organizer" | "co-organizer">;
 /** Roles an organizer can give someone; there is one organizer. */
 export type AssignableRole = Extract<MemberRole, "co-organizer" | "member">;
+/** What a co-organizer can be trusted with. */
+export type Permission = "invite" | "plan" | "money" | "remind" | "bookings";
 export type Rsvp = "going" | "maybe" | "pending" | "declined";
 
 export interface Member {
@@ -37,9 +38,16 @@ export interface Member {
   /** Currency the member pays in, when it isn't the trip's. */
   payCurrency?: Currency;
   role: MemberRole;
+  /** What a co-organizer may do. */
+  can?: Permission[];
   rsvp: Rsvp;
   /** Paid into the group wallet so far, in the trip's currency. */
   paid: number;
+  /**
+   * Set when what they pay isn't for you to see. It says only how far along
+   * they are; `paid` is then 0 and `share` left out.
+   */
+  standing?: "paid" | "part" | "nothing" | "free";
   /** Excused from paying a share. */
   exempt?: boolean;
   /**
@@ -221,6 +229,10 @@ export interface Trip extends TripBasics {
   coOrganizersEditMoney: boolean;
   trustedContacts: boolean;
   inviteCode: string;
+  /** What comes before the code. Left out of the samples. */
+  inviteBase?: string;
+  /** Turned off by hand, in the app. */
+  inviteStopped?: boolean;
   inviteOpens: number;
   /** When the invite link stops working. */
   inviteExpiry: InviteExpiry;

@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Btn, Empty, Notice, RowLink, Timeline } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import {
   countdown,
   daysUntil,
@@ -35,6 +36,7 @@ import { StatGroup, type Stat } from "@/components/ui/StatGroup";
 import { tripPath } from "@/config/navigation";
 import { useCopy } from "@/hooks/useCopy";
 import {
+  activityText,
   bookingStats,
   installmentStates,
   isActiveTrip,
@@ -114,7 +116,9 @@ export const TripOverviewPage = () => {
         )}
         <div className="grid grid-cols-1 gap-5">
           <WhosComing trip={trip} />
-          <PaymentDates trip={trip} />
+          {!(LIVE && (phase === "cancelled" || trip.settledAt)) && (
+            <PaymentDates trip={trip} />
+          )}
           <Lately trip={trip} />
         </div>
       </div>
@@ -417,7 +421,7 @@ const Lately = ({ trip }: { trip: Trip }) => (
       <div className="-mb-5">
         <Timeline
           items={trip.activity.slice(0, 6).map((item) => ({
-            title: item.text,
+            title: activityText(item, trip.currency),
             note: <time dateTime={item.at}>{formatDayLabel(item.at)}</time>,
           }))}
         />

@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import {
   Btn,
   Confirm,
@@ -11,26 +11,31 @@ import {
 } from "@/kit/kit";
 import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
 import { showMistake } from "@/lib/showMistake";
-import { addDays, clock, copy, many, newId, num, TODAY } from "../lib";
+import { api } from "@/services/api/client";
+import { addDays, clock, copy, many, newId, num } from "../lib";
+import { useSaving } from "../live/saving";
 import { lend } from "../parts/lend";
 import { useEv } from "../parts/useEv";
-import { doorDay } from "../stats";
-import { edit } from "../store";
 import type { DoorHand, Ev, ScanPin } from "../types";
-import { moment, newPin, pinState, RIGHT_NOW, spaced } from "./pins";
+import type { ChangeDoor } from "./desk";
+import { moment, newPin, pinState, rightNow, spaced } from "./pins";
 import { SpotOptions } from "./SpotOptions";
-import { EVERY_GATE, spotName } from "./spots";
+import { EVERY_GATE, isOn, spotName } from "./spots";
 import "./scanner-pins.css";
 
-const pinPath = (e: Ev) => eventPath(e.id, "pin");
+/** By name once the page is public, which is easier to read out. */
+const pinPath = (e: Ev) => eventPath((e.page.live && e.slug) || e.id, "pin");
 
-const nextHour = () => {
-  const h = Number(RIGHT_NOW.slice(11, 13)) + 1;
+const nextHour = (now: string) => {
+  const today = now.slice(0, 10);
+  const h = Number(now.slice(11, 13)) + 1;
   return h > 23
-    ? `${addDays(TODAY, 1)}T00:00`
-    : `${TODAY}T${String(h).padStart(2, "0")}:00`;
+    ? `${addDays(today, 1)}T00:00`
+    : `${today}T${String(h).padStart(2, "0")}:00`;
 };
 
 /** A day and a time, side by side. */
@@ -51,7 +56,7 @@ function Moment({
       <Field
         label={label}
         type="date"
-        min={TODAY}
+        min={rightNow(useEv().timezone).slice(0, 10)}
         value={d}
         onChange={(x) => x.target.value && onValue(`${x.target.value}T${t}`)}
         error={error}
@@ -86,27 +91,97 @@ function PlaceSelect({
   );
 }
 
+/** A PIN, or the code that goes with a texted link. Only the person who made it sees it, and only now. */
+export function Once({
+  title,
+  code,
+  what,
+  children,
+  text,
+  rows,
+  onClose,
+}: {
+  title: string;
+  code: string;
+  what: "PIN" | "code";
+  children: ReactNode;
+  /** What the copy button copies. */
+  text: string;
+  rows: { label: string; value: ReactNode }[];
+  onClose: () => void;
+}) {
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={title}
+      actions={
+        <>
+          <Btn
+            onClick={() => {
+              void copy(text).then((ok) =>
+                toast(
+                  ok
+                    ? what === "PIN"
+                      ? "PIN and address copied"
+                      : "Code copied"
+                    : `Couldn’t copy. Write the ${what} down instead`,
+                ),
+              );
+            }}
+          >
+            {what === "PIN" ? "Copy PIN and address" : "Copy code"}
+          </Btn>
+          <Btn kind="soft" onClick={onClose}>
+            Done
+          </Btn>
+        </>
+      }
+    >
+      <div className="ev-gap">
+        <div className="dr-number">
+          <b
+            aria-label={`${what === "PIN" ? "PIN" : "Code"} ${[...code].join(" ")}`}
+          >
+            {spaced(code)}
+          </b>
+          <p>{children}</p>
+        </div>
+        <Lines rows={rows} />
+      </div>
+    </Sheet>
+  );
+}
+
 /** Makes a PIN, then shows it the one time. */
-export function MakePin({ onClose }: { onClose: () => void }) {
+export function MakePin({
+  change,
+  onClose,
+}: {
+  change: ChangeDoor;
+  onClose: () => void;
+}) {
   const e = useEv();
+  const now = rightNow(e.timezone);
   const [name, setName] = useState("");
   const [gate, setGate] = useState(
     e.gates.length > 1 ? EVERY_GATE : (e.gates[0] ?? ""),
   );
   const [later, setLater] = useState(false);
   const [from, setFrom] = useState(
-    e.start && e.start > RIGHT_NOW ? e.start : nextHour(),
+    e.start && e.start > now ? e.start : nextHour(now),
   );
   const [until, setUntil] = useState(
-    e.end && e.end > RIGHT_NOW ? e.end : `${addDays(TODAY, 1)}T23:00`,
+    e.end && e.end > now ? e.end : `${addDays(now.slice(0, 10), 1)}T23:00`,
   );
   const [tried, setTried] = useState(false);
-  const [made, setMade] = useState<ScanPin | null>(null);
+  const [code, setCode] = useState("");
+  const { busy, error, run } = useSaving();
   const bad = {
     name: !name.trim() ? "Say who or what it’s for" : undefined,
-    from: later && from <= RIGHT_NOW ? "This time has gone" : undefined,
+    from: later && from <= now ? "This time has gone" : undefined,
     until:
-      until <= RIGHT_NOW
+      until <= now
         ? "This time has gone"
         : later && until <= from
           ? "This is before it starts working"
@@ -116,96 +191,70 @@ export function MakePin({ onClose }: { onClose: () => void }) {
     setTried(true);
     showMistake();
     if (bad.name || bad.from || bad.until) return;
-    const pin: ScanPin = {
-      code: newPin(e),
-      from: later ? from : null,
-      until,
-      phones: [],
-    };
-    edit(e.id, (x) => ({
-      door: [
-        ...x.door,
-        {
-          id: newId(),
-          name: name.trim(),
-          phone: "",
-          gate,
-          state: "ready",
-          scans: 0,
-          pin,
-        },
-      ],
-    }));
-    lend(e.id);
-    setMade(pin);
+    const pin = { from: later ? from : null, until };
+    const made = LIVE ? "" : newPin(e);
+    void run(async () => {
+      const said = await change(
+        (at) =>
+          api.post<{ code: string }>(`${at}/pins`, {
+            name: name.trim(),
+            spot: gate,
+            ...pin,
+          }),
+        (x) => ({
+          door: [
+            ...x.door,
+            {
+              id: newId(),
+              name: name.trim(),
+              phone: "",
+              gate,
+              state: "ready",
+              scans: 0,
+              pin: { ...pin, code: made, phones: [] },
+            },
+          ],
+        }),
+      );
+      lend(e.id);
+      setCode(said?.code ?? made);
+    });
   };
 
-  if (made) {
-    const works = `${made.from ? `From ${moment(made.from)}` : "Now"} until ${moment(made.until)}`;
+  if (code) {
+    const works = `${later ? `From ${moment(from, now)}` : "Now"} until ${moment(until, now)}`;
     return (
-      <Sheet
-        open
-        onClose={onClose}
+      <Once
         title={`PIN for ${name.trim()}`}
-        actions={
-          <>
-            <Btn
-              onClick={() => {
-                void copy(
-                  `Scan tickets for ${e.name}\n${location.origin}${pinPath(e)}\nPIN: ${spaced(made.code)}\nWorks: ${works}`,
-                ).then((ok) =>
-                  toast(
-                    ok
-                      ? "PIN and address copied"
-                      : "Couldn’t copy. Write the PIN down instead",
-                  ),
-                );
-              }}
-            >
-              Copy PIN and address
-            </Btn>
-            <Btn kind="soft" onClick={onClose}>
-              Done
-            </Btn>
-          </>
-        }
+        code={code}
+        what="PIN"
+        text={`Scan tickets for ${e.name}\n${location.origin}${pinPath(e)}\nPIN: ${spaced(code)}\nWorks: ${works}`}
+        onClose={onClose}
+        rows={[
+          {
+            label: "They open",
+            value: (
+              <KitLink className="k-link dr-at" to={pinPath(e)}>
+                {/* Long names go onto the next line at a slash, not mid-word. */}
+                {`${location.host}${pinPath(e)}`.split("/").map((x, i) => (
+                  <Fragment key={x}>
+                    {i > 0 && (
+                      <>
+                        /<wbr />
+                      </>
+                    )}
+                    {x}
+                  </Fragment>
+                ))}
+              </KitLink>
+            ),
+          },
+          { label: "It can scan", value: spotName(e, gate) },
+          { label: "It works", value: works },
+        ]}
       >
-        <div className="ev-gap">
-          <div className="dr-number">
-            <b aria-label={`PIN ${[...made.code].join(" ")}`}>
-              {spaced(made.code)}
-            </b>
-            <p>
-              Read it out or copy it now. You won’t see it again after you close
-              this.
-            </p>
-          </div>
-          <Lines
-            rows={[
-              {
-                label: "They open",
-                value: (
-                  <KitLink className="k-link dr-at" to={pinPath(e)}>
-                    {/* Long names go onto the next line at a slash, not mid-word. */}
-                    {`${location.host}${pinPath(e)}`.split("/").map((x, i) => (
-                      <Fragment key={x}>
-                        {i > 0 && (
-                          <>
-                            /<wbr />
-                          </>
-                        )}
-                        {x}
-                      </Fragment>
-                    ))}
-                  </KitLink>
-                ),
-              },
-              { label: "It can scan", value: spotName(e, gate) },
-              { label: "It works", value: works },
-            ]}
-          />
-        </div>
-      </Sheet>
+        Read it out or copy it now. You won’t see it again after you close this.
+      </Once>
     );
   }
   return (
@@ -213,7 +262,11 @@ export function MakePin({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       title="Make a scanner PIN"
-      actions={<Btn onClick={make}>Make PIN</Btn>}
+      actions={
+        <Btn onClick={make} busy={busy}>
+          Make PIN
+        </Btn>
+      }
     >
       <div className="k-form gap-5!">
         <p className="k-soft leading-relaxed">
@@ -242,7 +295,7 @@ export function MakePin({ onClose }: { onClose: () => void }) {
               { id: "later", name: "Later" },
             ]}
           />
-          {!later && doorDay(e) !== TODAY && (
+          {!later && !isOn(e) && (
             <p className="k-soft text-[14px] leading-normal">
               They can practise before the day. Nothing they scan counts until
               then.
@@ -263,6 +316,7 @@ export function MakePin({ onClose }: { onClose: () => void }) {
           onValue={setUntil}
           error={tried ? bad.until : undefined}
         />
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );
@@ -271,39 +325,76 @@ export function MakePin({ onClose }: { onClose: () => void }) {
 /** Who's on a PIN, where it works, and turning it off. */
 export function PinSheet({
   hand,
+  change,
   onClose,
 }: {
   hand: DoorHand & { pin: ScanPin };
+  change: ChangeDoor;
   onClose: () => void;
 }) {
   const e = useEv();
+  const now = rightNow(e.timezone);
   const [asking, setAsking] = useState(false);
+  const { busy, error, run, clear } = useSaving();
   const { pin } = hand;
-  const state = pinState(hand);
+  const state = pinState(hand, now);
   const gate = hand.gate === EVERY_GATE || e.gates.includes(hand.gate);
-  const put = (change: Partial<DoorHand>) => {
-    edit(e.id, (o) => ({
-      door: o.door.map((d) => (d.id === hand.id ? { ...d, ...change } : d)),
+  // The sample changes as they pick. A real one waits for Save.
+  const [spot, setSpot] = useState(hand.gate);
+  const [until, setUntil] = useState(pin.until);
+  const changed = LIVE && (spot !== hand.gate || until !== pin.until);
+  const put = async (
+    ask: (at: string) => Promise<unknown>,
+    to: Partial<DoorHand>,
+  ) => {
+    await change(ask, (o) => ({
+      door: o.door.map((d) => (d.id === hand.id ? { ...d, ...to } : d)),
     }));
     lend(e.id);
   };
+  const save = () =>
+    void run(
+      () =>
+        put(
+          (at) =>
+            api.patch(`${at}/passes/${hand.id}`, {
+              ...(spot !== hand.gate && { spot }),
+              ...(until !== pin.until && { until }),
+            }),
+          {},
+        ),
+      "Saved",
+    );
   return (
     <Sheet
       open
       onClose={onClose}
       title={hand.name}
       actions={
-        <Btn kind="ghost" onClick={() => setAsking(true)}>
-          Turn off this PIN
-        </Btn>
+        <>
+          {changed && (
+            <Btn onClick={save} busy={busy}>
+              Save
+            </Btn>
+          )}
+          <Btn
+            kind="ghost"
+            onClick={() => {
+              clear();
+              setAsking(true);
+            }}
+          >
+            Turn off this PIN
+          </Btn>
+        </>
       }
     >
       <div className="k-form gap-5!">
         <p className="k-soft leading-relaxed">
           {state === "over"
-            ? `This PIN stopped working at ${moment(pin.until)}. Give it a later time if you still need it.`
+            ? `This PIN stopped working at ${moment(pin.until, now)}. Give it a later time if you still need it.`
             : state === "early"
-              ? `This PIN starts working at ${moment(pin.from ?? "")}.`
+              ? `This PIN starts working at ${moment(pin.from ?? "", now)}.`
               : pin.phones.length
                 ? `${many(pin.phones.length, "person has", "people have")} typed this PIN in.`
                 : "Nobody has typed this PIN in yet."}
@@ -314,7 +405,11 @@ export function PinSheet({
               <RowLink
                 key={p.id}
                 title={p.name}
-                note={p.last ? `Last scan at ${clock(p.last)}` : "No scans yet"}
+                note={
+                  p.last
+                    ? `Last scan at ${p.last.includes("T") ? moment(p.last, now) : clock(p.last)}`
+                    : "No scans yet"
+                }
                 end={
                   <b className="tabular-nums">
                     {gate ? `${num(p.scans)} let in` : many(p.scans, "scan")}
@@ -324,12 +419,22 @@ export function PinSheet({
             ))}
           </div>
         )}
-        <PlaceSelect value={hand.gate} onPick={(to) => put({ gate: to })} />
+        <PlaceSelect
+          value={LIVE ? spot : hand.gate}
+          onPick={(to) =>
+            LIVE ? setSpot(to) : void put(async () => {}, { gate: to })
+          }
+        />
         <Moment
           label="Stops working"
-          value={pin.until}
-          onValue={(until) => put({ pin: { ...pin, until } })}
+          value={LIVE ? until : pin.until}
+          onValue={(to) =>
+            LIVE
+              ? setUntil(to)
+              : void put(async () => {}, { pin: { ...pin, until: to } })
+          }
         />
+        {!asking && <FormAlert message={error} />}
       </div>
       <Confirm
         open={asking}
@@ -337,17 +442,23 @@ export function PinSheet({
         title="Turn off this PIN?"
         action="Turn off"
         danger
-        onConfirm={() => {
-          put({ state: "removed" });
-          toast(`The PIN for ${hand.name} is off`);
-          onClose();
-        }}
+        busy={busy}
+        onConfirm={() =>
+          void run(
+            () =>
+              put((at) => api.delete(`${at}/passes/${hand.id}`), {
+                state: "removed",
+              }),
+            `The PIN for ${hand.name} is off`,
+          ).then((ok) => ok && onClose())
+        }
       >
         {pin.phones.length
           ? "Anyone using it loses the scanner straight away. "
           : "It stops working straight away. "}
         People already let in stay checked in. You can make another PIN any
         time.
+        <FormAlert message={error} />
       </Confirm>
     </Sheet>
   );

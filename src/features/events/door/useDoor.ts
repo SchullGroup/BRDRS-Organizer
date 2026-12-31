@@ -3,18 +3,18 @@ import { NOW, TODAY } from "../lib";
 import { doorDay, expected, inside } from "../stats";
 import { checkIn, undoCheckIn, undoVisit, useEvents, visit } from "../store";
 import type { Ev, Guest } from "../types";
+import type { Link } from "./liveDoor";
 import { tally, type Who } from "./pins";
 import { look, type Result, type Seen, type Verdict } from "./scan";
-import { stamp, visits, type Spot } from "./spots";
+import { stamp, type Spot } from "./spots";
 
-export type Link = "online" | "offline" | "syncing" | "synced";
 interface Last {
   code: string;
   name: string;
 }
 const NOBODY: Seen = {};
 
-/** Everything the scanner knows. Before the event it runs as practice, and nothing it scans counts. */
+/** Everything the sample scanner knows. Before the event it runs as practice, and nothing it scans counts. */
 export function useDoor(e: Ev, spot: Spot, show: string | null, who?: Who) {
   const events = useEvents();
   const day = spot.day ?? doorDay(e);
@@ -119,7 +119,6 @@ export function useDoor(e: Ev, spot: Spot, show: string | null, who?: Who) {
 
   const send = useCallback(() => {
     clearTimeout(syncing.current);
-    // TODO(backend): send the scans saved on this phone, then fetch the ones from other gates.
     syncing.current = window.setTimeout(() => {
       setLink("synced");
       setWaiting(0);
@@ -153,7 +152,7 @@ export function useDoor(e: Ev, spot: Spot, show: string | null, who?: Who) {
     ? Object.keys(seen).length
     : spot.kind === "gate"
       ? inside(e, day).length
-      : visits(e, spot);
+      : Object.keys(e.went[spot.id] ?? {}).length;
   const was = (g: Guest) => seen[g.code] ?? stamp(e, spot, g, day);
   /** Moving to another door: Undo mustn't reach back to the last one. */
   const forget = () => {

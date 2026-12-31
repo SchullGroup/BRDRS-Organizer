@@ -11,6 +11,7 @@ import {
   Signal,
   Store,
 } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { PAGES } from "../blank";
 import { clock, day, eventDays, many, money, when } from "../lib";
 import { skin } from "../skin";
@@ -148,7 +149,9 @@ export function AppPreview({ e, d, onEdit, onPart, active, height }: Props) {
               label="Event name in the app"
               hint="Your event"
               value={d.title}
-              onChange={onEdit && ((title) => onEdit({ title }))}
+              onChange={
+                LIVE ? undefined : onEdit && ((title) => onEdit({ title }))
+              }
             />
             <b>{when(e)}</b>
             <p>

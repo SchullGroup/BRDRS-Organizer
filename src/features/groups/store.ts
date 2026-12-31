@@ -1,7 +1,8 @@
 /* Two things live here. The sample trips, for looking at a page in a state that's hard to reach (?show=, ?as=co, ?step=),
    and what's been loaded about real trips: who has paid, when, and how. */
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router-dom";
+import { LIVE } from "@/config/env";
 import { inState, isShow, TEMPLATES, TRIPS, type Show } from "./data";
 import { today } from "./lib";
 import { groupsService, type Payments } from "./service";
@@ -14,7 +15,7 @@ interface State {
   payments: Record<string, Payments | null>;
 }
 const KEPT = "brdrs-organizer-templates";
-/** TODO(backend): save templates to the account. Until then they stay in this browser. */
+/** The demo keeps templates in this browser; a real account keeps its own. */
 const keptTemplates = (): Template[] => {
   try {
     return JSON.parse(localStorage.getItem(KEPT) ?? "[]") as Template[];
@@ -50,10 +51,11 @@ const read = (key: string): GroupTrip | undefined => {
 };
 /** Whether the address asks for a sample rather than the real trip. */
 export const isSample = (q: URLSearchParams) =>
-  isShow(q.get("show")) ||
-  ["loading", "missing", "made"].includes(q.get("show") ?? "") ||
-  q.get("as") === "co" ||
-  q.has("step");
+  !LIVE &&
+  (isShow(q.get("show")) ||
+    ["loading", "missing", "made"].includes(q.get("show") ?? "") ||
+    q.get("as") === "co" ||
+    q.has("step"));
 
 /** The sample trip in the address, in the state asked for with ?show=. `key` is what the edits below take. */
 export function useSampleTrip(id: string) {
@@ -87,10 +89,25 @@ export const remind = (key: string, ids: string[]) =>
     ),
   }));
 
-export const useTemplates = () => {
-  const mine = use((s) => s.mine);
-  return { mine, all: [...mine, ...TEMPLATES] };
-};
+/** Yours, then ours. `mine` is null until yours have loaded. */
+export function useTemplates() {
+  const kept = use((s) => s.mine),
+    [saved, setSaved] = useState<Template[] | null>(null),
+    [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    if (!LIVE) return;
+    groupsService.templates().then(
+      (list) => {
+        setSaved(list);
+        setFailed(false);
+      },
+      () => setFailed(true),
+    );
+  }, []);
+  useEffect(load, [load]);
+  const mine = LIVE ? saved : kept;
+  return { mine, all: [...(mine ?? []), ...TEMPLATES], failed, load };
+}
 const keep = (mine: Template[]) => {
   set({ mine });
   try {
@@ -99,10 +116,11 @@ const keep = (mine: Template[]) => {
     // Private browsing: they last until the page is closed.
   }
 };
-export const saveTemplate = (t: Template) =>
-  keep([t, ...state.mine.filter((x) => x.id !== t.id)]);
-export const dropTemplate = (id: string) => {
-  const gone = state.mine.find((t) => t.id === id);
-  keep(state.mine.filter((t) => t.id !== id));
-  return gone;
-};
+export const saveTemplate = async (t: Template) =>
+  LIVE
+    ? groupsService.saveTemplate(t)
+    : keep([t, ...state.mine.filter((x) => x.id !== t.id)]);
+export const dropTemplate = async (id: string) =>
+  LIVE
+    ? groupsService.dropTemplate(id)
+    : keep(state.mine.filter((t) => t.id !== id));

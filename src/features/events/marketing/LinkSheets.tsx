@@ -1,28 +1,16 @@
 import { useState } from "react";
 import { Btn, Field, Lines, Select, Sheet } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { showMistake } from "@/lib/showMistake";
-import { many, money, newId, num } from "../lib";
+import { many, money, num } from "../lib";
+import { may } from "../live/may";
+import { tap, useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
 import { isOver } from "../stats";
-import { edit } from "../store";
-import type { Ev } from "../types";
+import { addLink, dropLink, putBack, setLink } from "./actions";
 import { CopyLink } from "./CopyLink";
-import {
-  linkTo,
-  marketing,
-  newCode,
-  share,
-  shownLink,
-  sources,
-  WHERE,
-} from "./sums";
-import type { TrackLink } from "./types";
-
-const putLinks = (e: Ev, change: (all: TrackLink[]) => TrackLink[]) =>
-  edit(e.id, (x) => ({
-    marketing: { ...marketing(x), links: change(marketing(x).links) },
-  }));
+import { linkTo, marketing, share, shownLink, sources, WHERE } from "./sums";
 
 /** Name it, say where it goes, and it's made. The sheet that opens next has the link to copy. */
 export function NewLink({
@@ -36,6 +24,7 @@ export function NewLink({
   const [name, setName] = useState("");
   const [where, setWhere] = useState(WHERE[0]);
   const [tried, setTried] = useState(false);
+  const { busy, error, run } = useSaving();
   const clean = name.trim();
   const bad = !clean
     ? "Give it a name you’ll recognise"
@@ -48,20 +37,18 @@ export function NewLink({
     setTried(true);
     showMistake();
     if (bad) return;
-    const id = newId();
-    putLinks(e, (all) => [
-      ...all,
-      { id, name: clean, where, code: newCode(e, clean), visits: 0, on: true },
-    ]);
-    toast("Link made");
-    onMade(id);
+    void run(async () => onMade(await addLink(e, clean, where)), "Link made");
   };
   return (
     <Sheet
       open
       onClose={onClose}
       title="New tracking link"
-      actions={<Btn onClick={make}>Make link</Btn>}
+      actions={
+        <Btn busy={busy} onClick={make}>
+          Make link
+        </Btn>
+      }
     >
       <div className="k-form gap-5!">
         <Select
@@ -83,6 +70,7 @@ export function NewLink({
           placeholder="First video"
           autoComplete="off"
         />
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );
@@ -97,15 +85,23 @@ export function LinkSheet({
   onClose: () => void;
 }) {
   const e = useEv();
+  const { busy, error, run } = useSaving();
   const l = marketing(e).links.find((x) => x.id === id);
   if (!l) return null;
   const came = sources(e).of(l.id);
   const unused = !l.visits && !came.tickets;
-  const flip = () => {
-    putLinks(e, (all) =>
-      all.map((x) => (x.id === l.id ? { ...x, on: !x.on } : x)),
+  const flip = () =>
+    run(
+      () => setLink(e, l.id, !l.on),
+      l.on ? "Link turned off" : "Link turned on",
     );
-    toast(l.on ? "Link turned off" : "Link turned on");
+  const drop = async () => {
+    if (!(await run(() => dropLink(e, l.id)))) return;
+    toast(`${l.name} deleted`, {
+      label: "Undo",
+      run: () => void tap(() => putBack(e, l)),
+    });
+    onClose();
   };
   return (
     <Sheet
@@ -113,23 +109,14 @@ export function LinkSheet({
       onClose={onClose}
       title={l.name}
       actions={
-        !isOver(e) && (
+        !isOver(e) &&
+        may(e, "promos") && (
           <>
-            <Btn kind="soft" onClick={flip}>
+            <Btn kind="soft" busy={busy} onClick={flip}>
               {l.on ? "Turn off" : "Turn on"}
             </Btn>
             {unused && (
-              <Btn
-                kind="ghost"
-                onClick={() => {
-                  putLinks(e, (all) => all.filter((x) => x.id !== l.id));
-                  toast(`${l.name} deleted`, {
-                    label: "Undo",
-                    run: () => putLinks(e, (all) => [...all, l]),
-                  });
-                  onClose();
-                }}
-              >
+              <Btn kind="ghost" busy={busy} onClick={drop}>
                 Delete
               </Btn>
             )}
@@ -156,6 +143,7 @@ export function LinkSheet({
             ? "If you turn it off it still opens your event page, so nobody lands on a dead link. It stops counting."
             : "This link is off. It still opens your event page, but visits and sales aren’t counted."}
         </p>
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );

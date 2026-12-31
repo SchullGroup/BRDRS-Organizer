@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import {
   Btn,
   Confirm,
@@ -6,6 +8,7 @@ import {
   Field,
   Notice,
   Page,
+  Select,
   Sheet,
   Stats,
   Status,
@@ -13,14 +16,23 @@ import {
   type Tone,
 } from "@/kit/kit";
 import { toast } from "@/kit/toast";
+import { downloadCsv } from "@/lib/csv";
 import { showMistake } from "@/lib/showMistake";
 import { isEmail, many, money, newId, num, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { useSaving } from "../live/saving";
 import { Head } from "../parts/bits";
 import { MoneyField } from "../parts/MoneyField";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
-import { edit } from "../store";
 import type { Stand } from "../types";
+import {
+  askAgain,
+  deleteStand,
+  saveStand,
+  visitorsOf,
+  type Visitors,
+} from "./actions";
 
 const STATE: Record<Stand["state"], { tone: Tone; name: string }> = {
   asked: { tone: "info", name: "Asked to come" },
@@ -28,6 +40,56 @@ const STATE: Record<Stand["state"], { tone: Tone; name: string }> = {
   unpaid: { tone: "warn", name: "Not paid yet" },
   confirmed: { tone: "good", name: "Confirmed" },
 };
+
+/** Who stopped by, counted when a stand scans someone's code. */
+function Visits({ stand }: { stand: Stand }) {
+  const e = useEv();
+  const [seen, setSeen] = useState<Visitors | "failed" | null>(null);
+  useEffect(() => {
+    let here = true;
+    visitorsOf(e, stand.id).then(
+      (v) => here && setSeen(v),
+      () => here && setSeen("failed"),
+    );
+    return () => {
+      here = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- each time the sheet opens
+  }, []);
+  if (!seen) return null;
+  if (seen === "failed")
+    return (
+      <p className="k-soft">
+        We couldn’t load who stopped by. Close this and open it again.
+      </p>
+    );
+  const { visitors, shared } = seen;
+  return (
+    <div className="grid gap-3">
+      <span className="k-legend">Who stopped by</span>
+      <p className="k-soft">
+        {!visitors
+          ? "Nobody yet. People add a stand from their badge on the day."
+          : `${many(visitors, "person", "people")}. ${shared.length ? `${num(shared.length)} said this stand can have their name and email.` : "None of them has said this stand can have their details."}`}
+      </p>
+      {shared.length > 0 && (
+        <Btn
+          small
+          kind="soft"
+          className="justify-self-start"
+          onClick={() =>
+            downloadCsv(`${e.slug ?? e.id}-${stand.name}-visitors.csv`, [
+              ["Name", "Email", "Stopped by"],
+              ...shared.map((v) => [v.name, v.email, v.at.replace("T", " ")]),
+            ])
+          }
+        >
+          Export their details
+        </Btn>
+      )}
+    </div>
+  );
+}
 
 /** Say yes to a request, invite someone new, or change a stand that's already agreed. */
 function StandSheet({
@@ -52,6 +114,8 @@ function StandSheet({
   );
   const [tried, setTried] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const { busy, error, run } = useSaving();
+  const edits = may(e, "page");
   const saying = stand?.state === "asked";
   const taken = e.stands.find(
     (o) =>
@@ -68,33 +132,34 @@ function StandSheet({
         ? "Give them a stand"
         : undefined,
   };
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (Object.values(bad).some(Boolean)) return;
     const next: Stand = {
       ...s,
+      name: s.name.trim(),
+      contact: s.contact.trim(),
       stand: s.stand?.trim() || null,
       state: saying ? (s.fee ? "unpaid" : "confirmed") : s.state,
     };
-    edit(e.id, (x) => ({
-      stands: stand
-        ? x.stands.map((o) => (o.id === s.id ? next : o))
-        : [...x.stands, next],
-    }));
-    toast(
+    const saved = await run(
+      () => saveStand(e, { was: stand, to: next }),
       saying
         ? `${s.name} accepted${s.fee ? ", and sent their fee to pay" : ""}`
         : stand
           ? "Saved"
           : `Invite sent to ${s.name}`,
     );
-    onClose();
+    if (saved) onClose();
   };
-  const remove = () => {
-    edit(e.id, (x) => ({ stands: x.stands.filter((o) => o.id !== s.id) }));
-    toast(saying ? `${s.name} has been told no` : `${s.name} removed`);
-    onClose();
+  const remove = async () => {
+    const gone = await run(
+      () => deleteStand(e, s.id),
+      saying ? `${s.name} has been told no` : `${s.name} removed`,
+    );
+    if (gone) onClose();
+    else setRemoving(false);
   };
   return (
     <Sheet
@@ -103,42 +168,54 @@ function StandSheet({
       side
       title={stand ? stand.name : "Invite a vendor"}
       actions={
-        <>
-          <Btn onClick={save}>
-            {saying ? "Say yes" : stand ? "Save" : "Send invite"}
-          </Btn>
-          {stand && (
-            <Btn kind="ghost" onClick={() => setRemoving(true)}>
-              {saying ? "Say no" : "Remove"}
+        edits && (
+          <>
+            <Btn busy={busy} onClick={save}>
+              {saying ? "Say yes" : stand ? "Save" : "Send invite"}
             </Btn>
-          )}
-        </>
+            {stand && (
+              <Btn kind="ghost" onClick={() => setRemoving(true)}>
+                {saying ? "Say no" : "Remove"}
+              </Btn>
+            )}
+          </>
+        )
       }
     >
-      <div className="k-form gap-5!">
+      <fieldset disabled={!edits} className="k-form min-w-0 gap-5!">
         {stand?.state === "unpaid" && (
           <div className="k-notice" data-tone="warn">
             <b>{money(s.fee, e.currency)} not paid yet</b>
             <p>Their stand is held until they pay.</p>
-            <div className="k-acts">
-              <Btn
-                small
-                kind="white"
-                onClick={() => toast(`Reminder sent to ${s.contact}`)}
-              >
-                Send a reminder
-              </Btn>
-              <Btn
-                small
-                kind="soft"
-                onClick={() => {
-                  setS({ ...s, state: "confirmed", direct: true });
-                  toast("Marked as paid. Save to confirm it");
-                }}
-              >
-                They’ve paid me directly
-              </Btn>
-            </div>
+            {edits && (
+              <div className="k-acts">
+                <Btn
+                  small
+                  kind="white"
+                  onClick={() =>
+                    askAgain(
+                      e,
+                      "stands",
+                      s.id,
+                      stand.contact,
+                      `Reminder sent to ${stand.contact}`,
+                    )
+                  }
+                >
+                  Send a reminder
+                </Btn>
+                <Btn
+                  small
+                  kind="soft"
+                  onClick={() => {
+                    setS({ ...s, state: "confirmed", direct: true });
+                    toast("Marked as paid. Save to confirm it");
+                  }}
+                >
+                  They’ve paid me directly
+                </Btn>
+              </div>
+            )}
           </div>
         )}
         {stand?.state === "invited" && s.state === "invited" && (
@@ -146,25 +223,35 @@ function StandSheet({
             tone="info"
             title="They haven’t answered yet"
             actions={
-              <>
-                <Btn
-                  small
-                  kind="white"
-                  onClick={() => {
-                    setS({ ...s, state: s.fee ? "unpaid" : "confirmed" });
-                    toast("Marked as coming. Save to confirm it");
-                  }}
-                >
-                  They’ve said yes
-                </Btn>
-                <Btn
-                  small
-                  kind="soft"
-                  onClick={() => toast(`Invite sent again to ${s.contact}`)}
-                >
-                  Send invite again
-                </Btn>
-              </>
+              edits && (
+                <>
+                  <Btn
+                    small
+                    kind="white"
+                    onClick={() => {
+                      setS({ ...s, state: s.fee ? "unpaid" : "confirmed" });
+                      toast("Marked as coming. Save to confirm it");
+                    }}
+                  >
+                    They’ve said yes
+                  </Btn>
+                  <Btn
+                    small
+                    kind="soft"
+                    onClick={() =>
+                      askAgain(
+                        e,
+                        "stands",
+                        s.id,
+                        stand.contact,
+                        `Invite sent again to ${stand.contact}`,
+                      )
+                    }
+                  >
+                    Send invite again
+                  </Btn>
+                </>
+              )
             }
           >
             They show on your page once they accept
@@ -175,6 +262,7 @@ function StandSheet({
           label="Name"
           value={s.name}
           onChange={(x) => setS({ ...s, name: x.target.value })}
+          maxLength={80}
           error={tried ? bad.name : undefined}
           autoComplete="off"
         />
@@ -182,6 +270,7 @@ function StandSheet({
           label="What they sell or show"
           value={s.sells}
           onChange={(x) => setS({ ...s, sells: x.target.value })}
+          maxLength={120}
           autoComplete="off"
         />
         <Field
@@ -197,6 +286,7 @@ function StandSheet({
             label="Stand"
             value={s.stand ?? ""}
             onChange={(x) => setS({ ...s, stand: x.target.value })}
+            maxLength={20}
             error={tried || taken ? bad.stand : undefined}
             hint="The number or name on your map"
             autoComplete="off"
@@ -209,13 +299,33 @@ function StandSheet({
             hint="Leave empty if it’s free"
           />
         </div>
-      </div>
+        {LIVE && e.places.length > 0 && (
+          <Select
+            label="Place on the map"
+            value={e.places.some((p) => p.id === s.place) ? s.place : ""}
+            onChange={(x) => setS({ ...s, place: x.target.value })}
+            hint="People who tap it see who’s there"
+          >
+            <option value="">Not on the map</option>
+            {e.places.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {LIVE && stand?.state === "confirmed" && may(e, "people") && (
+          <Visits stand={stand} />
+        )}
+        <FormAlert message={error} />
+      </fieldset>
       <Confirm
         open={removing}
         onClose={() => setRemoving(false)}
         title={saying ? `Say no to ${s.name}?` : `Remove ${s.name}?`}
         action={saying ? "Say no" : "Remove"}
         danger
+        busy={busy}
         onConfirm={remove}
       >
         {saying
@@ -232,6 +342,7 @@ export function Stands() {
   const e = useEv();
   useTitle(`Vendors, ${e.name}`);
   const empty = useShow() === "empty";
+  const edits = may(e, "page");
   const { adding, add, close } = useTab(["stands"] as const);
   const [open, setOpen] = useState<string | null>(null);
   const stands = empty ? [] : e.stands;
@@ -240,7 +351,7 @@ export function Stands() {
   const rest = stands.filter((s) => s.state !== "asked");
   const sum = (state: Stand["state"]) =>
     stands.filter((s) => s.state === state).reduce((n, s) => n + s.fee, 0);
-  const sheet = (stand || adding) && (
+  const sheet = (stand || (adding && edits)) && (
     <StandSheet
       key={stand?.id ?? "new"}
       stand={stand}
@@ -255,7 +366,7 @@ export function Stands() {
       <Page title="Vendors">
         <Empty
           title="No vendors yet"
-          actions={<Btn onClick={add}>Invite a vendor</Btn>}
+          actions={edits && <Btn onClick={add}>Invite a vendor</Btn>}
         >
           Food, drinks, crafts, sponsors with a table. Invite them, set a fee,
           and give each one a place on the map.
@@ -264,7 +375,10 @@ export function Stands() {
       </Page>
     );
   return (
-    <Page title="Vendors" actions={<Btn onClick={add}>Invite a vendor</Btn>}>
+    <Page
+      title="Vendors"
+      actions={edits && <Btn onClick={add}>Invite a vendor</Btn>}
+    >
       <Stats
         label="Stands"
         items={[
@@ -289,7 +403,7 @@ export function Stands() {
                   </p>
                 </div>
                 <Btn kind="white" onClick={() => setOpen(s.id)}>
-                  Answer
+                  {edits ? "Answer" : "Look"}
                 </Btn>
               </article>
             ))}

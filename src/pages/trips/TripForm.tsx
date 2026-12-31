@@ -23,6 +23,8 @@ import {
 } from "@/components/format";
 import {
   depositSchedule,
+  type DepositPart,
+  type DepositTerms,
   tripDetailsSchema,
   tripDraftSchema,
   tripFormSchema,
@@ -66,6 +68,8 @@ interface TripFormProps {
   /** Saves the trip and moves on. "trip" means everything is filled in. */
   onSave: (input: TripInput, kind: SaveKind) => Promise<void>;
   onCancel: () => void;
+  /** When people pay, from what's typed. A draft with its own dates keeps them. */
+  schedule?: (terms: DepositTerms) => DepositPart[] | null;
   /** The step to open on: 2 when the details are already settled. */
   initialStep?: 1 | 2;
 }
@@ -83,6 +87,7 @@ export const TripForm = ({
   submitError,
   onSave,
   onCancel,
+  schedule = depositSchedule,
   initialStep = 1,
 }: TripFormProps) => {
   const { values, errors, setValue, validate } =
@@ -97,7 +102,7 @@ export const TripForm = ({
   const today = toISODate(startOfToday());
   const { currency } = values;
   const symbol = CURRENCY_SYMBOLS[currency];
-  const parts = depositSchedule({
+  const parts = schedule({
     budgetPerPerson: Number(values.budgetPerPerson) || null,
     deposit: Number(values.deposit) || null,
     depositDue: values.depositDue || null,

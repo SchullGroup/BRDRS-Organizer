@@ -3,7 +3,10 @@
  * /group-trips routes. Everything here maps between the backend's shapes
  * (upper-case enums, timestamps, decimal strings) and the app's types.
  */
-import { api } from "@/services/api/client";
+import { LIVE } from "@/config/env";
+import { formatWeekdayDate } from "@/components/format";
+import { formatMoney } from "@/lib/format";
+import { api, ApiError } from "@/services/api/client";
 import type {
   ActivityItem,
   AssignableRole,
@@ -16,6 +19,7 @@ import type {
   ManagerRole,
   Member,
   MemberRole,
+  Permission,
   Readiness,
   ReadinessArea,
   ReadinessItem,
@@ -76,11 +80,9 @@ interface BackendTrip extends BackendTripBasics {
   cities: string[];
   note: string | null;
   budgetPerPerson: BackendDecimal;
-  /** TODO(backend): not on the trip yet; a draft needs somewhere to keep it. */
   depositAmount?: BackendDecimal;
-  /** TODO(backend): not on the trip yet either. */
   depositRefundable?: boolean;
-  /** TODO(backend): not on the trip yet. A draft needs it to remember the date; once the wallet is on, it's the first payment's. */
+  /** Only the samples send it. The real date is the group wallet's first payment, on a draft too. */
   depositDueDate?: string | null;
   maxGroupSize: number | null;
   rsvpDeadline: string | null;
@@ -109,6 +111,10 @@ type BackendInviteExpiry = "NEVER" | "RSVP_DEADLINE" | "DATE";
 
 /** What the invite link endpoints send back. */
 interface BackendInviteShare {
+  /** The whole address, on whichever site opens it. */
+  link?: string;
+  /** Turned off by hand. */
+  stopped?: boolean;
   code: string;
   opens: number;
   expiry: BackendInviteExpiry;
@@ -125,18 +131,22 @@ interface BackendMember {
   rsvp: BackendRsvp;
   isExempt: boolean;
   payCurrency: Currency | null;
-  paid: number;
+  /** Null, like the two below, when it's not yours to see. */
+  paid: number | null;
+  payState?: "PAID" | "PART" | "NOTHING" | "FREE";
   /**
    * What they pay: 0 if exempt, else their own share or the trip's budget,
    * plus their part of their room.
    */
-  share: number;
+  share: number | null;
   /** The part of `share` that is their room's cost. */
-  roomShare: number;
+  roomShare: number | null;
   /** Their own RSVP date; null when the trip's deadline applies. */
   rsvpBy: string | null;
-  /** TODO(backend): when they were added, so payments they missed can move to the next date. */
+  /** When they were added: payments they missed move to the next date. */
   addedAt?: string | null;
+  /** What a co-organizer may do; null for everyone else. Left out of the samples. */
+  permissions?: Permission[] | null;
   lastActiveAt: string | null;
 }
 
@@ -244,6 +254,13 @@ const ASSIGNABLE_ROLES: Record<AssignableRole, BackendRole> = {
   member: "MEMBER",
 };
 
+const STANDINGS = {
+  PAID: "paid",
+  PART: "part",
+  NOTHING: "nothing",
+  FREE: "free",
+} as const;
+
 const RSVPS: Record<BackendRsvp, Rsvp> = {
   PENDING: "pending",
   GOING: "going",
@@ -290,9 +307,11 @@ function toMember(
   userId: string,
   budgetPerPerson: number,
 ): Member {
+  const hidden = member.paid === null,
+    room = member.roomShare ?? 0;
   // Their room is on top of the share they agreed to.
-  const agreed = Math.round((member.share - member.roomShare) * 100) / 100;
-  const ownShare = !member.isExempt && agreed !== budgetPerPerson;
+  const agreed = Math.round(((member.share ?? 0) - room) * 100) / 100;
+  const ownShare = !hidden && !member.isExempt && agreed !== budgetPerPerson;
   return {
     id: member.id,
     name: member.name,
@@ -300,11 +319,13 @@ function toMember(
     phone: member.phoneNumber ?? undefined,
     payCurrency: member.payCurrency ?? undefined,
     role: ROLES[member.role],
+    can: member.permissions ?? undefined,
     rsvp: RSVPS[member.rsvp],
-    paid: member.paid,
+    paid: member.paid ?? 0,
+    standing: hidden ? STANDINGS[member.payState ?? "NOTHING"] : undefined,
     exempt: member.isExempt,
     share: ownShare ? agreed : undefined,
-    roomShare: member.isExempt ? 0 : member.roomShare,
+    roomShare: member.isExempt ? 0 : room,
     rsvpBy: member.rsvpBy && toDay(member.rsvpBy),
     addedAt: member.addedAt ? toDay(member.addedAt) : null,
     lastActiveAt: member.lastActiveAt,
@@ -340,10 +361,23 @@ const ACTION_PATHS: Record<BackendReadinessAction, string> = {
   RESOLVE_DISPUTES: "splits#disputes",
 };
 
+/** "300000 of 800000 NGN collected" and "RSVPs close 2027-01-05", as people write them. */
+const readable = (detail: string) =>
+  detail
+    .replace(
+      /(\d+(?:\.\d+)?)(?: of (\d+(?:\.\d+)?))? ([A-Z]{3})\b/g,
+      (_, one: string, two: string | undefined, currency: Currency) =>
+        [one, two]
+          .filter((n) => n !== undefined)
+          .map((n) => formatMoney(Number(n), currency))
+          .join(" of "),
+    )
+    .replace(/(\d{4}-\d\d-\d\d)/, (day) => `on ${formatWeekdayDate(day)}`);
+
 const toReadinessItem = (item: BackendReadinessItem): ReadinessItem => ({
   id: item.key.toLowerCase() as ReadinessArea,
   label: item.title,
-  detail: item.detail,
+  detail: readable(item.detail),
   state: CHECK_STATES[item.status],
   to: item.action && ACTION_PATHS[item.action],
 });
@@ -602,6 +636,13 @@ const toReminderBody = ({
   stopAt: repeatEveryDays && stopOn ? stopOn : undefined,
 });
 
+/** A co-organizer who wasn't given this part sees the rest of the trip without it. */
+const ifAllowed = <T>(request: Promise<T>, without: T) =>
+  request.catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 403) return without;
+    throw error;
+  });
+
 /** The most trips the list returns at once. */
 const PAGE_SIZE = 100;
 
@@ -620,6 +661,8 @@ function toInviteExpiry(
 /** The invite link's parts of a trip, from what its endpoints send back. */
 const toInviteLink = (share: BackendInviteShare) => ({
   inviteCode: share.code,
+  inviteBase: share.link?.slice(0, -share.code.length),
+  inviteStopped: share.stopped,
   inviteOpens: share.opens,
   inviteExpiry: toInviteExpiry(share.expiry, share.expiresAt),
 });
@@ -660,10 +703,13 @@ export const tripsService = {
       api.get<{ open: number; disputes: BackendDispute[] }>(
         tripUrl(tripId, "/disputes"),
       ),
-      api.get<{
-        reminders: BackendReminder[];
-        automatic?: BackendAutomaticReminder[];
-      }>(tripUrl(tripId, "/reminders")),
+      ifAllowed(
+        api.get<{
+          reminders: BackendReminder[];
+          automatic?: BackendAutomaticReminder[];
+        }>(tripUrl(tripId, "/reminders")),
+        { reminders: [] },
+      ),
     ]);
     const reminders = history.reminders.map(toSentReminder);
     return {
@@ -694,15 +740,27 @@ export const tripsService = {
       | keyof TripOverviewPart
     >
   > => {
-    const [trip, { members, inviteLink }, joinRequests] = await Promise.all([
-      api.get<BackendTrip>(tripUrl(tripId)),
-      api.get<BackendMembers>(tripUrl(tripId, "/members")),
-      api.get<BackendJoinRequest[]>(tripUrl(tripId, "/join-requests")),
-    ]);
+    const [trip, { members, inviteLink }, joinRequests, share] =
+      await Promise.all([
+        api.get<BackendTrip>(tripUrl(tripId)),
+        api.get<BackendMembers>(tripUrl(tripId, "/members")),
+        ifAllowed(
+          api.get<BackendJoinRequest[]>(tripUrl(tripId, "/join-requests")),
+          [],
+        ),
+        LIVE
+          ? ifAllowed(
+              api.get<BackendInviteShare>(tripUrl(tripId, "/invite-share")),
+              null,
+            )
+          : null,
+      ]);
+    // Travellers can read a trip too, but this app is for whoever runs it.
+    if (!["ORGANIZER", "CO_ORGANIZER"].includes(trip.myRole))
+      throw new ApiError("You don’t help run this trip", 403);
     const budgetPerPerson = Number(trip.budgetPerPerson ?? 0);
     return {
       ...toBasics(trip),
-      // For any other role, the join requests call has already failed.
       myRole: ROLES[trip.myRole] as ManagerRole,
       figures: {
         collected: trip.stats.collected,
@@ -734,6 +792,7 @@ export const tripsService = {
         trip.inviteLinkExpiry,
         trip.inviteLinkExpiresAt,
       ),
+      ...(share && toInviteLink(share)),
       members: members.map((m) => toMember(m, userId, budgetPerPerson)),
       joinRequests: joinRequests.map(toJoinRequest),
     };
@@ -757,14 +816,16 @@ export const tripsService = {
    * Saves what the form changed, and takes a draft live with `publish` (a 400
    * until it has a destination and dates). Co-organizers can change anything
    * but money settings, unless the organizer lets them, and that switch.
+   * Going live also invites everyone added so far. Returns how many.
    */
   update: async (trip: Trip, input: TripInput, publish: boolean) => {
     const changes = tripChanges(input, trip);
-    if (!publish && !Object.keys(changes).length) return;
-    await api.patch(tripUrl(trip.id), {
-      ...changes,
-      ...(publish && { publish: true }),
-    });
+    if (!publish && !Object.keys(changes).length) return 0;
+    const { invitationsSent } = await api.patch<{ invitationsSent?: number }>(
+      tripUrl(trip.id),
+      { ...changes, ...(publish && { publish: true }) },
+    );
+    return invitationsSent ?? 0;
   },
 
   /** Keeps the invitation in step when the deposit is changed in the group wallet. */
@@ -783,7 +844,6 @@ export const tripsService = {
    * tells everyone, and closes the trip to changes. Organizer only.
    */
   cancel: async (tripId: string, reason?: string, shareLoss?: LossShare) => {
-    // TODO(backend): it always shares by what each paid; take `shareLoss`.
     await api.post(tripUrl(tripId, "/cancel"), {
       reason: reason || undefined,
       shareLoss: shareLoss === "evenly" ? "EVENLY" : undefined,
@@ -828,6 +888,10 @@ export const tripsService = {
       rsvpBy: rsvpBy || undefined,
       message,
     }),
+
+  /** Sends someone who hasn't answered a new link of their own. */
+  inviteAgain: (tripId: string, memberId: string) =>
+    api.post(`${memberUrl(tripId, memberId)}/invite`),
 
   /** Only the organizer can change roles. */
   setMemberRole: async (
@@ -884,8 +948,7 @@ export const tripsService = {
 
   /**
    * The organizer's own words at the end of the link. The old one stops
-   * working. TODO(backend): take `code` here, and answer 409 when another
-   * trip has it.
+   * working. Fails with a 409 when another trip has them.
    */
   setInviteCode: async (tripId: string, code: string) =>
     toInviteLink(

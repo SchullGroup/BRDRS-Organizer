@@ -98,6 +98,11 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal) {
   }
   const data = (await response.json().catch(() => null)) as
     (T & { status?: boolean; message?: string }) | null;
+  // The service's own words help when the file is the problem, not when the service is.
+  if (response.status >= 500)
+    throw new UploadError(
+      "Files can’t be uploaded right now. Try again in a few minutes.",
+    );
   if (!response.ok || !data || data.status === false) {
     throw new UploadError(
       data?.message || `Upload failed (HTTP ${response.status}).`,

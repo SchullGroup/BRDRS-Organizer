@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { SegmentedTabs } from "@/components/ui/SegmentedTabs";
 import { StatGroup, type Stat } from "@/components/ui/StatGroup";
+import { LIVE } from "@/config/env";
 import { tripPath } from "@/config/navigation";
 import {
   countdown,
@@ -344,9 +345,12 @@ const Meters = ({
     <Meter
       label="Paid in"
       value={
-        trip.target
-          ? `${formatMoney(trip.collected, trip.currency)} of ${formatMoney(trip.target, trip.currency)}`
-          : "No budget set"
+        !trip.target
+          ? "No budget set"
+          : LIVE && trip.collected > trip.target
+            ? // It still counts people who’ve since dropped out.
+              formatMoney(trip.collected, trip.currency)
+            : `${formatMoney(trip.collected, trip.currency)} of ${formatMoney(trip.target, trip.currency)}`
       }
       ratio={trip.target ? trip.collected / trip.target : 0}
       tone="blue"

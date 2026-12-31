@@ -1,6 +1,7 @@
 /* The badge people carry on their phone instead of, or as well as, a printed one. */
 import type { CSSProperties } from "react";
 import { BatteryFull, Check, Signal, X } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { PickOne, Pills, Toggle } from "@/kit/kit";
 import { day as dayName, eventDays, many } from "../lib";
 import { Phone, QR } from "../parts/bits";
@@ -15,8 +16,14 @@ const START: Record<Rules["from"], { title: string; note: string }> = {
     title: "As soon as they have a ticket",
     note: "The code to scan wakes up on the day",
   },
-  eve: { title: "The day before", note: "With a message to say it’s there" },
-  day: { title: "When doors open", note: "Good when plans may still change" },
+  eve: {
+    title: "The day before",
+    note: LIVE ? "From midnight" : "With a message to say it’s there",
+  },
+  day: {
+    title: LIVE ? "On the day" : "When doors open",
+    note: "Good when plans may still change",
+  },
 };
 
 /** The whole screen of a phone, the way someone holds it up. */
@@ -76,7 +83,7 @@ export function PhonePreview({
             )}
           </p>
           {at === "day" ? (
-            <QR seed={who.id} label="" />
+            <QR seed={who.code ?? who.id} label="" />
           ) : (
             <p className="wait">
               The code appears on{" "}
@@ -125,7 +132,8 @@ export function PhoneRules({
       </div>
       {on && (
         <>
-          <div className="grid gap-3">
+          {/* On a real event it goes with the ticket, so nobody without one has it. */}
+          <div className="grid gap-3" hidden={LIVE}>
             <span className="k-legend">Who gets one</span>
             <Pills
               label="Who gets one"
@@ -148,6 +156,12 @@ export function PhoneRules({
                 : "Nobody yet. People get theirs as soon as they’re on the list."}
             </p>
           </div>
+          {LIVE && (
+            <p className="k-soft leading-relaxed">
+              Everyone with a ticket in their name gets one. Give your line-up
+              and team a free ticket if they need one too.
+            </p>
+          )}
           <div className="grid gap-3">
             <span className="k-legend">When it appears</span>
             <PickOne

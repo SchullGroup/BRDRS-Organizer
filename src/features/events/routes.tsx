@@ -1,4 +1,5 @@
 import type { RouteObject } from "react-router-dom";
+import { LIVE } from "@/config/env";
 import { Loading } from "@/kit/kit";
 import { handles } from "./crumbs";
 
@@ -25,6 +26,14 @@ export const routes: RouteObject[] = [
     hydrateFallbackElement: wait,
     lazy: async () => ({
       Component: (await import("./list/CreateEvent")).CreateEvent,
+    }),
+  },
+  {
+    path: "/events/join",
+    handle: handles.join,
+    hydrateFallbackElement: wait,
+    lazy: async () => ({
+      Component: (await import("./home/JoinTeam")).JoinTeam,
     }),
   },
   {
@@ -126,12 +135,27 @@ export const bareRoutes: RouteObject[] = [
   },
 ];
 
-/** Door staff and people who sell open these from a link, without an account. TODO(backend): the link's token decides who gets in. */
+const sell = async () => ({
+  Component: (await import("./marketing/SellPage")).SellPage,
+});
+/** Door staff and people who sell open these from a link or with a PIN, without an account. */
 export const publicRoutes: RouteObject[] = [
+  // A seller isn't on the team, so the real page can't go through the gate that loads the event.
+  ...(LIVE
+    ? [
+        {
+          path: "/events/:eventId/sell",
+          hydrateFallbackElement: wait,
+          lazy: sell,
+        },
+      ]
+    : []),
   {
     path: "/events/:eventId",
     hydrateFallbackElement: wait,
-    lazy: async () => ({ Component: (await import("./parts/Gate")).BareGate }),
+    lazy: async () => ({
+      Component: (await import("./door/DoorGate")).DoorGate,
+    }),
     children: [
       {
         path: "scan",
@@ -151,12 +175,7 @@ export const publicRoutes: RouteObject[] = [
           Component: (await import("./door/PinPage")).PinPage,
         }),
       },
-      {
-        path: "sell",
-        lazy: async () => ({
-          Component: (await import("./marketing/SellPage")).SellPage,
-        }),
-      },
+      ...(LIVE ? [] : [{ path: "sell", lazy: sell }]),
     ],
   },
 ];

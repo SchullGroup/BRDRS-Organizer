@@ -8,6 +8,7 @@ import {
   loadPayments,
   remind as remindSample,
 } from "./store";
+import { LIVE } from "@/config/env";
 import { tripsService } from "@/services/trips";
 import type { TripsContextValue } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
@@ -21,15 +22,25 @@ export interface Actions {
     id: string,
     p: { amount: number; how: string; on: string },
   ) => Promise<unknown>;
+  /** Takes off a payment recorded by mistake. */
+  unrecord?: (paymentId: string) => Promise<unknown>;
   setDues: (id: string, dues: Due[], inParts: boolean) => Promise<unknown>;
   refund: (
     id: string,
     r: { amount: number; cover: Cover; each: number; note: string },
   ) => Promise<unknown>;
+  /** Sends a refund that didn't get there again. */
+  retryRefund?: (refundId: string, toWallet: boolean) => Promise<unknown>;
+  /** What to do about a share nobody is paying: ask everyone, pay it yourself, or offer the place. */
+  cover?: (gapId: string, how: "SHARE" | "COVER" | "OFFER") => Promise<unknown>;
+  /** The organiser gave this one back in person. */
+  handedBack?: (refundId: string) => Promise<unknown>;
   cancel: (c: { evenly: boolean; why: string }) => Promise<unknown>;
   allow: (id: string, can: Can[]) => Promise<unknown>;
   promote: (id: string, can: Can[]) => Promise<unknown>;
   demote: (id: string) => Promise<unknown>;
+  /** You stop helping. The trip no longer opens here afterwards. */
+  stop: (id: string) => Promise<unknown>;
   invite: (p: {
     name: string;
     contact: string;
@@ -68,13 +79,17 @@ export function realActions(trip: Trip, app: TripsContextValue): Actions {
       Promise.all(list.map((x) => send([x.id], "payment", x.text))),
     autoRemind: (on) => app.updateWallet(trip, { autoReminders: on }),
     record: (who, p) => save(groupsService.record(id, who, p)),
+    unrecord: (payment) => save(groupsService.unrecord(id, payment)),
+    retryRefund: (refund, toWallet) =>
+      save(groupsService.retryRefund(id, refund, toWallet)),
+    cover: (gap, how) => save(groupsService.cover(id, gap, how)),
+    handedBack: (refund) => save(groupsService.handedBack(id, refund)),
     setDues: (who, dues, inParts) =>
       save(groupsService.setDues(id, who, dues, inParts)),
     refund: async (who, r) => {
       const paid = trip.members.find((m) => m.id === who)?.paid;
-      // Someone who never paid just comes off the trip, unless their share needs covering.
       await save(
-        paid || r.cover === "share"
+        LIVE || paid || r.cover === "share"
           ? groupsService.refund(id, who, r)
           : app.removeMember(id, who),
       );
@@ -92,6 +107,10 @@ export function realActions(trip: Trip, app: TripsContextValue): Actions {
     demote: async (who) => {
       await app.setMemberRole(id, [who], "member");
       await loadPayments(id).catch(() => {});
+    },
+    stop: async (who) => {
+      await tripsService.setMemberRole(id, who, "member");
+      void app.reloadTrips();
     },
     invite: async ({ name, contact, can }) => {
       const { invited } = await app.inviteMembers(id, {
@@ -111,11 +130,13 @@ export function realActions(trip: Trip, app: TripsContextValue): Actions {
       if (added) await save(groupsService.allow(id, added.id, can));
     },
     askAgain: (who) =>
-      send(
-        [who],
-        "rsvp",
-        `Hi {first name}, would you help me run ${trip.name}?`,
-      ),
+      LIVE
+        ? tripsService.inviteAgain(id, who)
+        : send(
+            [who],
+            "rsvp",
+            `Hi {first name}, would you help me run ${trip.name}?`,
+          ),
     takeBack: (who) => app.removeMember(id, who),
     handOver: (who) => save(groupsService.handOver(id, who)),
     thank: (text) =>
@@ -165,6 +186,10 @@ export function sampleActions(key: string): Actions {
     promote: (id, can) =>
       now(() => editPerson(key, id, () => ({ role: "co", can })))(),
     demote: (id) =>
+      now(() =>
+        editPerson(key, id, () => ({ role: "member", can: undefined })),
+      )(),
+    stop: (id) =>
       now(() =>
         editPerson(key, id, () => ({ role: "member", can: undefined })),
       )(),

@@ -2,21 +2,28 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { Btn, Confirm, Field, Lines, PickOne, Pills, Sheet } from "@/kit/kit";
 import { toast } from "@/kit/toast";
-import { eventPath } from "@/config/navigation";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { showMistake } from "@/lib/showMistake";
-import { day, many, money, newId, num, shortDay, toCents, TODAY } from "../lib";
-import { lend } from "../parts/lend";
+import { day, many, money, num, shortDay, toCents, TODAY } from "../lib";
+import { may } from "../live/may";
+import { tap, useSaving } from "../live/saving";
 import { MoneyField } from "../parts/MoneyField";
 import { useEv } from "../parts/useEv";
 import { isOver, tierState } from "../stats";
-import { edit } from "../store";
 import type { Ev } from "../types";
+import {
+  addPayment,
+  addSeller,
+  dropPayment,
+  inviteAgain,
+  setSeller,
+} from "./actions";
 import { CopyLink } from "./CopyLink";
 import {
   cutOf,
   linkTo,
   marketing,
-  newCode,
   owedTo,
   paidTo,
   payWords,
@@ -24,15 +31,7 @@ import {
   shownLink,
   sources,
 } from "./sums";
-import type { Pay, Seller } from "./types";
-
-const putSellers = (e: Ev, change: (all: Seller[]) => Seller[]) => {
-  edit(e.id, (x) => ({
-    marketing: { ...marketing(x), sellers: change(marketing(x).sellers) },
-  }));
-  lend(e.id);
-};
-const invitePath = (e: Ev, id: string) => eventPath(e.id, `sell?for=${id}`);
+import type { Pay, Payment, Seller } from "./types";
 
 /* ---------- What they earn ---------- */
 const usePay = (e: Ev, from: Pay) => {
@@ -119,40 +118,33 @@ export function NewSeller({
   onMade,
 }: {
   onClose: () => void;
-  onMade: (id: string) => void;
+  onMade: (made: { id: string; invite: string }) => void;
 }) {
   const e = useEv();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<Seller["kind"]>("promoter");
   const [tried, setTried] = useState(false);
+  const { busy, error, run } = useSaving();
   const p = usePay(e, { per: "ticket", amount: 0 });
   const badName = !name.trim() ? "Who are you inviting?" : undefined;
   const make = () => {
     setTried(true);
     showMistake();
     if (badName || p.bad) return;
-    const id = newId();
-    putSellers(e, (all) => [
-      ...all,
-      {
-        id,
-        name: name.trim(),
-        kind,
-        pay: p.pay,
-        code: newCode(e, name.trim().split(/\s+/)[0]),
-        visits: 0,
-        state: "invited",
-        paid: [],
-      },
-    ]);
-    onMade(id);
+    void run(async () =>
+      onMade(await addSeller(e, { name: name.trim(), kind, pay: p.pay })),
+    );
   };
   return (
     <Sheet
       open
       onClose={onClose}
       title="Invite someone to sell"
-      actions={<Btn onClick={make}>Make their invite</Btn>}
+      actions={
+        <Btn busy={busy} onClick={make}>
+          Make their invite
+        </Btn>
+      }
     >
       <div className="k-form gap-5!">
         <Field
@@ -179,25 +171,85 @@ export function NewSeller({
           <span className="k-legend">What they earn</span>
           <PayFields p={p} tried={tried} />
         </div>
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );
 }
 
 /* ---------- One person ---------- */
+/** Their page's address is only shown when it's made. Making another turns the old one off. */
+function NewAddress({
+  s,
+  invite,
+  busy,
+  onMake,
+}: {
+  s: Seller;
+  invite?: string;
+  busy: boolean;
+  onMake: () => void;
+}) {
+  const first = s.name.split(" ")[0];
+  const [what, make] =
+    s.state === "declined"
+      ? [
+          `${first} said no. If they change their mind, invite them again.`,
+          "Invite again",
+        ]
+      : s.state === "invited"
+        ? [
+            `If ${first} has lost their invite, make a new one. The one you sent before stops working.`,
+            "Make a new invite",
+          ]
+        : [
+            `${first}’s own page shows how they’re doing and what they’re owed. If they’ve lost its address, make a new one. The old one stops working.`,
+            "Make a new address",
+          ];
+  return (
+    <div className="grid gap-3">
+      {invite ? (
+        <>
+          <p className="k-soft leading-relaxed">
+            Send this to {first} only: it opens their own page. Copy it now,
+            because we only show it once.
+          </p>
+          <CopyLink
+            shown={invite.replace(/^https?:\/\//, "")}
+            link={invite}
+            label="Copy address"
+          />
+        </>
+      ) : (
+        <>
+          <p className="k-soft leading-relaxed">{what}</p>
+          <Btn
+            small
+            kind="soft"
+            className="justify-self-start"
+            busy={busy}
+            onClick={onMake}
+          >
+            {make}
+          </Btn>
+        </>
+      )}
+    </div>
+  );
+}
 type Doing = "look" | "pay" | "terms";
 
-export function SellerSheet({
-  id,
-  onClose,
-}: {
-  id: string;
+interface Props {
+  /** The address to send them. Missing when it was made on another visit: the backend only says it once. */
+  invite?: string;
+  onInvite: (link: string) => void;
   onClose: () => void;
-}) {
-  const s = marketing(useEv()).sellers.find((x) => x.id === id);
-  return s ? <OneSeller s={s} onClose={onClose} /> : null;
 }
-function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
+export function SellerSheet({ id, ...props }: Props & { id: string }) {
+  const s = marketing(useEv()).sellers.find((x) => x.id === id);
+  return s ? <OneSeller s={s} {...props} /> : null;
+}
+function OneSeller({ s, invite, onInvite, onClose }: Props & { s: Seller }) {
   const e = useEv();
   const came = sources(e).of(s.id);
   const owed = owedTo(s, came);
@@ -211,27 +263,51 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
   const p = usePay(e, s.pay);
   const over = isOver(e);
   const first = s.name.split(" ")[0];
-  const put = (change: Partial<Seller>) =>
-    putSellers(e, (all) =>
-      all.map((x) => (x.id === s.id ? { ...x, ...change } : x)),
-    );
+  const [key, setKey] = useState("");
+  const { busy, error, run } = useSaving();
   const start = (next: Doing) => {
     setTried(false);
     setAmount(owed);
+    setKey(crypto.randomUUID());
     setDoing(next);
   };
+  const note = async () => {
+    setTried(true);
+    showMistake();
+    if (badPaid || !amount) return;
+    let id = "";
+    const ok = await run(async () => {
+      id = await addPayment(e, s.id, { amount, on }, key);
+    });
+    if (!ok) return;
+    toast(`${money(amount, e.currency)} marked as paid`, {
+      label: "Undo",
+      run: () => void tap(() => dropPayment(e, s.id, id)),
+    });
+    setDoing("look");
+  };
+  const unnote = async ({ id, ...paid }: Payment) => {
+    if (await run(() => dropPayment(e, s.id, id)))
+      toast("Payment removed", {
+        label: "Undo",
+        run: () =>
+          void tap(() => addPayment(e, s.id, paid, crypto.randomUUID())),
+      });
+  };
+  const remake = () =>
+    run(async () => onInvite(await inviteAgain(e, s.id)), "New address made");
+  const badPaid = !amount
+    ? "How much did you pay?"
+    : amount > owed
+      ? `That’s more than you owe, ${money(owed, e.currency)}`
+      : undefined;
   const back = (
     <Btn kind="soft" onClick={() => setDoing("look")}>
       Back
     </Btn>
   );
 
-  if (doing === "pay") {
-    const bad = !amount
-      ? "How much did you pay?"
-      : amount > owed
-        ? `That’s more than you owe, ${money(owed, e.currency)}`
-        : undefined;
+  if (doing === "pay")
     return (
       <Sheet
         open
@@ -240,20 +316,7 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
         title={`Mark ${first} as paid`}
         actions={
           <>
-            <Btn
-              onClick={() => {
-                setTried(true);
-                showMistake();
-                if (bad || !amount) return;
-                const row = { id: newId(), amount, on };
-                put({ paid: [...s.paid, row] });
-                toast(`${money(amount, e.currency)} marked as paid`, {
-                  label: "Undo",
-                  run: () => put({ paid: s.paid }),
-                });
-                setDoing("look");
-              }}
-            >
+            <Btn busy={busy} onClick={note}>
               Mark as paid
             </Btn>
             {back}
@@ -270,7 +333,7 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
             currency={e.currency}
             value={amount}
             onValue={setAmount}
-            error={tried ? bad : undefined}
+            error={tried ? badPaid : undefined}
           />
           <Field
             label="When"
@@ -279,10 +342,10 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
             value={on}
             onChange={(x) => x.target.value && setOn(x.target.value)}
           />
+          <FormAlert message={error} />
         </div>
       </Sheet>
     );
-  }
   if (doing === "terms")
     return (
       <Sheet
@@ -293,13 +356,16 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
         actions={
           <>
             <Btn
-              onClick={() => {
+              busy={busy}
+              onClick={async () => {
                 setTried(true);
                 showMistake();
                 if (p.bad) return;
-                put({ pay: p.pay });
-                toast("Saved. It counts from their next sale");
-                setDoing("look");
+                const ok = await run(
+                  () => setSeller(e, s.id, { pay: p.pay }),
+                  "Saved. It counts from their next sale",
+                );
+                if (ok) setDoing("look");
               }}
             >
               Save
@@ -316,12 +382,20 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
           <div className="grid gap-3">
             <PayFields p={p} tried={tried} />
           </div>
+          <FormAlert message={error} />
         </div>
       </Sheet>
     );
 
   const invited = s.state === "invited";
   const gone = s.state === "removed" || s.state === "declined";
+  const runs = may(e, "run");
+  const pays = may(e, "refunds");
+  // Once the event is over there's nothing to say yes to, but a seller may still want to see what they're owed.
+  const again =
+    LIVE &&
+    runs &&
+    (invited ? !over && !invite : s.state !== "removed" && !(over && gone));
   return (
     <Sheet
       open
@@ -330,8 +404,10 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
       title={s.name}
       actions={
         <>
-          {owed > 0 && <Btn onClick={() => start("pay")}>Mark as paid</Btn>}
-          {!over && !gone && (
+          {owed > 0 && pays && (
+            <Btn onClick={() => start("pay")}>Mark as paid</Btn>
+          )}
+          {!over && !gone && runs && (
             <>
               <Btn kind="soft" onClick={() => start("terms")}>
                 Change what they earn
@@ -339,14 +415,18 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
               {!invited && (
                 <Btn
                   kind="soft"
-                  onClick={() => {
-                    put({ state: s.state === "paused" ? "selling" : "paused" });
-                    toast(
+                  busy={busy}
+                  onClick={() =>
+                    run(
+                      () =>
+                        setSeller(e, s.id, {
+                          state: s.state === "paused" ? "selling" : "paused",
+                        }),
                       s.state === "paused"
                         ? `${first} is selling again`
                         : `${first} is paused`,
-                    );
-                  }}
+                    )
+                  }
                 >
                   {s.state === "paused" ? "Start again" : "Pause"}
                 </Btn>
@@ -361,25 +441,31 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
     >
       <div className="ev-gap">
         {invited ? (
-          <>
-            <p className="k-soft leading-relaxed">
-              Send {first} this invite. When they say yes they get their own
-              link, and you see them selling here.
-            </p>
-            <CopyLink
-              shown={`${location.host}${invitePath(e, s.id)}`}
-              link={`${location.origin}${invitePath(e, s.id)}`}
-              label="Copy invite"
-            />
-            <Btn
-              kind="ghost"
-              small
-              className="justify-self-start"
-              to={invitePath(e, s.id)}
-            >
-              See what {first} sees
-            </Btn>
-          </>
+          invite && (
+            <>
+              <p className="k-soft leading-relaxed">
+                Send {first} this invite. When they say yes they get their own
+                link, and you see them selling here.
+                {LIVE && " Copy it now, because we only show it once."}
+              </p>
+              <CopyLink
+                shown={invite.replace(/^https?:\/\//, "")}
+                link={invite}
+                label="Copy invite"
+              />
+              {/* A real one would let the organiser answer for them. */}
+              {!LIVE && (
+                <Btn
+                  kind="ghost"
+                  small
+                  className="justify-self-start"
+                  to={invite.slice(location.origin.length)}
+                >
+                  See what {first} sees
+                </Btn>
+              )}
+            </>
+          )
         ) : (
           <>
             {s.state === "selling" && !over && (
@@ -393,6 +479,9 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
               </p>
             )}
           </>
+        )}
+        {again && (
+          <NewAddress s={s} invite={invite} busy={busy} onMake={remake} />
         )}
         <Lines
           rows={[
@@ -441,25 +530,23 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
                       <b>{money(x.amount, e.currency)}</b>
                       <small>{day(x.on, true)}</small>
                     </span>
-                    <button
-                      type="button"
-                      className="k-x"
-                      aria-label={`Remove the payment on ${shortDay(x.on)}`}
-                      onClick={() => {
-                        put({ paid: s.paid.filter((y) => y.id !== x.id) });
-                        toast("Payment removed", {
-                          label: "Undo",
-                          run: () => put({ paid: s.paid }),
-                        });
-                      }}
-                    >
-                      <X aria-hidden />
-                    </button>
+                    {pays && (
+                      <button
+                        type="button"
+                        className="k-x"
+                        aria-label={`Remove the payment on ${shortDay(x.on)}`}
+                        disabled={busy}
+                        onClick={() => unnote(x)}
+                      >
+                        <X aria-hidden />
+                      </button>
+                    )}
                   </li>
                 ))}
             </ul>
           </div>
         )}
+        {!asking && <FormAlert message={error} />}
       </div>
       <Confirm
         open={asking}
@@ -467,15 +554,19 @@ function OneSeller({ s, onClose }: { s: Seller; onClose: () => void }) {
         title={invited ? `Cancel ${first}’s invite?` : `Remove ${s.name}?`}
         action={invited ? "Cancel invite" : "Remove"}
         danger
-        onConfirm={() => {
-          put({ state: "removed" });
-          toast(invited ? "Invite cancelled" : `${s.name} removed`);
-          onClose();
+        busy={busy}
+        onConfirm={async () => {
+          const ok = await run(
+            () => setSeller(e, s.id, { state: "removed" }),
+            invited ? "Invite cancelled" : `${s.name} removed`,
+          );
+          if (ok) onClose();
         }}
       >
         {invited
           ? "The link you sent stops working."
           : `New sales stop counting for them. Their link still opens your event page.${owed ? ` You still owe them ${money(owed, e.currency)}.` : ""}`}
+        <FormAlert message={error} />
       </Confirm>
     </Sheet>
   );

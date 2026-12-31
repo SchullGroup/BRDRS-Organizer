@@ -1,34 +1,100 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { HandCoins, Link2, Undo2 } from "lucide-react";
-import { Confirm, Lines, Outcome, Stats } from "@/kit/kit";
-import { toast } from "@/kit/toast";
-import {
-  copy,
-  day,
-  many,
-  money,
-  num,
-  useShow,
-  useTitle,
-  when,
-  whereabouts,
-} from "../lib";
+import { LIVE } from "@/config/env";
+import { Btn, Loading, Outcome, Toasts } from "@/kit/kit";
+import { api, ApiError, errorMessage } from "@/services/api/client";
+import { useShow, useTitle } from "../lib";
+import { useSaving } from "../live/saving";
 import { borrow, lend } from "../parts/lend";
 import { useEv } from "../parts/useEv";
 import { isOver } from "../stats";
 import { edit } from "../store";
-import { linkTo, marketing, owedTo, paidTo, shownLink, sources } from "./sums";
-import type { Pay, Seller } from "./types";
-import "../door/door.css";
-import "./marketing.css";
+import { SellView, type Offer } from "./SellView";
+import { marketing, owedTo, sources } from "./sums";
+import type { Seller } from "./types";
+import "../events.css";
 
-/** What someone sees when they open their invite, and every time after: their link and how it's doing. */
-export function SellPage() {
+const NoInvite = ({ host }: { host: string }) => (
+  <main>
+    <Outcome mood="lost" title="This invite doesn’t work">
+      Ask {host} to send it again. It only takes them a moment.
+    </Outcome>
+  </main>
+);
+
+/** The address carries a token that says who it's for. It opens nothing else of the event's. */
+function RealSell() {
+  const token = useSearchParams()[0].get("for") ?? "";
+  const [offer, setOffer] = useState<Offer | null>(null);
+  const [wrong, setWrong] = useState("");
+  const [tries, setTries] = useState(0);
+  const { busy, error, run } = useSaving();
+  useTitle(offer ? `Sell tickets for ${offer.event.name}` : "Sell tickets");
+  useEffect(() => {
+    let current = true;
+    api.post<Offer>("/live-events/sell/look", { token }, { auth: false }).then(
+      (found) => current && setOffer(found),
+      (e: unknown) =>
+        current &&
+        setWrong(
+          e instanceof ApiError && [400, 404].includes(e.status)
+            ? "gone"
+            : errorMessage(e, "Check your connection, then try again."),
+        ),
+    );
+    return () => {
+      current = false;
+    };
+  }, [token, tries]);
+
+  if (wrong === "gone") return <NoInvite host="whoever sent it" />;
+  if (wrong)
+    return (
+      <main>
+        <Outcome
+          mood="oops"
+          title="We couldn’t open your page"
+          actions={
+            <Btn
+              onClick={() => {
+                setWrong("");
+                setTries(tries + 1);
+              }}
+            >
+              Try again
+            </Btn>
+          }
+        >
+          {wrong}
+        </Outcome>
+      </main>
+    );
+  if (!offer) return <Loading>Opening your page</Loading>;
+  return (
+    <SellView
+      offer={offer}
+      busy={busy}
+      error={error}
+      onAnswer={(yes) =>
+        run(async () => {
+          setOffer(
+            await api.post<Offer>(
+              "/live-events/sell/answer",
+              { token, yes },
+              { auth: false },
+            ),
+          );
+          scrollTo(0, 0);
+        })
+      }
+    />
+  );
+}
+
+function SampleSell() {
   const e = useEv();
   useTitle(`Sell tickets for ${e.name}`);
   const show = useShow();
-  // TODO(backend): the link carries a token that says who this is for.
   const asked = useSearchParams()[0].get("for");
   const all = marketing(e).sellers;
   const s =
@@ -40,23 +106,22 @@ export function SellPage() {
             ? x.state === show
             : x.state === "invited",
         ));
-  const [said, setSaid] = useState<"no" | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [saidNo, setSaidNo] = useState(false);
   const known = !!s;
   useLayoutEffect(() => {
     if (asked && !known) borrow(e.id);
   }, [asked, known, e.id]);
 
   const state: Seller["state"] | undefined =
-    said === "no" || show === "declined"
+    saidNo || show === "declined"
       ? "declined"
       : show === "removed" || show === "paused"
         ? show
         : show === "expired"
           ? undefined
           : s?.state;
+  if (!s || !state) return <NoInvite host={e.host} />;
   const answer = (yes: boolean) => {
-    if (!s) return;
     edit(e.id, (x) => ({
       marketing: {
         ...marketing(x),
@@ -71,227 +136,33 @@ export function SellPage() {
       },
     }));
     lend(e.id);
-    setAsking(false);
-    if (!yes) setSaid("no");
+    if (!yes) setSaidNo(true);
     scrollTo(0, 0);
   };
-
-  if (!s || !state)
-    return (
-      <main>
-        <Outcome mood="lost" title="This invite doesn’t work">
-          Ask {e.host} to send it again. It only takes them a moment.
-        </Outcome>
-      </main>
-    );
-  if (state === "declined")
-    return (
-      <main>
-        <Outcome mood="hello" title="Thanks for letting them know">
-          We’ve told {e.host}. You can close this page.
-        </Outcome>
-      </main>
-    );
   const came = sources(e).of(s.id);
-  const owed = owedTo(s, came);
-  if (state === "removed" && !came.tickets)
-    return (
-      <main>
-        <Outcome mood="waiting" title="This invite was cancelled">
-          Check with {e.host} if you weren’t expecting this.
-        </Outcome>
-      </main>
-    );
-
-  const c = e.currency;
-  const first = s.name.split(" ")[0];
-  const earns = (pay: Pay) =>
-    pay.per === "ticket"
-      ? `${money(pay.amount, c)} for every ticket`
-      : `${num(pay.amount)}% of the price of every ticket`;
-  const cover = (
-    <img
-      src={e.page.saved.cover}
-      alt=""
-      style={{ objectPosition: e.page.saved.focus }}
+  const { cover, focus } = e.page.saved;
+  return (
+    <SellView
+      offer={{
+        ...s,
+        state,
+        came,
+        owed: owedTo(s, came),
+        currency: e.currency,
+        event: { ...e, cover, focus, over: isOver(e) },
+      }}
+      onAnswer={answer}
     />
   );
-
-  if (state === "invited" && isOver(e))
-    return (
-      <main>
-        <Outcome
-          mood="waiting"
-          title={
-            e.status === "cancelled"
-              ? `${e.name} was cancelled`
-              : `${e.name} has finished`
-          }
-        >
-          There are no more tickets to sell, so this invite has closed.
-        </Outcome>
-      </main>
-    );
-  if (state === "invited")
-    return (
-      <main className="dr-invite">
-        {cover}
-        <div>
-          <h1>Sell tickets for {e.name}?</h1>
-          <p className="lead">
-            Hi {first}.{" "}
-            {s.pay.per === "none"
-              ? `${e.host} would like you to share a link of your own, so they can see who you bring.`
-              : `${e.host} will pay you ${earns(s.pay)} sold through your link.`}
-          </p>
-          <dl>
-            <div>
-              <dt>When</dt>
-              <dd>{when(e)}</dd>
-            </div>
-            <div>
-              <dt>Where</dt>
-              <dd>{whereabouts(e)}</dd>
-            </div>
-          </dl>
-          <ul>
-            <li>
-              <Link2 aria-hidden />
-              You get your own link to share anywhere, and see how many people
-              buy from it.
-            </li>
-            {s.pay.per !== "none" && (
-              <>
-                <li>
-                  <HandCoins aria-hidden />
-                  {e.host} pays you, not BRDRS. Agree with them how and when.
-                </li>
-                <li>
-                  <Undo2 aria-hidden />
-                  Refunded tickets don’t count.
-                </li>
-              </>
-            )}
-          </ul>
-          <div className="acts">
-            <button
-              type="button"
-              className="dr-big"
-              onClick={() => answer(true)}
-            >
-              Yes, get my link
-            </button>
-            <button
-              type="button"
-              className="dr-big soft"
-              onClick={() => setAsking(true)}
-            >
-              No thanks
-            </button>
-          </div>
-        </div>
-        <Confirm
-          open={asking}
-          onClose={() => setAsking(false)}
-          title="Say no to this invite?"
-          action="Yes, say no"
-          onConfirm={() => answer(false)}
-        >
-          We’ll tell {e.host}. They can invite you again if you change your
-          mind.
-        </Confirm>
-      </main>
-    );
-
-  const on = state === "selling" && !isOver(e);
-  const link = linkTo(e, s.code);
-  const give = { title: e.name, url: link };
-  return (
-    <main className="dr-invite mk-mine">
-      {cover}
-      <div>
-        <h1>
-          {on
-            ? `Your link for ${e.name}`
-            : isOver(e)
-              ? `How you did for ${e.name}`
-              : `You’ve stopped selling for ${e.name}`}
-        </h1>
-        {on ? (
-          <>
-            <p className="mk-big">{shownLink(e, s.code)}</p>
-            <div className="mk-send">
-              <button
-                type="button"
-                className="dr-big"
-                onClick={() =>
-                  void copy(link).then((ok) =>
-                    toast(
-                      ok
-                        ? "Link copied"
-                        : "Couldn’t copy. Press and hold it instead",
-                    ),
-                  )
-                }
-              >
-                Copy my link
-              </button>
-              {navigator.canShare?.(give) && (
-                <button
-                  type="button"
-                  className="dr-big soft"
-                  // Closing the share panel isn't a mistake.
-                  onClick={() =>
-                    void navigator.share(give).catch(() => undefined)
-                  }
-                >
-                  Share
-                </button>
-              )}
-            </div>
-          </>
-        ) : (
-          !isOver(e) && (
-            <p className="lead">
-              {e.host} {state === "paused" ? "paused" : "stopped"} your link.
-              People can still open it, but new sales don’t count for you. Check
-              with them if you weren’t expecting this.
-            </p>
-          )
-        )}
-        <Stats
-          label="How your link is doing"
-          items={[
-            { label: "Tickets sold", value: num(came.tickets) },
-            { label: "Visits", value: num(s.visits) },
-            ...(s.pay.per !== "none" || came.earned
-              ? [
-                  { label: "Owed to you", value: money(owed, c) },
-                  { label: "Paid to you", value: money(paidTo(s), c) },
-                ]
-              : []),
-          ]}
-        />
-        {s.paid.length > 0 && (
-          <Lines
-            rows={[...s.paid]
-              .sort((a, b) => b.on.localeCompare(a.on))
-              .map((p) => ({
-                label: `Paid ${day(p.on)}`,
-                value: money(p.amount, c),
-              }))}
-          />
-        )}
-        <p className="lead small">
-          {s.pay.per !== "none" &&
-            on &&
-            `You earn ${earns(s.pay)}. Refunded tickets don’t count. ${e.host} pays you, not BRDRS. `}
-          {on && "Open this same page any time to see how you’re doing."}
-          {!on &&
-            owed > 0 &&
-            `${e.host} still owes you for ${many(came.tickets, "ticket")}.`}
-        </p>
-      </div>
-    </main>
-  );
 }
+
+/** Where a seller's own address lands. Connected, it stands alone, so it brings what the gate would have. */
+export const SellPage = () =>
+  LIVE ? (
+    <div className="ev-bare">
+      <RealSell />
+      <Toasts />
+    </div>
+  ) : (
+    <SampleSell />
+  );

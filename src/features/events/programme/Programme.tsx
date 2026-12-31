@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type MouseEvent } from "react";
 import { Plus, X } from "lucide-react";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Btn, Empty, Field, Notice, Page, Pills, Sheet } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { eventPath } from "@/config/navigation";
@@ -11,10 +12,12 @@ import {
   useShow,
   useTitle,
 } from "../lib";
+import { may } from "../live/may";
+import { useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
-import { edit } from "../store";
 import type { Session } from "../types";
+import { renameRoom, setRooms } from "./actions";
 import { SessionSheet } from "./SessionSheet";
 import { clashes, endOf, hhmm, mins, startOf } from "./times";
 
@@ -24,13 +27,7 @@ const PX = 1.7;
 function Rooms({ onClose }: { onClose: () => void }) {
   const e = useEv();
   const [name, setName] = useState("");
-  const rename = (from: string, to: string) =>
-    edit(e.id, (x) => ({
-      rooms: x.rooms.map((r) => (r === from ? to : r)),
-      sessions: x.sessions.map((s) =>
-        s.room === from ? { ...s, room: to } : s,
-      ),
-    }));
+  const { busy, error, run } = useSaving();
   return (
     <Sheet
       open
@@ -40,13 +37,14 @@ function Rooms({ onClose }: { onClose: () => void }) {
     >
       <div className="k-form gap-4!">
         {e.rooms.map((r, i) => (
-          <div key={i} className="ev-addline one">
+          <div key={r} className="ev-addline one">
             <Field
               label={`Room ${i + 1}`}
               defaultValue={r}
+              maxLength={40}
               onBlur={(x) => {
                 const to = x.target.value.trim();
-                if (to && to !== r) rename(r, to);
+                if (to && to !== r) void run(() => renameRoom(e, r, to));
                 else x.target.value = r;
               }}
             />
@@ -54,14 +52,19 @@ function Rooms({ onClose }: { onClose: () => void }) {
               type="button"
               className="k-x"
               aria-label={`Remove ${r}`}
-              disabled={e.rooms.length === 1}
+              disabled={busy || e.rooms.length === 1}
               onClick={() => {
                 const busy = e.sessions.filter((s) => s.room === r).length;
                 if (busy)
                   return toast(
                     `Move ${many(busy, "session")} out of ${r} first`,
                   );
-                edit(e.id, { rooms: e.rooms.filter((x) => x !== r) });
+                void run(() =>
+                  setRooms(
+                    e,
+                    e.rooms.filter((x) => x !== r),
+                  ),
+                );
               }}
             >
               <X aria-hidden />
@@ -70,26 +73,27 @@ function Rooms({ onClose }: { onClose: () => void }) {
         ))}
         <form
           className="ev-addline one"
-          onSubmit={(x) => {
+          onSubmit={async (x) => {
             x.preventDefault();
             const to = name.trim();
-            if (!to) return;
+            if (!to || busy) return;
             if (e.rooms.some((r) => r.toLowerCase() === to.toLowerCase()))
               return toast(`You already have ${to}`);
-            edit(e.id, { rooms: [...e.rooms, to] });
-            setName("");
+            if (await run(() => setRooms(e, [...e.rooms, to]))) setName("");
           }}
         >
           <Field
             label="Add a room"
             value={name}
             onChange={(x) => setName(x.target.value)}
+            maxLength={40}
             autoComplete="off"
           />
           <button type="submit" className="k-x" aria-label="Add room">
             <Plus aria-hidden />
           </button>
         </form>
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );
@@ -99,6 +103,7 @@ export function Programme() {
   const e = useEv();
   useTitle(`Programme, ${e.name}`);
   const show = useShow();
+  const edits = may(e, "page");
   const { adding, add, close } = useTab(["programme"] as const);
   const days = eventDays(e);
   const [day, setDay] = useState(days[0] ?? "");
@@ -112,7 +117,7 @@ export function Programme() {
     e.start && day === days[0] ? mins(e.start.slice(11, 16)) : 9 * 60;
   const fresh = (
     start = today.length ? endOf(e, today[today.length - 1]) : doors,
-    room = e.rooms[0],
+    room = e.rooms[0] ?? "",
   ): Session => ({
     id: "new",
     day,
@@ -123,7 +128,7 @@ export function Programme() {
     room,
     people: [],
   });
-  const sheet = (open || adding) && (
+  const sheet = (open || (adding && edits)) && (
     <SessionSheet
       key={open?.id ?? "new"}
       session={open ?? fresh()}
@@ -153,7 +158,7 @@ export function Programme() {
       <Page title="Programme">
         <Empty
           title="Nothing planned yet"
-          actions={<Btn onClick={add}>Add a session</Btn>}
+          actions={edits && <Btn onClick={add}>Add a session</Btn>}
         >
           Add each set, talk or meal with a time and a place. People can star
           what they want and get a reminder.
@@ -182,7 +187,7 @@ export function Programme() {
       .filter(Boolean)
       .join(", ");
   const place = (room: string) => (x: MouseEvent<HTMLElement>) => {
-    if (x.target !== x.currentTarget) return;
+    if (!edits || x.target !== x.currentTarget) return;
     const at =
       from + (x.clientY - x.currentTarget.getBoundingClientRect().top) / PX;
     setOpen(fresh(Math.round(at / 15) * 15, room));
@@ -213,12 +218,14 @@ export function Programme() {
     <Page
       title="Programme"
       actions={
-        <>
-          <Btn kind="soft" onClick={() => setRooming(true)}>
-            Rooms
-          </Btn>
-          <Btn onClick={add}>New session</Btn>
-        </>
+        edits && (
+          <>
+            <Btn kind="soft" onClick={() => setRooming(true)}>
+              Rooms
+            </Btn>
+            <Btn onClick={add}>New session</Btn>
+          </>
+        )
       }
     >
       {days.length > 1 && (
@@ -240,7 +247,8 @@ export function Programme() {
       )}
       {!today.length && (
         <p className="k-soft">
-          Nothing on {dayName(day)} yet. Tap a time to add something.
+          Nothing on {dayName(day)} yet.
+          {edits && " Tap a time to add something."}
         </p>
       )}
       <div
@@ -255,7 +263,7 @@ export function Programme() {
         <div className="heads">
           <i />
           {cols.map((r) => (
-            <b key={r}>{r}</b>
+            <b key={r}>{r || "No room yet"}</b>
           ))}
         </div>
         <div className="body">

@@ -11,6 +11,7 @@ import type { RouteHandle } from "@/routes/route-handle";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/stores/auth-context";
 import type { TripBasics } from "@/types/trip";
+import { useEvents } from "@/features/events/store";
 import { ThemeButton } from "@/kit/ThemeButton";
 import { NotificationsMenu } from "./NotificationsMenu";
 
@@ -22,6 +23,8 @@ interface TopbarProps {
 }
 
 export const Topbar = ({ handle, trip, section, onOpenMenu }: TopbarProps) => {
+  // The trail names the event, which can arrive after the page does.
+  useEvents();
   const crumbs = handle?.crumbs(trip, section) ?? [];
   const name = useAuth().user?.name ?? "";
   return (

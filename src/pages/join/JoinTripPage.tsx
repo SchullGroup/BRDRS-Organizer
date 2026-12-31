@@ -5,7 +5,13 @@ import { Field, inputClass } from "@/components/form/Field";
 import { Button } from "@/components/ui/Button";
 import { FormAlert } from "@/components/ui/FormAlert";
 import { useAction } from "@/hooks/useAction";
-import { firstName, formatDateRange, formatMoney } from "@/components/format";
+import {
+  firstName,
+  formatDateRange,
+  formatMoney,
+  formatShortDate,
+} from "@/components/format";
+import { LIVE } from "@/config/env";
 import { textLinkClass } from "@/components/ui/link-styles";
 import { Lines, Loading, Outcome } from "@/kit/kit";
 import { Mascot } from "@/kit/Mascot";
@@ -22,6 +28,7 @@ import { TripPhoto } from "../trips/TripPhoto";
 type PreviewState =
   | { status: "loading" }
   | { status: "missing" }
+  | { status: "ended"; message: string }
   | { status: "failed"; message: string }
   | { status: "ready"; invite: InvitePreview };
 
@@ -43,13 +50,15 @@ export const JoinTripPage = () => {
         setPreview(
           error instanceof ApiError && [400, 404].includes(error.status)
             ? { status: "missing" }
-            : {
-                status: "failed",
-                message: errorMessage(
-                  error,
-                  "We couldn’t open this invite. Try again.",
-                ),
-              },
+            : error instanceof ApiError && error.status === 410
+              ? { status: "ended", message: error.message }
+              : {
+                  status: "failed",
+                  message: errorMessage(
+                    error,
+                    "We couldn’t open this invite. Try again.",
+                  ),
+                },
         );
       },
     );
@@ -76,6 +85,15 @@ export const JoinTripPage = () => {
         <Outcome mood="lost" title="This invite doesn’t work">
           The link may have a typo in it, or the trip may have been cancelled.
           Ask whoever sent it for a new one.
+        </Outcome>
+      </Shell>
+    );
+  }
+  if (preview.status === "ended") {
+    return (
+      <Shell>
+        <Outcome mood="lost" title="This invite has ended">
+          {preview.message}
         </Outcome>
       </Shell>
     );
@@ -206,11 +224,17 @@ const AskToJoin = ({
   const navigate = useNavigate();
   const { pending, error, run } = useAction();
   const [message, setMessage] = useState("");
+  const [answers, setAnswers] = useState(invite.questions.map(() => ""));
+  const asks = invite.requiresApproval && !invite.joined;
 
   const join = async () => {
     const answer: { result?: JoinResult } = {};
     const done = await run(async () => {
-      answer.result = await invitesService.join(code, message.trim());
+      answer.result = await invitesService.join(
+        code,
+        message.trim(),
+        answers.map((a) => a.trim()),
+      );
     }, "We couldn’t add you to the trip. Try again.");
     const outcome = answer.result;
     if (!done || !outcome) return;
@@ -223,7 +247,17 @@ const AskToJoin = ({
 
   return (
     <>
-      <h2 className={headingClass}>You’re invited</h2>
+      <h2 className={headingClass}>
+        {invite.helps
+          ? `Will you help ${organizer} run this trip?`
+          : "You’re invited"}
+      </h2>
+      {invite.helps && (
+        <p className="mt-4 text-[17px] text-pretty text-(--soft)">
+          Say yes and it opens here, with the parts {organizer} has given you.
+          You also have a place on the trip.
+        </p>
+      )}
       {invite.note && (
         <p className="mt-4 text-[17px] text-pretty whitespace-pre-line text-(--soft)">
           {invite.note}
@@ -248,13 +282,25 @@ const AskToJoin = ({
                   },
                 ]
               : []),
+            ...(invite.deposit
+              ? [
+                  {
+                    label: "To hold a place",
+                    value: `${formatMoney(invite.deposit.amount, invite.currency)}${invite.deposit.due ? ` by ${formatShortDate(invite.deposit.due)}` : ""}`,
+                  },
+                ]
+              : []),
           ]}
         />
       </div>
 
       <div className="mt-8 grid gap-6">
         <FormAlert message={error} />
-        {user ? (
+        {invite.full && !invite.joined ? (
+          <p className="font-semibold">
+            This trip is full. Ask {organizer} if there’s room for one more.
+          </p>
+        ) : user ? (
           <form
             noValidate
             onSubmit={(e) => {
@@ -263,7 +309,25 @@ const AskToJoin = ({
             }}
             className="grid grid-cols-1 gap-6"
           >
-            {invite.requiresApproval && (
+            {asks &&
+              invite.questions.map((question, i) => (
+                <Field key={question} label={question}>
+                  {(control) => (
+                    <input
+                      {...control}
+                      maxLength={300}
+                      value={answers[i]}
+                      onChange={(e) =>
+                        setAnswers(
+                          answers.map((a, n) => (n === i ? e.target.value : a)),
+                        )
+                      }
+                      className={inputClass}
+                    />
+                  )}
+                </Field>
+              ))}
+            {asks && (
               <Field
                 label={`A message for ${organizer} (optional)`}
                 hint={`${organizer} says yes or no to everyone who asks.`}
@@ -282,7 +346,11 @@ const AskToJoin = ({
               </Field>
             )}
             <Button type="submit" size="lg" isLoading={pending}>
-              {invite.requiresApproval ? "Ask to join" : "Join the trip"}
+              {asks
+                ? "Ask to join"
+                : invite.helps
+                  ? "Yes, I’ll help"
+                  : "Join the trip"}
             </Button>
           </form>
         ) : (
@@ -305,7 +373,11 @@ const AskToJoin = ({
               </Link>
             </>
           ) : (
-            "New to BRDRS? Sign up in the app first, then open this link again."
+            <>
+              {LIVE
+                ? "New to BRDRS? You can make an account on the next page."
+                : "New to BRDRS? Sign up in the app first, then open this link again."}
+            </>
           )}
         </p>
       </div>

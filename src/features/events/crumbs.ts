@@ -1,6 +1,9 @@
 import { EVENT_NAV, eventPath } from "@/config/navigation";
 import type { Crumb, RouteHandle } from "@/routes/route-handle";
+import { mayOpen } from "./live/may";
 import { findEvent } from "./store";
+
+const list = { placeholder: "Search events…", path: () => "/events" };
 
 const LABELS: Record<string, string> = {
   ...Object.fromEntries(
@@ -30,20 +33,30 @@ const crumbs = (): Crumb[] => {
 export const handles = {
   list: {
     crumbs: () => [{ label: "Events" }],
-    search: { placeholder: "Search events…", path: () => "/events" },
+    search: list,
   },
   create: {
     crumbs: () => [{ label: "Events", to: "/events" }, { label: "New event" }],
-    search: { placeholder: "Search events…", path: () => "/events" },
+    search: list,
+  },
+  join: {
+    crumbs: () => [
+      { label: "Events", to: "/events" },
+      { label: "Team invite" },
+    ],
+    search: list,
   },
   event: {
     crumbs,
-    search: {
-      placeholder: "Search attendees…",
-      path: () => {
-        const { event } = here();
-        return event ? eventPath(event.id, "attendees") : "/events";
-      },
+    /** Not everybody on the team may see who's coming. */
+    get search() {
+      const { event } = here();
+      return event && !mayOpen(event, "attendees")
+        ? list
+        : {
+            placeholder: "Search attendees…",
+            path: () => (event ? eventPath(event.id, "attendees") : "/events"),
+          };
     },
   },
 } satisfies Record<string, RouteHandle>;

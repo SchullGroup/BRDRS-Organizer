@@ -112,6 +112,11 @@
   background: var(--v-text);
   color: var(--v-paper);
 }
+.ev-live .btn.line {
+  margin: 8px 0 0 12px;
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, currentColor 45%, transparent);
+}
 .ev-live .top {
   position: absolute;
   inset: 0 0 auto;
@@ -527,6 +532,40 @@
 }
 .ev-live .venue .btn {
   margin-top: 10px;
+}
+.ev-live section:has(> .venue[data-photo]) {
+  padding-block: 0;
+}
+.ev-live .venue[data-photo] {
+  position: relative;
+  isolation: isolate;
+  align-content: end;
+  max-width: none;
+  min-height: 620px;
+  padding-block: 44px;
+  overflow: hidden;
+  color: #fff;
+}
+.ev-live .venue[data-photo]::before,
+.ev-live .venue[data-photo] img {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: linear-gradient(transparent 28%, rgb(0 0 0 / 0.82));
+}
+.ev-live .venue[data-photo] img {
+  z-index: -2;
+}
+.ev-live .venue[data-photo] p {
+  color: inherit;
+}
+.ev-live .venue[data-photo] .btn {
+  background: #fff;
+  color: #000;
 }
 .ev-live .mas {
   display: grid;

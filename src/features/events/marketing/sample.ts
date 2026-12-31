@@ -1,5 +1,5 @@
 /* Marks some of the sample orders as coming through a link or a seller, so every figure on the Marketing page is a count
-   of real rows. TODO(backend): replaced by what the event page records. */
+   of real rows. */
 import { toCents } from "../lib";
 import { dice } from "../make";
 import type { Ev } from "../types";

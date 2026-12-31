@@ -27,7 +27,6 @@ import {
 } from "@/lib/schemas/money";
 import {
   canChangeMoney,
-  memberOverdue,
   memberOwes,
   memberShare,
   tripStats,
@@ -36,7 +35,9 @@ import type { AuthUser } from "@/services/session";
 import { useAuth } from "@/stores/auth-context";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
+import { LIVE } from "@/config/env";
 import { CashNotice } from "./CashNotice";
+import { isLate } from "./late";
 import { PayInDialog } from "./PayInDialog";
 import { SpendDialog } from "./SpendDialog";
 import { useTripOutlet } from "./trip-outlet";
@@ -387,7 +388,7 @@ const YourShareCard = ({ trip }: { trip: Trip }) => {
 
   const money = (amount: number) => formatMoney(amount, trip.currency);
   const owes = memberOwes(trip, you);
-  const overdue = memberOverdue(trip, you);
+  const overdue = isLate(trip, you);
   const blocked = payInBlocked(trip, you, user);
   const paidUp = !owes && !blocked;
 
@@ -431,6 +432,10 @@ function spendBlocked(trip: Trip) {
     return `This trip is ${trip.status}`;
   }
   if (trip.walletBalance <= 0) return "There’s nothing in the wallet yet";
+  const can = trip.members.find((m) => m.isYou)?.can;
+  if (LIVE && can && !can.includes("bookings")) {
+    return "The main organiser hasn’t switched on spending for you";
+  }
   return null;
 }
 
@@ -478,7 +483,8 @@ const SpendingRules = ({
       {limitField && <div className="mt-6">{limitField}</div>}
       {blocked && (
         <p className="o-hint mt-4">
-          {blocked}, so nothing can be spent from it.
+          {blocked}, so {LIVE ? "you can’t spend" : "nothing can be spent"} from
+          it.
         </p>
       )}
     </SectionCard>

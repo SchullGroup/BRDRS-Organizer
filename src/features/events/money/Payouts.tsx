@@ -14,15 +14,18 @@ import {
   type Tone,
 } from "@/kit/kit";
 import { KitLink } from "@/kit/link";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
 import { downloadCsv } from "@/lib/csv";
 import { eventPath } from "@/config/navigation";
 import { showMistake } from "@/lib/showMistake";
 import { day, money, shortDay, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
 import { Head } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import { holding, totals } from "../stats";
-import type { Payout } from "../types";
+import type { PayTo as Account, Payout } from "../types";
+import { PayTo } from "./PayTo";
 
 const STATE: Record<Payout["state"], { tone: Tone; name: string }> = {
   held: { tone: "plain", name: "Held" },
@@ -31,6 +34,14 @@ const STATE: Record<Payout["state"], { tone: Tone; name: string }> = {
   failed: { tone: "bad", name: "Came back" },
 };
 
+const accountState = (a: Account) =>
+  a.usableFrom
+    ? `New details. We can pay into it from ${shortDay(a.usableFrom)}`
+    : a.checked
+      ? "Checked and ready"
+      : "Saved. We check it before the first payout";
+
+/** The demo's form. A real account is chosen in PayTo. */
 function AccountSheet({
   onSave,
   onClose,
@@ -112,8 +123,7 @@ export function Payouts() {
   const e = useEv();
   useTitle(`Payouts, ${e.name}`);
   const show = useShow();
-  // TODO(backend): the account and its checks belong to the organiser, not the event.
-  const [account, setAccount] = useState<{
+  const [sample, setSample] = useState<{
     last4: string;
     checking: boolean;
   } | null>(
@@ -136,22 +146,45 @@ export function Payouts() {
           },
         ]
       : e.payouts;
-  const failed = payouts.find((p) => p.state === "failed");
+  // A real one that came back stays in the list after the money has gone out again, so only the newest counts.
+  const failed = LIVE
+    ? payouts[0]?.state === "failed" && payouts[0]
+    : payouts.find((p) => p.state === "failed");
   const sent = payouts
     .filter((p) => p.state === "sent")
     .reduce((n, p) => n + p.amount, 0);
-  const done = e.status === "finished" && !failed;
+  const plan = e.payoutPlan;
+  const done = !LIVE && e.status === "finished" && !failed;
+  const mine = may(e, "team");
+  const real = plan?.account;
+  const account = LIVE
+    ? real && {
+        name: `${real.name}, ending ${real.last4}`,
+        note: `${real.holder}. ${failed ? "Your bank didn’t accept it" : accountState(real)}`,
+      }
+    : sample && {
+        name: `Account ending ${sample.last4}`,
+        note: sample.checking
+          ? "Being checked"
+          : failed
+            ? "Your bank didn’t accept it"
+            : "Checked and ready",
+      };
 
-  const sheet = editing && (
-    <AccountSheet
-      onClose={() => setEditing(false)}
-      onSave={(last4) => {
-        setAccount({ last4, checking: true });
-        setEditing(false);
-        toast("Account saved. We’re checking it now");
-      }}
-    />
-  );
+  const sheet =
+    editing &&
+    (LIVE ? (
+      <PayTo onClose={() => setEditing(false)} />
+    ) : (
+      <AccountSheet
+        onClose={() => setEditing(false)}
+        onSave={(last4) => {
+          setSample({ last4, checking: true });
+          setEditing(false);
+          toast("Account saved. We’re checking it now");
+        }}
+      />
+    ));
   if (e.status === "cancelled")
     return (
       <Page title="Payouts">
@@ -167,18 +200,27 @@ export function Payouts() {
         </Notice>
       </Page>
     );
-  if (show === "empty" || (!e.orders.length && !payouts.length))
+  const nothing = LIVE ? !t.gross && !merch : !e.orders.length;
+  if (show === "empty" || (nothing && !payouts.length))
     return (
       <Page title="Payouts">
         <Empty
           title="Nothing to pay out yet"
           actions={
-            account ? undefined : (
+            mine &&
+            (!account ? (
               <Btn onClick={() => setEditing(true)}>Add your bank account</Btn>
-            )
+            ) : (
+              LIVE && (
+                <Btn kind="soft" onClick={() => setEditing(true)}>
+                  Change where we pay you
+                </Btn>
+              )
+            ))
           }
         >
           Ticket money collects here as you sell.
+          {LIVE && account && ` We’ll pay it to ${account.name}.`}
         </Empty>
         {sheet}
       </Page>
@@ -191,13 +233,16 @@ export function Payouts() {
           alert
           title={`Your bank sent back ${money(failed.amount, e.currency)}`}
           actions={
-            <Btn small kind="white" onClick={() => setEditing(true)}>
-              Check your account details
-            </Btn>
+            mine && (
+              <Btn small kind="white" onClick={() => setEditing(true)}>
+                Check your account details
+              </Btn>
+            )
           }
         >
-          The money is safe with us. The name or number didn’t match. Fix the
-          details and we’ll send it again.
+          {LIVE
+            ? "The money is safe with us. It goes out again once the account details are right."
+            : "The money is safe with us. The name or number didn’t match. Fix the details and we’ll send it again."}
         </Notice>
       )}
       {!account && (
@@ -205,23 +250,29 @@ export function Payouts() {
           tone="warn"
           title="We don’t know where to pay you"
           actions={
-            <Btn small kind="white" onClick={() => setEditing(true)}>
-              Add your bank account
-            </Btn>
+            mine && (
+              <Btn small kind="white" onClick={() => setEditing(true)}>
+                Add your bank account
+              </Btn>
+            )
           }
         >
-          Add it now and it’s one less thing to do after the event.
+          {mine
+            ? "Add it now and it’s one less thing to do after the event."
+            : `Only the owner of ${e.host} can add an account. Ask them to do it here.`}
         </Notice>
       )}
       <div className="ev-owed">
         <p>
-          <b>{money(done ? sent : total, e.currency)}</b>
+          <b>{money(plan ? plan.toPay : done ? sent : total, e.currency)}</b>
           <span>
-            {done
-              ? "paid to you for this event"
-              : failed
-                ? "waiting for your account details"
-                : "collected so far, after refunds and before fees"}
+            {plan
+              ? `yours from this event, after refunds and BRDRS’s ${plan.fee.percent}%${plan.paid ? `. We’ve paid you ${money(plan.paid, e.currency)} of it so far` : ""}`
+              : done
+                ? "paid to you for this event"
+                : failed
+                  ? "waiting for your account details"
+                  : "collected so far, after refunds and before fees"}
           </span>
         </p>
       </div>
@@ -240,26 +291,40 @@ export function Payouts() {
                   ]
                 : []),
               ...(merch
-                ? [{ label: "Merch", value: money(merch, e.currency) }]
+                ? [
+                    {
+                      label: LIVE ? "Merch, after refunds" : "Merch",
+                      value: money(merch, e.currency),
+                    },
+                  ]
                 : []),
               ...(fees
                 ? [{ label: "Vendor fees", value: money(fees, e.currency) }]
                 : []),
               {
-                label: "Refunds",
+                label: LIVE && merch ? "Ticket refunds" : "Refunds",
                 value: t.refunded
                   ? money(-t.refunded, e.currency)
                   : money(0, e.currency),
               },
               // TODO(copy): BRDRS to confirm the service fee and who pays it, then show it on paid events too.
-              ...(done
-                ? []
-                : [{ label: "BRDRS service fee", value: "To be confirmed" }]),
+              ...(plan
+                ? [
+                    {
+                      label: `BRDRS’s ${plan.fee.percent}%`,
+                      value: money(-plan.fee.amount, e.currency),
+                    },
+                  ]
+                : done
+                  ? []
+                  : [{ label: "BRDRS service fee", value: "To be confirmed" }]),
             ]}
             total={
-              done
-                ? { label: "Paid to you", value: money(sent, e.currency) }
-                : { label: "Before the fee", value: money(total, e.currency) }
+              plan
+                ? { label: "Yours", value: money(plan.toPay, e.currency) }
+                : done
+                  ? { label: "Paid to you", value: money(sent, e.currency) }
+                  : { label: "Before the fee", value: money(total, e.currency) }
             }
           />
         </div>
@@ -271,23 +336,21 @@ export function Payouts() {
                   <Landmark aria-hidden />
                 </span>
                 <div className="leading-snug">
-                  <b className="font-bold">Account ending {account.last4}</b>
-                  <p className="k-soft">
-                    {account.checking
-                      ? "Being checked"
-                      : failed
-                        ? "Your bank didn’t accept it"
-                        : "Checked and ready"}
-                  </p>
+                  <b className="font-bold">{account.name}</b>
+                  <p className="k-soft">{account.note}</p>
                 </div>
               </div>
-              <Btn
-                kind="soft"
-                className="justify-self-start"
-                onClick={() => setEditing(true)}
-              >
-                Change account
-              </Btn>
+              {mine ? (
+                <Btn
+                  kind="soft"
+                  className="justify-self-start"
+                  onClick={() => setEditing(true)}
+                >
+                  Change account
+                </Btn>
+              ) : (
+                <p className="k-soft">Only the owner can change it.</p>
+              )}
             </div>
           ) : (
             <p className="k-soft">No account yet.</p>
@@ -296,6 +359,11 @@ export function Payouts() {
       </div>
       <Head
         title="Payouts"
+        note={
+          LIVE && payouts.length > 0
+            ? `Everything we’ve sent ${e.host}. One payout can cover several events.`
+            : undefined
+        }
         action={
           payouts.length > 0 && (
             <Btn
@@ -305,7 +373,7 @@ export function Payouts() {
                 downloadCsv(`${e.id}-payouts.csv`, [
                   ["Payout", "Date", `Amount (${e.currency})`, "Status"],
                   ...payouts.map((p) => [
-                    p.label,
+                    p.ref ? `${p.ref}, ${p.label}` : p.label,
                     p.on ?? "",
                     p.amount,
                     STATE[p.state].name,
@@ -326,7 +394,15 @@ export function Payouts() {
             rows={payouts}
             keyOf={(p) => p.id}
             columns={[
-              { head: "Payout", cell: (p) => <b>{p.label}</b> },
+              {
+                head: "Payout",
+                cell: (p) => (
+                  <>
+                    <b>{p.ref ?? p.label}</b>
+                    {p.ref && p.label && <small>{p.label}</small>}
+                  </>
+                ),
+              },
               {
                 head: "Date",
                 cell: (p) => (p.on ? day(p.on, true) : "Not set"),
@@ -350,9 +426,10 @@ export function Payouts() {
       ) : (
         // TODO(copy): BRDRS to confirm when organisers are paid.
         <p className="k-soft leading-relaxed">
-          Your first payout shows here with its date once{" "}
-          {e.end ? `the event ends on ${shortDay(e.end)}` : "the event is over"}
-          . Refunds before then come out of the total.{" "}
+          {plan?.dueFrom
+            ? `We can pay this out from ${day(plan.dueFrom)}, and each payout shows here.`
+            : `Your first payout shows here with its date once ${e.end ? `the event ends on ${shortDay(e.end)}` : "the event is over"}.`}{" "}
+          Refunds before then come out of the total.{" "}
           <KitLink
             className="k-link"
             to={eventPath(e.id, "orders?tab=refunded")}

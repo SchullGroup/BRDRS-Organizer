@@ -15,7 +15,7 @@ import type { Trip } from "@/types/trip";
 import { showMistake } from "@/lib/showMistake";
 import {
   cleanCode,
-  INVITE_HOST,
+  inviteHost,
   inviteEndsOn,
   inviteExpired,
   inviteUrl,
@@ -70,7 +70,7 @@ const EditLink = ({ trip, onDone }: { trip: Trip; onDone: () => void }) => {
           <AffixInput
             {...control}
             autoFocus
-            prefix={`${INVITE_HOST}/`}
+            prefix={inviteHost(trip)}
             value={code}
             autoCapitalize="none"
             spellCheck={false}
@@ -135,7 +135,7 @@ export const InviteLink = ({
           <input
             readOnly
             aria-label="Invite link"
-            value={`${INVITE_HOST}/${trip.inviteCode}`}
+            value={inviteHost(trip) + trip.inviteCode}
             onFocus={(e) => e.target.select()}
             className="o-input w-full"
           />
@@ -154,7 +154,13 @@ export const InviteLink = ({
       <span role="status" className="sr-only">
         {copied ? "Invite link copied" : ""}
       </span>
-      {expired && endsOn && (
+      {trip.inviteStopped && (
+        <Notice tone="warn" title="This link has been turned off">
+          Anyone who opens it is told to ask you for a new one. Reset it to get
+          one that works.
+        </Notice>
+      )}
+      {!trip.inviteStopped && expired && endsOn && (
         <Notice tone="warn" title="This link has stopped working">
           It ran out on {formatWeekdayDate(endsOn)}, so anyone who opens it is
           told to ask you for a new one. Give it more time or reset it before

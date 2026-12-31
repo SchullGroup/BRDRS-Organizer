@@ -63,7 +63,14 @@ export function useDesign(first: PageDesign) {
       ),
     [],
   );
+  /** Takes in what was saved, here or by somebody else, without making a step to undo. */
+  const settle = useCallback(
+    (f: (now: PageDesign) => PageDesign) =>
+      setH((old) => ({ ...old, now: f(old.now) })),
+    [],
+  );
   return {
+    settle,
     design: h.now,
     change,
     undo,

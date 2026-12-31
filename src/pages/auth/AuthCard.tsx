@@ -50,3 +50,20 @@ export const PasswordInput = (props: Omit<InputProps, "type">) => {
     />
   );
 };
+
+/** A step that looks like a link but stays on the page. */
+export const LinkButton = ({
+  onClick,
+  children,
+}: {
+  onClick: () => void;
+  children: ReactNode;
+}) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="cursor-pointer rounded font-semibold text-blue-600 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500"
+  >
+    {children}
+  </button>
+);

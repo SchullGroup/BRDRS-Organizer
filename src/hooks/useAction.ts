@@ -32,5 +32,7 @@ export function useAction() {
     [],
   );
 
-  return { pending, error, run };
+  const clear = useCallback(() => setError(""), []);
+
+  return { pending, error, run, clear };
 }

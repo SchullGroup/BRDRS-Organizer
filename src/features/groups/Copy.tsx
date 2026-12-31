@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Card, Notice, Page, Timeline, Toggle } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { useTrips } from "@/stores/trips-context";
 import { Failed, TripGate, type TripProps } from "./Gate";
@@ -74,7 +75,21 @@ function CopyPage({ trip, path, show }: TripProps) {
     ],
     ["team", "Co-organisers", "They’ll be asked if they want to help again"],
   ];
-  const dues = [...new Set(trip.people.flatMap((p) => p.dues.map((d) => d.on)))]
+  // Nothing to bring over, or nobody to bring it for.
+  const shown = parts.filter(
+    ([id]) =>
+      !LIVE ||
+      (id === "payments"
+        ? trip.dates?.length
+        : id === "team"
+          ? on.people && trip.people.some((p) => p.role === "co")
+          : true),
+  );
+  const dues = [
+      ...new Set(
+        (trip.dates ?? trip.people.flatMap((p) => p.dues)).map((d) => d.on),
+      ),
+    ]
       .sort()
       .slice(0, 3)
       .map((d) => addDays(start, daysTo(d) - daysTo(trip.start))),
@@ -88,7 +103,7 @@ function CopyPage({ trip, path, show }: TripProps) {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <Card title="What should we bring over?">
           <div className="k-opts">
-            {parts.map(([id, title, note]) => (
+            {shown.map(([id, title, note]) => (
               <Toggle
                 key={id}
                 title={title}
@@ -110,7 +125,7 @@ function CopyPage({ trip, path, show }: TripProps) {
               onStart={setStart}
               onMake={(b) =>
                 void run(async () => {
-                  const include = parts
+                  const include = shown
                     .map(([id]) => id)
                     .filter((id) => on[id]);
                   const { id } = await groupsService.copy(trip.id, {
@@ -125,7 +140,7 @@ function CopyPage({ trip, path, show }: TripProps) {
             />
             <Failed>{error}</Failed>
           </Card>
-          {on.payments && start && (
+          {on.payments && start && dues.length > 0 && (
             <Card title="When people would pay">
               {tight ? (
                 <Notice

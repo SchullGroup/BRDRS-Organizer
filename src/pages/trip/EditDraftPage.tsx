@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { tripPath } from "@/config/navigation";
-import { tripFormValues } from "@/lib/schemas/trip";
+import { paymentsAfter, tripFormValues } from "@/lib/schemas/trip";
 import { TripForm } from "@/pages/trips/TripForm";
 import { useTrips } from "@/stores/trips-context";
 import type { Trip } from "@/types/trip";
@@ -38,6 +38,7 @@ const EditDraft = ({ trip }: { trip: Trip }) => {
         navigate(tripPath(trip.id, publish ? "invite" : ""));
       }}
       onCancel={() => navigate(tripPath(trip.id))}
+      schedule={trip.wallet ? (terms) => paymentsAfter(trip, terms) : undefined}
       initialStep={initialStep}
     />
   );

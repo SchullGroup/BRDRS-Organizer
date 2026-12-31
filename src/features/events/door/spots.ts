@@ -1,4 +1,6 @@
-import { clock } from "../lib";
+import { LIVE } from "@/config/env";
+import { clock, TODAY } from "../lib";
+import { doorDay } from "../stats";
 import type { DoorHand, Ev, Guest } from "../types";
 
 /** Somewhere badges get scanned: a gate, a session's door or a vendor's stand. */
@@ -37,6 +39,8 @@ export const stands = (e: Ev): Spot[] =>
 
 export const findSpot = (e: Ev, id: string | null) =>
   [...gates(e), ...sessions(e), ...stands(e)].find((s) => s.id === id);
+/** Scans count today. Any other day is practice. Only the backend knows when a night that runs past midnight is over. */
+export const isOn = (e: Ev) => (LIVE ? !!e.today : doorDay(e) === TODAY);
 /** A PIN can be for all of the gates. */
 export const EVERY_GATE = "gate:*";
 /** What to call the place a member of door staff is on. */
@@ -61,5 +65,3 @@ export const stamp = (
   const at = e.went[spot.id]?.[g.code];
   return at ? { at, gate: spot.name } : undefined;
 };
-export const visits = (e: Ev, spot: Spot) =>
-  Object.keys(e.went[spot.id] ?? {}).length;

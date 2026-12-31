@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Check } from "lucide-react";
+import { LIVE } from "@/config/env";
 import { PageHeader } from "@/components/PageHeader";
 import { PageLoading, PageMessage } from "@/components/PageMessage";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
@@ -23,7 +24,8 @@ import {
 } from "@/components/format";
 import { openPaybacks } from "@/lib/ledger";
 import { canClose, canSettle, isClosed, openDebts } from "@/lib/settlement";
-import { isLockable } from "@/lib/trip-stats";
+import { isLockable, seesMoney } from "@/lib/trip-stats";
+import { MoneyOff } from "@/features/groups/Gate";
 import { Empty, Lines, Notice, Timeline } from "@/kit/kit";
 import { toast } from "@/kit/toast";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,19 @@ import { StatementDialog } from "./StatementDialog";
 
 export const SettlementPage = () => {
   const trip = useTripOutlet();
+  if (!seesMoney(trip))
+    return (
+      <div className="k-page">
+        <PageHeader
+          title="Settle up"
+          description="Close the trip and give back anything that’s left."
+        />
+        <MoneyOff
+          boss={trip.members.find((m) => m.role === "organizer")?.name}
+          to={tripPath(trip.id, "messages")}
+        />
+      </div>
+    );
   return canSettle(trip) ? (
     <SettlementLoader key={trip.id} trip={trip} />
   ) : (
@@ -252,7 +267,12 @@ function receiptsCheck({ settlement }: SettlementProps): Item {
         id: "receipts",
         done: false,
         title: `${plural(missing, "wallet payment")} without a receipt`,
-        detail: `The other ${attached} have one`,
+        detail:
+          LIVE && attached < 2
+            ? attached
+              ? "The other one has a receipt"
+              : "You can still close the trip without them"
+            : `The other ${attached} have one`,
       }
     : {
         id: "receipts",
@@ -398,7 +418,7 @@ function owesRows({ trip, settlement }: SettlementProps): Row[] {
   const rows = openDebts(settlement).map((debt, i): Row => ({
     key: `debt-${debt.fromId}-${debt.toId ?? "wallet"}-${i}`,
     from: shortName(debt.from),
-    to: shortName(debt.to),
+    to: debt.toId ? shortName(debt.to) : "Group wallet",
     amount: money(debt.amount),
     forText: DEBT_REASON[debt.reason],
     status: { label: "Not paid yet", tone: "warning" },

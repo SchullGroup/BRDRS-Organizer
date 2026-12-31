@@ -27,10 +27,7 @@ export const keepOn = (p: SitePlan, x: number, y: number) => ({
   y: Math.max(15 - p.h, Math.min(105, y)),
 });
 
-/**
- * Reads the picture they chose, or throws with what to do about it.
- * TODO(backend): upload it to the event's folder and keep its address; here it lasts until the page reloads.
- */
+/** Reads the picture they chose, or throws with what to do about it. It's uploaded when the plan is saved. */
 export async function readPlan(file: File, fade = 35): Promise<SitePlan> {
   const kind = file.type || file.name.split(".").pop()?.toLowerCase() || "";
   if (/pdf/.test(kind))

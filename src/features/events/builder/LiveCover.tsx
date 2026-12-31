@@ -1,4 +1,6 @@
 import type { CSSProperties } from "react";
+import { LIVE } from "@/config/env";
+import { PAGES } from "../blank";
 import { clock, when, whereabouts } from "../lib";
 import type { Ev, PageDesign } from "../types";
 import { Editable } from "./Editable";
@@ -16,6 +18,10 @@ export function LiveCover({
   small?: boolean;
 }) {
   const name = d.title || "Your event";
+  // The site puts the page people want next beside it.
+  const next =
+    LIVE &&
+    (["programme", "people", "map"] as const).find((p) => !d.off.includes(p));
   const longest = Math.max(...name.split(/\s+/).map((w) => w.length), 4);
   return (
     <div
@@ -47,7 +53,9 @@ export function LiveCover({
             label="Event name on the page"
             hint="Your event"
             value={d.title}
-            onChange={onEdit && ((title) => onEdit({ title }))}
+            onChange={
+              LIVE ? undefined : onEdit && ((title) => onEdit({ title }))
+            }
           />
           {!small && (
             <>
@@ -56,7 +64,7 @@ export function LiveCover({
                 <span>
                   {e.start && e.status !== "postponed" && (
                     <>
-                      From {clock(e.start.slice(11))}
+                      {LIVE ? "Doors" : "From"} {clock(e.start.slice(11))}
                       <br />
                     </>
                   )}
@@ -69,9 +77,18 @@ export function LiveCover({
                     label="Button"
                     hint="Get tickets"
                     value={d.button}
-                    onChange={onEdit && ((button) => onEdit({ button }))}
+                    onChange={
+                      LIVE
+                        ? undefined
+                        : onEdit && ((button) => onEdit({ button }))
+                    }
                   />
                 </span>
+                {next && (
+                  <span className="btn line">
+                    {d.names[next] ?? PAGES[next].name}
+                  </span>
+                )}
               </div>
             </>
           )}

@@ -8,7 +8,9 @@ import {
 } from "react";
 import { toast } from "@/kit/toast";
 import { goingMembers } from "@/lib/schemas/itinerary";
-import { depositOf, depositSchedule, withDeposit } from "@/lib/schemas/trip";
+import { plural } from "@/components/format";
+import { LIVE } from "@/config/env";
+import { depositOf, depositSchedule, paymentsAfter } from "@/lib/schemas/trip";
 import { isActiveTrip } from "@/lib/trip-stats";
 import { ApiError, errorMessage } from "@/services/api/client";
 import { chatService } from "@/services/chat";
@@ -34,6 +36,9 @@ import { useLogistics } from "./useLogistics";
 /** Private files go in their own folders on the bucket. */
 const CHAT_FOLDER = "groupTripChat";
 const RECEIPT_FOLDER = "groupTripReceipts";
+
+const DRAFT_DEPOSIT =
+  "The draft is saved, but not the day the deposit is due. Choose it again before you publish.";
 
 /** How long a live chat request waits for something new, in seconds. */
 const CHAT_WAIT = 20;
@@ -358,8 +363,9 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
   }, [reloadTrips]);
 
   /**
-   * Turns on the group wallet for a live trip with a deposit, so the payment
-   * dates people were promised are already there.
+   * Turns on the group wallet for a trip with a deposit, so the payment dates
+   * people were promised are already there. A draft keeps its deposit's date
+   * this way: nobody can pay until it's published.
    */
   const startWallet = useCallback(
     async (
@@ -391,7 +397,8 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
   const createTrip = useCallback(
     async (input: TripInput, draft: boolean) => {
       const id = await tripsService.create(input, draft);
-      if (!draft) await startWallet(id, input);
+      if (!draft || LIVE)
+        await startWallet(id, input, draft ? DRAFT_DEPOSIT : undefined);
       setSelectedId(id);
       refreshList();
       return id;
@@ -458,25 +465,44 @@ export function TripsProvider({ userId, children }: TripsProviderProps) {
 
       saveTrip: async (trip, input, publish = false) => {
         const now = depositOf(trip),
-          next = input.deposit
-            ? { amount: input.deposit, due: input.depositDue ?? null }
-            : null;
+          draft = trip.status === "draft";
         const moved =
-          now?.amount !== next?.amount || (now?.due ?? null) !== next?.due;
-        // The wallet first: if it says no, the trip still agrees with it.
-        if (trip.wallet && moved && (now || next)) {
-          await moneyService.saveSchedule(trip.id, withDeposit(trip, next));
+          (now?.amount ?? null) !== input.deposit ||
+          (!!now && now.due !== (input.depositDue ?? null));
+        const payments = trip.wallet && paymentsAfter(trip, input),
+          same = trip.paymentSchedule.every(
+            (p, i) =>
+              p.amount === payments?.[i]?.amount &&
+              p.dueDate === payments[i].dueDate,
+          );
+        const save =
+          payments &&
+          !(same && payments.length === trip.paymentSchedule.length) &&
+          (() => moneyService.saveSchedule(trip.id, payments));
+        // They have to add up to what each person pays, so a new amount goes
+        // first. Otherwise the wallet does: if it says no, the trip still agrees.
+        const newAmount = input.budgetPerPerson !== trip.budgetPerPerson;
+        if (save && !newAmount) await save();
+        const invited = await tripsService.update(trip, input, publish);
+        if (save && newAmount) {
+          await save().catch(() =>
+            toast(
+              "Your changes are saved, but not the payment dates. Check them in the group wallet.",
+            ),
+          );
         }
-        await tripsService.update(trip, input, publish);
-        if (!trip.wallet && (publish || (moved && trip.status !== "draft"))) {
+        if (!trip.wallet && (publish || (draft ? LIVE : moved))) {
           await startWallet(
             trip.id,
             input,
             publish
               ? undefined
-              : "Your changes are saved, but people can’t pay the deposit yet. Set up the group wallet to finish.",
+              : draft
+                ? DRAFT_DEPOSIT
+                : "Your changes are saved, but people can’t pay the deposit yet. Set up the group wallet to finish.",
           );
         }
+        if (invited) toast(`${plural(invited, "invitation")} sent`);
         refreshList();
         await refresh(trip.id);
       },

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import {
   Avatar,
   Btn,
@@ -16,12 +18,14 @@ import {
 import { toast } from "@/kit/toast";
 import { showMistake } from "@/lib/showMistake";
 import { isEmail, many, newId, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { useSaving } from "../live/saving";
 import { Head, PhotoPick } from "../parts/bits";
 import { SortList } from "../parts/SortList";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
-import { edit } from "../store";
 import type { Person } from "../types";
+import { askAgain, deletePerson, orderPeople, savePerson } from "./actions";
 
 const BILL = [
   { id: "1", name: "Biggest" },
@@ -51,38 +55,39 @@ function PersonSheet({
   const [email, setEmail] = useState(person?.email ?? "");
   const [tried, setTried] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const { busy, error, run } = useSaving();
+  const edits = may(e, "page");
+  // A real invite can go to a mistyped address, so it can be put right.
+  const asks =
+    (!person && ask === "yes") || (LIVE && person?.state === "invited");
   const plays = e.sessions.filter((s) => s.people.includes(p.id)).length;
   const badEmail =
-    !person && ask === "yes" && !isEmail(email)
+    asks && p.state === "invited" && !isEmail(email)
       ? "Enter an email, so we know where to send the invite"
       : undefined;
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (!p.name.trim() || badEmail) return;
     const next = {
       ...p,
       name: p.name.trim(),
-      ...(!person && ask === "yes" && { email: email.trim() }),
+      ...(asks && { email: email.trim() }),
       state: person
         ? p.state
         : ask === "yes"
           ? ("invited" as const)
           : ("confirmed" as const),
     };
-    edit(e.id, (x) => ({
-      people: person
-        ? x.people.map((o) => (o.id === p.id ? next : o))
-        : [...x.people, next],
-    }));
-    toast(
+    const saved = await run(
+      () => savePerson(e, { was: person, to: next }),
       person
         ? "Saved"
         : ask === "yes"
           ? `Invite sent to ${next.name}`
           : `${next.name} is on your page`,
     );
-    onClose();
+    if (saved) onClose();
   };
   return (
     <Sheet
@@ -91,49 +96,63 @@ function PersonSheet({
       side
       title={person ? person.name : "Add someone"}
       actions={
-        <>
-          <Btn onClick={save}>
-            {person
-              ? "Save"
-              : ask === "yes"
-                ? "Add and send invite"
-                : "Add to line-up"}
-          </Btn>
-          {person && (
-            <Btn kind="ghost" onClick={() => setRemoving(true)}>
-              Remove
+        edits && (
+          <>
+            <Btn busy={busy} onClick={save}>
+              {person
+                ? "Save"
+                : ask === "yes"
+                  ? "Add and send invite"
+                  : "Add to line-up"}
             </Btn>
-          )}
-        </>
+            {person && (
+              <Btn kind="ghost" onClick={() => setRemoving(true)}>
+                Remove
+              </Btn>
+            )}
+          </>
+        )
       }
     >
-      <div className="k-form ev-form gap-5!">
+      <fieldset disabled={!edits} className="k-form ev-form min-w-0 gap-5!">
         {person?.state === "invited" && (
           <Notice
             tone="warn"
             title="Waiting for a yes"
             actions={
-              <>
-                <Btn
-                  small
-                  kind="white"
-                  onClick={() => {
-                    setP({ ...p, state: "confirmed" });
-                    toast("Marked as confirmed. Save to add them to your page");
-                  }}
-                >
-                  They’ve said yes
-                </Btn>
-                <Btn
-                  small
-                  kind="soft"
-                  onClick={() =>
-                    toast(`Invite sent again to ${p.email ?? p.name}`)
-                  }
-                >
-                  Send invite again
-                </Btn>
-              </>
+              edits && (
+                <>
+                  <Btn
+                    small
+                    kind="white"
+                    onClick={() => {
+                      setP({ ...p, state: "confirmed" });
+                      toast(
+                        "Marked as confirmed. Save to add them to your page",
+                      );
+                    }}
+                  >
+                    They’ve said yes
+                  </Btn>
+                  {(!LIVE || person.email) && (
+                    <Btn
+                      small
+                      kind="soft"
+                      onClick={() =>
+                        askAgain(
+                          e,
+                          "lineup",
+                          p.id,
+                          person.email ?? p.name,
+                          `Invite sent again to ${person.email ?? p.name}`,
+                        )
+                      }
+                    >
+                      Send invite again
+                    </Btn>
+                  )}
+                </>
+              )
             }
           >
             They show on your page once they confirm.
@@ -143,6 +162,7 @@ function PersonSheet({
           label="Name"
           value={p.name}
           onChange={(x) => setP({ ...p, name: x.target.value })}
+          maxLength={80}
           error={
             tried && !p.name.trim()
               ? "Add their name, as they want it on the poster"
@@ -154,6 +174,7 @@ function PersonSheet({
           label="What they do"
           value={p.role}
           onChange={(x) => setP({ ...p, role: x.target.value })}
+          maxLength={120}
           placeholder="DJ, first hour"
           autoComplete="off"
         />
@@ -161,6 +182,7 @@ function PersonSheet({
           label="About them"
           value={p.about}
           onChange={(x) => setP({ ...p, about: x.target.value })}
+          maxLength={2000}
         />
         <div className="grid gap-3">
           <span className="k-legend">Size of their name</span>
@@ -199,36 +221,32 @@ function PersonSheet({
                 { id: "no", name: "They’ve already said yes" },
               ]}
             />
-            {ask === "yes" && (
-              <Field
-                label="Their email, or their manager’s"
-                type="email"
-                value={email}
-                onChange={(x) => setEmail(x.target.value)}
-                error={tried ? badEmail : undefined}
-                hint="They get a link to accept, and to check how their name is spelled"
-                autoComplete="off"
-              />
-            )}
           </>
         )}
-      </div>
+        {asks && (
+          <Field
+            label="Their email, or their manager’s"
+            type="email"
+            value={email}
+            onChange={(x) => setEmail(x.target.value)}
+            error={tried ? badEmail : undefined}
+            hint="They get a link to accept, and to check how their name is spelled"
+            autoComplete="off"
+          />
+        )}
+        <FormAlert message={error} />
+      </fieldset>
       <Confirm
         open={removing}
         onClose={() => setRemoving(false)}
         title={`Remove ${p.name}?`}
         action="Remove"
         danger
-        onConfirm={() => {
-          edit(e.id, (x) => ({
-            people: x.people.filter((o) => o.id !== p.id),
-            sessions: x.sessions.map((s) => ({
-              ...s,
-              people: s.people.filter((id) => id !== p.id),
-            })),
-          }));
-          toast(`${p.name} removed`);
-          onClose();
+        busy={busy}
+        onConfirm={async () => {
+          if (await run(() => deletePerson(e, p.id), `${p.name} removed`))
+            onClose();
+          else setRemoving(false);
         }}
       >
         {plays
@@ -243,13 +261,14 @@ export function Lineup() {
   const e = useEv();
   useTitle(`Line-up, ${e.name}`);
   const empty = useShow() === "empty";
+  const edits = may(e, "page");
   const { adding, add, close } = useTab(["lineup"] as const);
   const [open, setOpen] = useState<string | null>(null);
   const people = empty ? [] : e.people;
   const on = people.filter((p) => p.state === "confirmed");
   const off = people.filter((p) => p.state !== "confirmed");
   const person = people.find((p) => p.id === open) ?? null;
-  const sheet = (person || adding) && (
+  const sheet = (person || (adding && edits)) && (
     <PersonSheet
       key={person?.id ?? "new"}
       person={person}
@@ -262,7 +281,10 @@ export function Lineup() {
   if (!people.length)
     return (
       <Page title="Line-up">
-        <Empty title="Who’s on?" actions={<Btn onClick={add}>Add someone</Btn>}>
+        <Empty
+          title="Who’s on?"
+          actions={edits && <Btn onClick={add}>Add someone</Btn>}
+        >
           Speakers, DJs, bands, hosts. Start with the name people will come for.
         </Empty>
         {sheet}
@@ -271,8 +293,8 @@ export function Lineup() {
   return (
     <Page
       title="Line-up"
-      intro="Drag to change the order on your page."
-      actions={<Btn onClick={add}>Add someone</Btn>}
+      intro={edits && "Drag to change the order on your page."}
+      actions={edits && <Btn onClick={add}>Add someone</Btn>}
     >
       <div className="ev-bill">
         <SortList
@@ -280,7 +302,8 @@ export function Lineup() {
           items={on}
           keyOf={(p) => p.id}
           nameOf={(p) => p.name}
-          onOrder={(next) => edit(e.id, { people: [...next, ...off] })}
+          still={!edits}
+          onOrder={(next) => orderPeople(e, [...next, ...off])}
         >
           {(p) => (
             <button

@@ -1,3 +1,11 @@
+/** What a link or a seller brought in. Refunded tickets don't count, here or in what a seller earns. */
+export interface Came {
+  buyers: number;
+  tickets: number;
+  money: number;
+  earned: number;
+}
+
 /** The event page's address with a tag on the end, to see what each post or flyer brings in. */
 export interface TrackLink {
   id: string;
@@ -8,6 +16,8 @@ export interface TrackLink {
   code: string;
   visits: number;
   on: boolean;
+  /** Counted by the backend. The demo counts its sample orders. */
+  came?: Came;
 }
 
 /** What a seller earns. The organiser sets it and pays it. */
@@ -33,6 +43,8 @@ export interface Seller {
   state: "invited" | "selling" | "paused" | "removed" | "declined";
   /** A record of what the organiser has paid them. BRDRS doesn't move this money. */
   paid: Payment[];
+  came?: Came;
+  owed?: number;
 }
 
 export type AdId = "meta" | "google" | "tiktok";
@@ -40,4 +52,7 @@ export interface Marketing {
   links: TrackLink[];
   sellers: Seller[];
   ads: Record<AdId, string>;
+  /** Tickets sold with no link, and free ones. */
+  straight?: number;
+  guestList?: number;
 }

@@ -1,6 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import {
   CalendarClock,
+  CopyPlus,
   EyeOff,
   Gift,
   Link2,
@@ -8,13 +9,16 @@ import {
   ScanLine,
   Tag,
   Trash2,
+  Undo2,
   XCircle,
 } from "lucide-react";
 import { Btn, Card, Lines, Notice, RowLink } from "@/kit/kit";
 import { LineChart } from "@/kit/charts";
 import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
+import { useAuth } from "@/stores/auth-context";
 import {
   clock,
   copy,
@@ -26,18 +30,21 @@ import {
   money,
   num,
   pct,
-  TODAY,
   useTitle,
   when,
   whereabouts,
   sentence,
 } from "../lib";
+import { may, mayOpen, type Can } from "../live/may";
+import { tap } from "../live/saving";
 import { EventStatus, Head, Meter } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import {
+  askedBack,
   byDay,
+  cameIn,
   held,
-  inside,
+  isDraft,
   jobs,
   left,
   needs,
@@ -45,13 +52,31 @@ import {
   tierState,
   totals,
 } from "../stats";
+import { unpublish } from "../store";
 import type { Ev } from "../types";
 import { Plans, type Plan } from "./Plans";
 
+/** What it takes to do the job on each page, which can be more than it takes to look. */
+const DOES: Record<string, Can> = {
+  details: "run",
+  tickets: "tickets",
+  page: "page",
+  lineup: "page",
+  stands: "page",
+  map: "page",
+  "check-in": "run",
+  orders: "refunds",
+  attendees: "people",
+};
 function Jobs({ e }: { e: Ev }) {
-  const list = jobs(e);
+  const theirs = (j: { to: string }) =>
+    may(e, DOES[j.to.split(/[?#]/)[0]] ?? "see");
+  const list = jobs(e).filter(theirs);
   const draft = e.status === "draft";
-  const open = [...list.filter((j) => !j.done), ...(draft ? [] : needs(e))];
+  const open = [
+    ...list.filter((j) => !j.done),
+    ...(draft ? [] : needs(e).filter(theirs)),
+  ];
   const done = list.filter((j) => j.done);
   return (
     <Card
@@ -160,7 +185,7 @@ function Sales({ e }: { e: Ev }) {
 
 function Tonight({ e }: { e: Ev }) {
   const t = totals(e);
-  const n = inside(e, TODAY).length;
+  const n = cameIn(e);
   return (
     <section className="ev-tonight">
       <div>
@@ -173,24 +198,55 @@ function Tonight({ e }: { e: Ev }) {
         label={`${pct(n, t.people)}% have arrived`}
       />
       <div className="k-acts">
-        <Btn to={eventPath(e.id, "scan")}>
-          <ScanLine aria-hidden />
-          Open the scanner
-        </Btn>
-        <Btn kind="soft" to={eventPath(e.id, "check-in")}>
-          Watch the door
-        </Btn>
-        <Btn kind="soft" to={eventPath(e.id, "announcements?new=1")}>
-          Message everyone inside
-        </Btn>
+        {may(e, "door") && (
+          <Btn to={eventPath(e.id, "scan")}>
+            <ScanLine aria-hidden />
+            Open the scanner
+          </Btn>
+        )}
+        {mayOpen(e, "check-in") && (
+          <Btn kind="soft" to={eventPath(e.id, "check-in")}>
+            Watch the door
+          </Btn>
+        )}
+        {may(e, "news") && (
+          <Btn kind="soft" to={eventPath(e.id, "announcements?new=1")}>
+            Message everyone inside
+          </Btn>
+        )}
       </div>
     </section>
   );
 }
 
 function StateNotice({ e }: { e: Ev }) {
-  const asked = e.orders.filter((o) => o.asked).length;
-  const back = e.orders.reduce((n, o) => n + o.refunded, 0);
+  const asked = askedBack(e);
+  const back = totals(e).refunded;
+  const run = may(e, "run");
+  const orders = mayOpen(e, "orders");
+  if (e.status === "checking")
+    return (
+      <Notice tone="info" title="BRDRS is checking this event">
+        We read every new event before it sells, and we’ll email you when it’s
+        done. You can keep working on it while you wait.
+      </Notice>
+    );
+  if (e.status === "changes")
+    return (
+      <Notice
+        tone="warn"
+        title="BRDRS asked for a change"
+        actions={
+          run && (
+            <Btn small to="?do=publish">
+              Send it back
+            </Btn>
+          )
+        }
+      >
+        {sentence(e.note ?? "")} Put it right, then send it back.
+      </Notice>
+    );
   if (e.status === "postponed")
     return (
       <Notice
@@ -198,12 +254,16 @@ function StateNotice({ e }: { e: Ev }) {
         title="Postponed, new date to follow"
         actions={
           <>
-            <Btn small to={eventPath(e.id, "details#when")}>
-              Set the new date
-            </Btn>
-            <Btn small kind="soft" to={eventPath(e.id, "orders?tab=asked")}>
-              See refund requests
-            </Btn>
+            {run && (
+              <Btn small to={eventPath(e.id, "details#when")}>
+                Set the new date
+              </Btn>
+            )}
+            {orders && (
+              <Btn small kind="soft" to={eventPath(e.id, "orders?tab=asked")}>
+                See refund requests
+              </Btn>
+            )}
           </>
         }
       >
@@ -228,18 +288,32 @@ function StateNotice({ e }: { e: Ev }) {
         tone="bad"
         title="This event is cancelled"
         actions={
-          <Btn small kind="soft" to={eventPath(e.id, "orders")}>
-            See the refunds
-          </Btn>
+          orders && (
+            <Btn small kind="soft" to={eventPath(e.id, "orders")}>
+              See the refunds
+            </Btn>
+          )
         }
       >
         {sentence(e.change?.reason)}{" "}
-        {many(e.orders.filter((o) => o.refunded).length, "order")} refunded.{" "}
-        {money(Math.max(back, e.change?.returned ?? 0), e.currency)} went back
-        in all
-        {(e.change?.returned ?? 0) > back &&
-          ", with costumes, merch and stands"}
-        . The codes no longer work.
+        {/* The money goes back one order at a time, after it's cancelled. */}
+        {LIVE && !e.sums?.sentBack ? (
+          "Anyone who paid gets it all back. "
+        ) : (
+          <>
+            {many(
+              e.sums?.sentBack ?? e.orders.filter((o) => o.refunded).length,
+              "order",
+            )}{" "}
+            refunded.{" "}
+            {money(Math.max(back, e.change?.returned ?? 0), e.currency)}{" "}
+            {LIVE ? "of ticket sales went back" : "went back in all"}
+            {(e.change?.returned ?? 0) > back &&
+              ", with costumes, merch and stands"}
+            .{" "}
+          </>
+        )}
+        The codes no longer work.
       </Notice>
     );
   if (e.status === "unpublished")
@@ -248,9 +322,11 @@ function StateNotice({ e }: { e: Ev }) {
         tone="warn"
         title="Your page is down"
         actions={
-          <Btn small to="?do=publish">
-            Publish again
-          </Btn>
+          run && (
+            <Btn small to="?do=publish">
+              Publish again
+            </Btn>
+          )
         }
       >
         Nobody new can buy.{" "}
@@ -275,12 +351,20 @@ function StateNotice({ e }: { e: Ev }) {
 
 export function EventHome() {
   const e = useEv();
+  const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   useTitle(e.name);
   const asked = params.get("do");
   const plan =
     asked &&
-    ["publish", "unpublish", "postpone", "cancel", "delete"].includes(asked)
+    [
+      "publish",
+      "unpublish",
+      "postpone",
+      "cancel",
+      "delete",
+      ...(LIVE ? ["copy"] : []),
+    ].includes(asked)
       ? (asked as Plan)
       : null;
   const open = (next: Plan | null) =>
@@ -297,7 +381,19 @@ export function EventHome() {
     e.status === "unpublished" ||
     e.status === "postponed";
   const n = e.start ? daysTo(e.start) : null;
+  const run = may(e, "run");
+  // A copy belongs to the same company, so it takes somebody from there.
+  const copies =
+    LIVE && run && e.team.some((m) => m.company && m.email === user?.email);
 
+  // Somebody helping with one draft can't copy or delete it, so there's nothing to offer.
+  const plans =
+    run &&
+    !["finished", "cancelled", "live"].includes(e.status) &&
+    (!isDraft(e) ||
+      copies ||
+      may(e, "team") ||
+      (LIVE && e.status === "checking"));
   return (
     <div className="k-page">
       <header className="ev-cover">
@@ -324,8 +420,10 @@ export function EventHome() {
       </header>
 
       <div className="ev-doing">
-        {e.status === "draft" && (
-          <Btn onClick={() => open("publish")}>Publish event</Btn>
+        {run && (e.status === "draft" || e.status === "changes") && (
+          <Btn onClick={() => open("publish")}>
+            {e.status === "changes" ? "Send it back" : "Publish event"}
+          </Btn>
         )}
         {(e.status === "onsale" || e.status === "live") && (
           <Btn href={liveUrl(e)}>View live page</Btn>
@@ -333,9 +431,15 @@ export function EventHome() {
         {e.status === "finished" && (
           <Btn to={eventPath(e.id, "summary")}>See how it went</Btn>
         )}
-        {e.status !== "cancelled" && (
+        {e.status !== "cancelled" && may(e, "page") && (
           <Btn kind="soft" to={eventPath(e.id, "page")}>
             Edit the page
+          </Btn>
+        )}
+        {copies && ["finished", "cancelled"].includes(e.status) && (
+          <Btn kind="soft" onClick={() => open("copy")}>
+            <CopyPlus aria-hidden />
+            Run it again
           </Btn>
         )}
         {selling && e.status !== "postponed" && (
@@ -344,18 +448,24 @@ export function EventHome() {
               <Link2 aria-hidden />
               Copy link
             </Btn>
-            <Btn kind="soft" to={eventPath(e.id, "announcements?new=1")}>
-              <Megaphone aria-hidden />
-              Announce
-            </Btn>
-            <Btn kind="soft" to={eventPath(e.id, "tickets?tab=free&new=1")}>
-              <Gift aria-hidden />
-              Give a ticket
-            </Btn>
-            <Btn kind="soft" to={eventPath(e.id, "tickets?tab=codes&new=1")}>
-              <Tag aria-hidden />
-              Promo code
-            </Btn>
+            {may(e, "news") && (
+              <Btn kind="soft" to={eventPath(e.id, "announcements?new=1")}>
+                <Megaphone aria-hidden />
+                Announce
+              </Btn>
+            )}
+            {may(e, "tickets") && (
+              <Btn kind="soft" to={eventPath(e.id, "tickets?tab=free&new=1")}>
+                <Gift aria-hidden />
+                Give a ticket
+              </Btn>
+            )}
+            {may(e, "promos") && (
+              <Btn kind="soft" to={eventPath(e.id, "tickets?tab=codes&new=1")}>
+                <Tag aria-hidden />
+                Promo code
+              </Btn>
+            )}
           </>
         )}
       </div>
@@ -363,7 +473,7 @@ export function EventHome() {
       <StateNotice e={e} />
       {e.status === "live" && <Tonight e={e} />}
 
-      {e.status === "cancelled" ? null : e.status === "draft" ? (
+      {e.status === "cancelled" ? null : isDraft(e) ? (
         <div className="ev-two">
           <Jobs e={e} />
           <Card title="What you have so far">
@@ -414,21 +524,37 @@ export function EventHome() {
         </div>
       )}
 
-      {!["finished", "cancelled", "live"].includes(e.status) && (
+      {plans && (
         <section className="grid gap-4">
-          <Head
-            title={
-              e.status === "draft" ? "Changed your mind?" : "If plans change"
-            }
-          />
+          <Head title={isDraft(e) ? "Changed your mind?" : "If plans change"} />
           <div className="k-card flush">
-            {e.status === "draft" ? (
+            {copies && (
               <RowLink
-                onClick={() => open("delete")}
-                icon={<Trash2 aria-hidden className="ev-ico" />}
-                title="Delete this draft"
-                note="Nobody has bought a ticket, so nobody is told"
+                onClick={() => open("copy")}
+                icon={<CopyPlus aria-hidden className="ev-ico" />}
+                title="Copy this event"
+                note="A new draft with the same page, venue and tickets"
               />
+            )}
+            {LIVE && e.status === "checking" && (
+              <RowLink
+                onClick={() =>
+                  void tap(() => unpublish(e.id), "It’s a draft again")
+                }
+                icon={<Undo2 aria-hidden className="ev-ico" />}
+                title="Take it back"
+                note="BRDRS stops checking it until you publish again"
+              />
+            )}
+            {isDraft(e) ? (
+              may(e, "team") && (
+                <RowLink
+                  onClick={() => open("delete")}
+                  icon={<Trash2 aria-hidden className="ev-ico" />}
+                  title="Delete this draft"
+                  note="Nobody has bought a ticket, so nobody is told"
+                />
+              )
             ) : (
               <>
                 {e.status !== "postponed" && (
@@ -459,9 +585,11 @@ export function EventHome() {
         </section>
       )}
       {e.start && n !== null && n < 0 && e.status === "finished" && (
-        <p className="k-soft">Finished {countdown(e.start)}.</p>
+        <p className="k-soft">
+          Finished {n === -1 ? "yesterday" : countdown(e.start)}.
+        </p>
       )}
-      <Plans plan={plan} e={e} onClose={() => open(null)} />
+      {run && <Plans plan={plan} e={e} onClose={() => open(null)} />}
     </div>
   );
 }

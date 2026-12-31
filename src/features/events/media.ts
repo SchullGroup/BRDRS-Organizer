@@ -20,7 +20,7 @@ import rooftop from "./media/rooftop-bar.jpg";
 import skewers from "./media/skewers.jpg";
 import supper from "./media/supper.jpg";
 
-/** Photos the organiser can pick from. TODO(backend): their own uploads. */
+/** Photos the organiser can pick from, besides their own. */
 export const PHOTOS = {
   afroNight,
   beachDrums,

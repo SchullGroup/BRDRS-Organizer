@@ -3,7 +3,12 @@
  * same BRDRS account as the app; there's no separate organizer role.
  */
 import { ApiError, api } from "@/services/api/client";
-import { toSession, type AuthResponse, type Session } from "@/services/session";
+import {
+  toSession,
+  type AuthResponse,
+  type BackendUser,
+  type Session,
+} from "@/services/session";
 
 export type { AuthUser } from "@/services/session";
 
@@ -28,6 +33,31 @@ export const authService = {
     toSession(
       await api.post<AuthResponse>("/auth/login", credentials, { auth: false }),
     ),
+
+  /**
+   * Emails six numbers to sign in with. A `name` makes an account if there isn't one. It succeeds either way, so emails
+   * can't be probed.
+   */
+  sendCode: async (to: string, name?: string) => {
+    await api.post(
+      "/account/sign-in/code",
+      { to, ...(name && { join: { name } }) },
+      { auth: false },
+    );
+  },
+
+  /** Fails with CODE_WRONG, CODE_EXPIRED or CODE_LOCKED, in words for the person. */
+  enterCode: async (to: string, code: string): Promise<Session> => {
+    const { account, ...tokens } = await api.post<
+      Omit<AuthResponse, "user"> & {
+        account: BackendUser & { hasPin?: boolean };
+      }
+    >("/account/sign-in", { to, code }, { auth: false });
+    return toSession({
+      ...tokens,
+      user: { ...account, hasTransactionPin: account.hasPin },
+    });
+  },
 
   /** Succeeds whether or not the account exists, so emails can't be probed. */
   requestPasswordReset: async ({ email }: { email: string }) => {

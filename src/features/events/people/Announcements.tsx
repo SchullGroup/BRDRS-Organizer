@@ -1,5 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import { useState } from "react";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import {
   Btn,
   Confirm,
@@ -13,26 +15,16 @@ import {
   TextArea,
   type Tone,
 } from "@/kit/kit";
-import { toast } from "@/kit/toast";
 import { showMistake } from "@/lib/showMistake";
-import {
-  clock,
-  day,
-  many,
-  newId,
-  NOW,
-  num,
-  pct,
-  TODAY,
-  useShow,
-  useTitle,
-} from "../lib";
+import { clock, day, many, newId, num, pct, useShow, useTitle } from "../lib";
+import { rightNow } from "../door/pins";
+import { useSaving } from "../live/saving";
 import { Phone } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import { owes } from "../stats";
-import { edit } from "../store";
 import type { Channel, Ev, News } from "../types";
+import { dropNews, useReach, useSending, writeNews } from "./tell";
 
 const WAYS: { id: Channel; name: string }[] = [
   { id: "push", name: "Push" },
@@ -58,7 +50,7 @@ const groups = (e: Ev) => [
     count: e.guests.filter((g) => g.state === "valid" && g.tier === t.id)
       .length,
   })),
-  ...(e.mas
+  ...(e.mas && !LIVE
     ? [
         {
           id: "owing",
@@ -68,6 +60,16 @@ const groups = (e: Ev) => [
       ]
     : []),
 ];
+/** Who it went to, for the ones the backend writes by itself too. */
+const sentTo = (e: Ev, n: News) => {
+  const group = groups(e).find((g) => g.id === n.to);
+  if (group && group.id !== "everyone" && group.id !== "owing")
+    return group.name;
+  if (n.to.startsWith("session:")) return "people who saved it";
+  if (n.to === "buyers") return "everyone who bought something";
+  if (LIVE && !group) return "a ticket you’ve since deleted";
+  return (group?.name ?? "everyone").replace(/^\w/, (c) => c.toLowerCase());
+};
 const at = (iso: string) => `${day(iso)}, ${clock(iso.slice(11, 16))}`;
 
 function Composer({
@@ -96,9 +98,24 @@ function Composer({
   const [time, setTime] = useState(news?.at?.slice(11, 16) ?? "09:00");
   const [tried, setTried] = useState(false);
   const [asking, setAsking] = useState(false);
+  const { busy, error, run } = useSaving();
   const all = groups(e);
   const to = all.find((g) => g.id === n.to) ?? all[0];
+  const reach = useReach(e, to.id);
+  // An email gets to everybody. The other two only get to some of them.
+  const count = !LIVE
+    ? to.count
+    : !reach || n.by.includes("email") || !n.by.length
+      ? reach?.people
+      : Math.max(
+          n.by.includes("push") ? reach.app : 0,
+          n.by.includes("sms") ? reach.phone : 0,
+        );
+  const folk =
+    count === undefined ? "everyone" : many(count, "person", "people");
+  const now = rightNow(e.timezone);
   const when = `${date}T${time}`;
+  const canSend = !LIVE || !!e.page.live;
   const bad = {
     title: !n.title.trim() ? "Add a title" : undefined,
     body: !n.body.trim()
@@ -107,35 +124,57 @@ function Composer({
         ? `Texts can be ${LIMIT} characters. Trim ${n.body.length - LIMIT}, or turn Text off`
         : undefined,
     by: !n.by.length ? "Choose at least one way to send it" : undefined,
-    to: !to.count ? "Nobody is in this group yet" : undefined,
+    to:
+      count !== 0
+        ? undefined
+        : reach?.people
+          ? "Nobody in this group can be reached that way. Add email"
+          : "Nobody is in this group yet",
     date:
-      later && (!date || when <= `${TODAY}T${NOW}`)
+      later && (!date || when <= now)
         ? "Choose a time that hasn’t passed"
         : undefined,
   };
-  const keep = (change: Partial<News>) =>
-    edit(e.id, (x) => ({
-      news: news
-        ? x.news.map((o) => (o.id === n.id ? { ...n, ...change } : o))
-        : [{ ...n, ...change }, ...x.news],
-    }));
   const go = () => {
     setTried(true);
     showMistake();
     if (!Object.values(bad).some(Boolean)) setAsking(true);
   };
-  const send = () => {
-    keep(
-      later
-        ? { state: "scheduled", at: when }
-        : { state: "sent", at: `${TODAY}T${NOW}`, reach: to.count },
-    );
-    toast(
+  const send = async () => {
+    const gone = await run(
+      () =>
+        writeNews(
+          e,
+          news,
+          later
+            ? { ...n, state: "scheduled", at: when }
+            : { ...n, state: "sent", at: now, reach: count ?? 0 },
+        ),
       later
         ? `Scheduled for ${at(when)}`
-        : `Sent to ${many(to.count, "person", "people")}`,
+        : LIVE
+          ? `On its way to ${folk}`
+          : `Sent to ${folk}`,
     );
-    onClose();
+    if (gone) onClose();
+    else setAsking(false);
+  };
+  const draft = async () => {
+    // A real one can't be kept half written.
+    if (LIVE && (bad.title || bad.body || bad.by)) {
+      setTried(true);
+      return showMistake();
+    }
+    const kept = await run(
+      () =>
+        writeNews(e, news, {
+          ...n,
+          state: "draft",
+          at: later && date ? when : null,
+        }),
+      "Draft saved",
+    );
+    if (kept) onClose();
   };
   const err = (k: keyof typeof bad) => (tried ? bad[k] : undefined);
   return (
@@ -157,6 +196,7 @@ function Composer({
             label="Message"
             rows={5}
             value={n.body}
+            maxLength={LIVE ? 1000 : undefined}
             onChange={(x) => setN({ ...n, body: x.target.value })}
             error={err("body")}
             hint={`${n.body.length} characters. Say what changed and what to do about it`}
@@ -166,7 +206,21 @@ function Composer({
             value={n.to}
             onChange={(x) => setN({ ...n, to: x.target.value })}
             error={err("to")}
-            hint={`${many(to.count, "person", "people")}. Refunded tickets are left out.`}
+            hint={[
+              (reach || !LIVE) &&
+                `${many(reach?.people ?? to.count, "person", "people")}.`,
+              reach &&
+                n.by.includes("push") &&
+                reach.app < reach.people &&
+                `Push gets to the ${num(reach.app)} with a BRDRS account.`,
+              reach &&
+                n.by.includes("sms") &&
+                reach.phone < reach.people &&
+                `Text gets to the ${num(reach.phone)} who gave a number.`,
+              "Refunded tickets are left out.",
+            ]
+              .filter(Boolean)
+              .join(" ")}
           >
             {all.map((g) => (
               <option key={g.id} value={g.id}>
@@ -216,7 +270,7 @@ function Composer({
               <Field
                 label="Day"
                 type="date"
-                min={TODAY}
+                min={now.slice(0, 10)}
                 value={date}
                 onChange={(x) => setDate(x.target.value)}
                 error={err("date")}
@@ -231,25 +285,29 @@ function Composer({
             </div>
           )}
           <div className="k-acts">
-            <Btn onClick={go}>{later ? "Schedule" : "Send"}</Btn>
+            {canSend && <Btn onClick={go}>{later ? "Schedule" : "Send"}</Btn>}
             <Btn
-              kind="soft"
-              onClick={() => {
-                keep({ state: "draft", at: later && date ? when : null });
-                toast("Draft saved");
-                onClose();
-              }}
+              kind={canSend ? "soft" : "fill"}
+              busy={busy && !asking}
+              onClick={draft}
             >
               Save draft
             </Btn>
           </div>
+          {!canSend && (
+            <p className="k-soft">
+              You can send it once your event is on sale. Until then it’s kept
+              as a draft.
+            </p>
+          )}
+          <FormAlert message={error} />
         </div>
         <div className="ev-stick">
           <Phone className="ev-lock">
             <img src={e.page.saved.cover} alt="" />
             <time>
-              <b>{(later && time) || NOW}</b>
-              {day(later && date ? date : TODAY)}
+              <b>{(later && time) || now.slice(11)}</b>
+              {day(later && date ? date : now.slice(0, 10))}
             </time>
             <article>
               <b>{n.title || "Your title"}</b>
@@ -265,16 +323,13 @@ function Composer({
       <Confirm
         open={asking}
         onClose={() => setAsking(false)}
-        title={
-          later
-            ? "Schedule this?"
-            : `Send to ${many(to.count, "person", "people")}?`
-        }
+        title={later ? "Schedule this?" : `Send to ${folk}?`}
         action={later ? "Schedule" : "Send now"}
+        busy={busy}
         onConfirm={send}
       >
         {later
-          ? `It goes to ${many(to.count, "person", "people")} on ${at(when)}. You can change or stop it until then.`
+          ? `It goes to ${folk} on ${at(when)}. You can change or stop it until then.`
           : "It goes out straight away and can’t be called back."}
       </Confirm>
     </Page>
@@ -294,10 +349,11 @@ export function Announcements() {
   const open = params.get("edit");
   const setOpen = (id: string) => setParams({ edit: id });
   const [stopping, setStopping] = useState<News | null>(null);
+  const { busy, error, run } = useSaving();
+  useSending(e);
   const news = empty ? [] : e.news;
   const count = (s: News["state"]) => news.filter((n) => n.state === s).length;
   const rows = tab === "all" ? news : news.filter((n) => n.state === tab);
-  const all = groups(e);
   if (open || adding)
     return (
       <Composer
@@ -342,23 +398,17 @@ export function Announcements() {
           {rows.map((n) => (
             <li key={n.id}>
               <div>
-                <Status tone={STATE[n.state].tone}>
-                  {n.at
-                    ? `${STATE[n.state].name}${n.state === "scheduled" ? " for" : ""} ${at(n.at)}`
-                    : STATE[n.state].name}
+                <Status tone={n.sending ? "info" : STATE[n.state].tone}>
+                  {n.sending
+                    ? "On its way"
+                    : n.at
+                      ? `${STATE[n.state].name}${n.state === "scheduled" ? " for" : ""} ${at(n.at)}`
+                      : STATE[n.state].name}
                 </Status>
                 <h2>{n.title || "No title yet"}</h2>
                 <p>{n.body}</p>
                 <small>
-                  To{" "}
-                  {(all.find((g) => g.id === n.to)?.name ?? "everyone").replace(
-                    /^\w/,
-                    (c) =>
-                      n.to === "everyone" || n.to === "owing"
-                        ? c.toLowerCase()
-                        : c,
-                  )}{" "}
-                  by{" "}
+                  To {sentTo(e, n)} by{" "}
                   {n.by
                     .map((b) =>
                       WAYS.find((w) => w.id === b)?.name.toLowerCase(),
@@ -366,13 +416,13 @@ export function Announcements() {
                     .join(" and ")}
                 </small>
               </div>
-              {n.state === "sent" ? (
+              {n.sending ? null : n.state === "sent" ? (
                 <dl>
                   <div>
                     <dt>Reached</dt>
                     <dd>{num(n.reach)}</dd>
                   </div>
-                  {n.opened > 0 && (
+                  {!!n.opened && (
                     <div>
                       <dt>Opened</dt>
                       <dd>{pct(n.opened, n.reach)}%</dd>
@@ -409,26 +459,21 @@ export function Announcements() {
           stopping?.state === "draft" ? "Delete draft" : "Keep it as a draft"
         }
         danger={stopping?.state === "draft"}
-        onConfirm={() => {
+        busy={busy}
+        onConfirm={async () => {
           const n = stopping;
           if (!n) return;
-          edit(e.id, (x) => ({
-            news:
-              n.state === "draft"
-                ? x.news.filter((o) => o.id !== n.id)
-                : x.news.map((o) =>
-                    o.id === n.id
-                      ? { ...o, state: "draft" as const, at: null }
-                      : o,
-                  ),
-          }));
-          toast(n.state === "draft" ? "Draft deleted" : "Moved to drafts");
-          setStopping(null);
+          const gone = await run(
+            () => dropNews(e, n),
+            n.state === "draft" ? "Draft deleted" : "Moved to drafts",
+          );
+          if (gone) setStopping(null);
         }}
       >
         {stopping?.state === "draft"
           ? "Nobody has seen it."
           : "It won’t go out. You can send it another time."}
+        <FormAlert message={error} />
       </Confirm>
     </Page>
   );

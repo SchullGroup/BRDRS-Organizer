@@ -1,4 +1,5 @@
-import { edit } from "../store";
+import { soon } from "../live/soon";
+import { switchPage } from "../people/tell";
 import type {
   BadgeDesign,
   Ev,
@@ -17,11 +18,16 @@ export const switchPhone = (e: Ev, on: boolean) => {
     ...d,
     off: on ? d.off.filter((p) => p !== "badge") : [...d.off, "badge"],
   });
-  edit(e.id, (x) => ({
-    page: {
-      ...x.page,
-      saved: set(x.page.saved),
-      live: x.page.live && set(x.page.live),
-    },
-  }));
+  void soon(
+    e.id,
+    "badge page",
+    (at) => switchPage(at, "badge", on),
+    (x) => ({
+      page: {
+        ...x.page,
+        saved: set(x.page.saved),
+        live: x.page.live && set(x.page.live),
+      },
+    }),
+  );
 };

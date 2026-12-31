@@ -11,11 +11,14 @@ import {
 import { Btn, Confirm, Tabs } from "@/kit/kit";
 import { KitLink } from "@/kit/link";
 import { toast } from "@/kit/toast";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
 import { liveUrl, shortUrl, useShow, useTitle } from "../lib";
+import { useSaving } from "../live/saving";
+import { follow, same } from "../parts/merge";
 import { useEv } from "../parts/useEv";
 import { skin } from "../skin";
-import { publishPage, savePage } from "../store";
+import { findEvent, publishPage, savePage } from "../store";
 import type { PageId } from "../types";
 import { AppPreview } from "./AppPreview";
 import { LivePage } from "./LivePage";
@@ -26,8 +29,6 @@ import "./builder.css";
 type Panel = "look" | "words" | "pages";
 type Device = "desktop" | "phone" | "app";
 const WIDTH: Record<Device, number> = { desktop: 1280, phone: 390, app: 390 };
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a) === JSON.stringify(b);
 
 /** Fits a full-width page into whatever room there is, so desktop looks like desktop. */
 function useScale(width: number) {
@@ -52,9 +53,19 @@ export function PageBuilder() {
   useTitle(`Page builder, ${e.name}`);
   const show = useShow();
   const [params] = useSearchParams();
-  const { design, change, undo, redo, canUndo, canRedo } = useDesign(
-    e.page.saved,
-  );
+  const { saved } = e.page;
+  const { design, change, settle, undo, redo, canUndo, canRedo } =
+    useDesign(saved);
+  const [was, setWas] = useState(saved);
+  // Somebody else on the team can save while this is open.
+  if (!same(was, saved)) {
+    setWas(saved);
+    settle((now) => follow(now, was, saved));
+  }
+  // The name comes from Event details, and the site names the button itself.
+  const shown = LIVE
+    ? { ...design, title: e.name, button: "Get tickets" }
+    : design;
   const asked = params.get("panel");
   const [panel, setPanel] = useState<Panel>(
     asked === "words" || asked === "pages" ? asked : "look",
@@ -67,34 +78,38 @@ export function PageBuilder() {
     params.get("side") === "see" ? "see" : "edit",
   );
   const [active, setActive] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { error, run } = useSaving();
+  const failed = !!error;
   const [busy, setBusy] = useState<"save" | "publish" | null>(null);
   const { box, scale, height } = useScale(WIDTH[device]);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const dirty = !same(design, e.page.saved);
+  const dirty = !same(design, saved);
   const isLive = e.page.live !== null && e.status !== "draft";
   const behind = isLive && !same(design, e.page.live);
   const leave = useBlocker(dirty);
 
   const save = useCallback(
-    (publish: boolean) => {
+    async (publish: boolean) => {
+      if (busy) return;
       setBusy(publish ? "publish" : "save");
-      // TODO(backend): PATCH the design. The wait stands in for the request.
-      setTimeout(() => {
-        setBusy(null);
-        if (show === "save-failed" && !failed) return setFailed(true);
-        setFailed(false);
-        if (publish) {
-          publishPage(e.id, design);
-          toast("Changes published", {
-            label: "View live page",
-            run: () => window.open(liveUrl(e), "_blank", "noreferrer"),
-          });
-        } else savePage(e.id, design);
-      }, 450);
+      const ok = await run(async () => {
+        // A sample has nothing to wait for, and would look as if it hadn't saved.
+        if (!LIVE) await new Promise((done) => setTimeout(done, 450));
+        if (show === "save-failed" && !failed) throw new Error();
+        await (publish ? publishPage : savePage)(e.id, design, saved);
+      });
+      setBusy(null);
+      if (!ok) return;
+      // Words come back tidied and the photo with an address of its own. Anything typed since stays.
+      settle((now) => follow(now, design, findEvent(e.id)?.page.saved ?? now));
+      if (publish)
+        toast("Changes published", {
+          label: "View live page",
+          run: () => window.open(liveUrl(e), "_blank", "noreferrer"),
+        });
     },
-    [design, e, failed, show],
+    [busy, design, e, failed, run, saved, settle, show],
   );
 
   useEffect(() => {
@@ -102,7 +117,7 @@ export function PageBuilder() {
       if (!(k.metaKey || k.ctrlKey)) return;
       if (k.key === "s") {
         k.preventDefault();
-        if (dirty) save(false);
+        if (dirty) void save(false);
       }
       // Inside a text field the browser's own undo is the one people expect.
       if (
@@ -158,7 +173,9 @@ export function PageBuilder() {
         : behind
           ? { tone: "warn", text: "Not live yet" }
           : isLive
-            ? { tone: "good", text: "Live", more: ", up to date" }
+            ? LIVE && e.status === "unpublished"
+              ? { tone: "", text: "Page is down" }
+              : { tone: "good", text: "Live", more: ", up to date" }
             : { tone: "", text: "Draft saved" };
 
   return (
@@ -232,7 +249,7 @@ export function PageBuilder() {
             kind={isLive ? "soft" : "fill"}
             disabled={!dirty}
             busy={busy === "save"}
-            onClick={() => save(false)}
+            onClick={() => void save(false)}
           >
             {failed ? "Try again" : dirty || busy === "save" ? "Save" : "Saved"}
           </Btn>
@@ -240,7 +257,7 @@ export function PageBuilder() {
             <Btn
               disabled={!behind}
               busy={busy === "publish"}
-              onClick={() => save(true)}
+              onClick={() => void save(true)}
             >
               {behind ? (
                 <span>
@@ -268,12 +285,12 @@ export function PageBuilder() {
         />
         {failed && (
           <p className="failed" role="alert">
-            We couldn’t save. Your changes are still here. Check your
-            connection, then try again.
+            We couldn’t save. Your changes are still here.{" "}
+            {LIVE ? error : "Check your connection, then try again."}
           </p>
         )}
         <div className="in" key={panel}>
-          {panel === "look" && <LookPanel e={e} d={design} change={change} />}
+          {panel === "look" && <LookPanel e={e} d={shown} change={change} />}
           {panel === "words" && <WordsPanel e={e} d={design} change={change} />}
           {panel === "pages" && (
             <PagesPanel
@@ -331,7 +348,7 @@ export function PageBuilder() {
               {device === "app" ? (
                 <AppPreview
                   e={e}
-                  d={design}
+                  d={shown}
                   onEdit={change}
                   onPart={pick}
                   active={active}
@@ -340,7 +357,7 @@ export function PageBuilder() {
               ) : (
                 <LivePage
                   e={e}
-                  d={design}
+                  d={shown}
                   onEdit={change}
                   onPart={pick}
                   active={active}

@@ -14,9 +14,10 @@ import {
 } from "@/kit/kit";
 import { Mascot } from "@/kit/Mascot";
 import { toast } from "@/kit/toast";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { downloadCsv } from "@/lib/csv";
-import { Failed, TripGate, type TripProps } from "./Gate";
+import { Failed, MoneyOff, TripGate, type TripProps } from "./Gate";
 import {
   day,
   going,
@@ -29,12 +30,13 @@ import {
   sum,
 } from "./lib";
 import { saveTemplate } from "./store";
+import type { Template } from "./types";
 
 export const Finished = () => (
   <TripGate>{(p) => <Done key={p.at} {...p} />}</TripGate>
 );
 
-function Done({ trip, path, does }: TripProps) {
+function Done({ trip, path, does, co, blind }: TripProps) {
   const c = trip.currency,
     all = going(trip),
     others = all.filter((p) => !p.you),
@@ -93,16 +95,25 @@ function Done({ trip, path, does }: TripProps) {
             {some(nightsOf(trip.start, trip.end), "night")}, one organiser
           </h2>
           <p>
-            That was you.{" "}
-            {closed
-              ? "The money is settled."
-              : left > 0
-                ? `There’s ${money(left, c)} left over to give back.`
-                : `The trip cost ${money(-left, c)} more than people paid.`}
+            {co ? "You helped run it." : "That was you."}{" "}
+            {blind
+              ? ""
+              : closed
+                ? "The money is settled."
+                : left > 0
+                  ? `There’s ${money(left, c)} left over to give back.`
+                  : `The trip cost ${money(-left, c)} more than people paid.`}
           </p>
         </div>
       </div>
-      <Accounts {...{ trip, path, got, left, closed }} />
+      {blind ? (
+        <MoneyOff
+          boss={trip.people.find((p) => p.role === "organiser")?.name}
+          to={path("messages")}
+        />
+      ) : (
+        <Accounts {...{ trip, path, got, left, closed }} />
+      )}
       <Thanks {...{ trip, does }} count={others.length} />
       <Reviews {...{ trip, does }} />
       <Next {...{ trip, path }} />
@@ -151,7 +162,12 @@ function Accounts({
           value: n < 0 ? less(-n, c) : money(n, c),
         }))}
         total={{
-          label: left < 0 ? "Short by" : closed ? "Given back" : "Left over",
+          label:
+            left < 0
+              ? "Short by"
+              : closed && !LIVE
+                ? "Given back"
+                : "Left over",
           value: money(Math.abs(left), c),
         }}
       />
@@ -207,7 +223,11 @@ function Thanks({
   return (
     <Card
       title="Say thank you"
-      note="It goes to everyone on the trip, with the group’s photos if you’ve added any."
+      note={
+        LIVE
+          ? "It goes to everyone who came, in the trip’s messages."
+          : "It goes to everyone on the trip, with the group’s photos if you’ve added any."
+      }
     >
       <TextArea
         label="Your message"
@@ -266,8 +286,9 @@ function Reviews({ trip, does }: Pick<TripProps, "trip" | "does">) {
           {done.length
             ? `${names(done.map((p) => p.name.split(" ")[0]))} ${done.length === 1 ? "has" : "have"} written theirs.`
             : "Nobody has written one yet."}{" "}
-          We’ll remind the others once, in a week.
+          {!LIVE && "We’ll remind the others once, in a week."}
         </p>
+        <Failed>{error}</Failed>
         <div className="mt-4 flex flex-wrap gap-2.5">
           <Btn
             kind="soft"
@@ -287,14 +308,18 @@ function Reviews({ trip, does }: Pick<TripProps, "trip" | "does">) {
   return (
     <Card
       title="Ask for reviews"
-      note="A few words from your group help the next one choose well. Everyone gets one short link for all of these."
+      note={
+        LIVE
+          ? "A few words from your group help the next one choose well. They get a notification in the app."
+          : "A few words from your group help the next one choose well. Everyone gets one short link for all of these."
+      }
     >
       <div className="k-opts">
         {trip.costs.map((x) => (
           <Toggle
             key={x.id}
             title={x.title}
-            note={x.note}
+            note={LIVE ? undefined : x.note}
             on={!off.includes(x.id)}
             onChange={(on) =>
               setOff(on ? off.filter((y) => y !== x.id) : [...off, x.id])
@@ -324,23 +349,39 @@ function Reviews({ trip, does }: Pick<TripProps, "trip" | "does">) {
 function Next({ trip, path }: Pick<TripProps, "trip" | "path">) {
   const [open, setOpen] = useState(false),
     [name, setName] = useState(trip.name),
-    [kept, setKept] = useState(false);
-  const save = () => {
-    saveTemplate({
-      id: `my-${trip.id}`,
-      name: name.trim(),
-      note: `From ${trip.name}`,
-      img: trip.img,
-      mine: true,
-      each: Math.max(...trip.people.map((p) => p.share)),
-      currency: trip.currency,
-      people: `about ${trip.people.length} people`,
-      days: trip.plan?.length
-        ? trip.plan
+    [kept, setKept] = useState(false),
+    { pending, error, run } = useAction(),
+    planned = trip.plan?.some((d) => d.plans.length);
+  const template: Template = {
+    id: `my-${trip.id}`,
+    name: name.trim(),
+    note: `From ${trip.name}`,
+    img: trip.img,
+    mine: true,
+    each: Math.max(...trip.people.map((p) => p.share)),
+    currency: trip.currency,
+    people: `about ${trip.people.length} people`,
+    days:
+      planned || LIVE
+        ? (trip.plan ?? [])
         : trip.costs.map((x) => ({ day: x.title, plans: [x.note] })),
-      payments: ["The same dates before the trip as last time"],
-      jobs: trip.jobs?.length ? trip.jobs : ["Add your own checklist"],
-    });
+    payments: trip.dates?.map(
+      (d) =>
+        `${money(d.amount, trip.currency)} ${nightsOf(d.on, trip.start) > 0 ? `${some(nightsOf(d.on, trip.start), "day")} before the trip` : "once the trip has started"}`,
+    ) ?? ["The same dates before the trip as last time"],
+    jobs:
+      trip.jobs?.length || LIVE
+        ? (trip.jobs ?? [])
+        : ["Add your own checklist"],
+  };
+  const save = async () => {
+    if (
+      !(await run(
+        () => saveTemplate(template),
+        "We couldn’t save it. Try again.",
+      ))
+    )
+      return;
     setKept(true);
     setOpen(false);
     toast(`${name.trim()} saved to your templates`);
@@ -367,7 +408,11 @@ function Next({ trip, path }: Pick<TripProps, "trip" | "path">) {
         title="Save as a template"
         actions={
           <>
-            <Btn disabled={!name.trim()} onClick={save}>
+            <Btn
+              busy={pending}
+              disabled={!name.trim()}
+              onClick={() => void save()}
+            >
               Save the template
             </Btn>
             <Btn kind="soft" onClick={() => setOpen(false)}>
@@ -384,6 +429,7 @@ function Next({ trip, path }: Pick<TripProps, "trip" | "path">) {
           onChange={(e) => setName(e.target.value)}
           hint="We keep the plan, payment dates and checklist. People’s names and payments stay out of it."
         />
+        <Failed>{error}</Failed>
       </Sheet>
     </Card>
   );

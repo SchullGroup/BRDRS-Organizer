@@ -190,7 +190,9 @@ const SentEntry = ({
     );
   }
   const resent =
-    reminder.lastSentAt && reminder.lastSentAt !== reminder.sentAt
+    reminder.lastSentAt &&
+    // The first send is saved a moment before the reminder itself.
+    Date.parse(reminder.lastSentAt) - Date.parse(reminder.sentAt) > 60_000
       ? reminder.lastSentAt
       : null;
 

@@ -32,26 +32,39 @@ export async function startFromTemplate(
       true,
     );
   // The draft is there either way; anything that doesn't save can be typed in.
-  const results = await Promise.allSettled([
-    ...t.days.flatMap((d, i) =>
-      d.plans.map((title) =>
-        itineraryService.addPlan(id, {
-          title,
-          category: "Other",
-          date: addDays(b.start, i),
-          day: i + 1,
-          time: null,
-          pricePerPerson: 0,
-          holdSpots: false,
-          alreadyBooked: false,
-          eachPays: false,
-          memberIds: null,
-        }),
+  const missed = await Promise.all([
+    inOrder(
+      t.days.flatMap((d, i) =>
+        d.plans.map(
+          (title) => () =>
+            itineraryService.addPlan(id, {
+              title,
+              category: "Other",
+              date: addDays(b.start, i),
+              day: i + 1,
+              time: null,
+              pricePerPerson: 0,
+              holdSpots: false,
+              alreadyBooked: false,
+              eachPays: false,
+              memberIds: null,
+            }),
+        ),
       ),
     ),
-    ...t.jobs.map((text) =>
-      checklistService.create(id, { text, forEveryone: false }),
+    inOrder(
+      t.jobs.map(
+        (text) => () =>
+          checklistService.create(id, { text, forEveryone: false }),
+      ),
     ),
   ]);
-  return { id, missed: results.filter((r) => r.status === "rejected").length };
+  return { id, missed: missed[0] + missed[1] };
+}
+
+/** Saved together they'd land in any order. Says how many didn't save. */
+async function inOrder(saves: (() => Promise<unknown>)[]) {
+  let missed = 0;
+  for (const save of saves) await save().catch(() => missed++);
+  return missed;
 }

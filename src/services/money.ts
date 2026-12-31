@@ -39,7 +39,7 @@ interface BackendWallet {
   available: number;
   /**
    * Handed to an organizer, so it counts towards people's shares without
-   * being in the wallet. TODO(backend): not sent yet.
+   * being in the wallet.
    */
   heldInCash?: number;
   plan: {
@@ -70,7 +70,10 @@ interface BackendLedgerSettings {
 
 interface BackendLedger {
   settings: BackendLedgerSettings;
-  balances: (Omit<MemberBalance, "nextDue"> & { nextDue: BackendNextDue })[];
+  /** `nextDue` is null, like the amounts, for people whose payments aren't yours to see. */
+  balances: (Omit<MemberBalance, "nextDue"> & {
+    nextDue: BackendNextDue | null;
+  })[];
 }
 
 interface BackendSplit {
@@ -205,7 +208,9 @@ const toBalance = ({
   balance,
   nextDue,
   lastNudgedAt,
-}: BackendLedger["balances"][number]): MemberBalance => ({
+}: Omit<MemberBalance, "nextDue"> & {
+  nextDue: BackendNextDue;
+}): MemberBalance => ({
   memberId,
   paidIn,
   share,
@@ -252,7 +257,10 @@ const toSettlement = (report: BackendSettlement): Settlement => ({
     toId: debt.toMemberId,
     to: debt.to,
     amount: debt.amount,
-    reason: debt.reason === "Split balance" ? "splits" : "share",
+    reason:
+      debt.reason === "Split balance"
+        ? ("splits" as const)
+        : ("share" as const),
   })),
   leftover: {
     amount: report.leftover.amount,
@@ -329,6 +337,15 @@ const shareUrl = (
 ) =>
   splitUrl(tripId, splitId, `/shares/${encodeURIComponent(shareId)}/${action}`);
 
+/** One key for the same payment until it's through, so trying again after a lost answer doesn't pay twice. */
+const presses = new Map<string, string>();
+function pressOf(what: unknown[]) {
+  const id = JSON.stringify(what);
+  const key = presses.get(id) ?? crypto.randomUUID();
+  presses.set(id, key);
+  return { key, done: () => presses.delete(id) };
+}
+
 export const moneyService = {
   get: async (tripId: string): Promise<TripMoneyPart> => {
     const [wallet, ledger, splits] = await Promise.all([
@@ -339,7 +356,9 @@ export const moneyService = {
     return {
       ...toWallet(wallet),
       ledger: toLedgerSettings(ledger.settings),
-      balances: ledger.balances.map(toBalance),
+      balances: ledger.balances.flatMap((b) =>
+        b.nextDue ? [toBalance({ ...b, nextDue: b.nextDue })] : [],
+      ),
       splits: splits.map(toSplit),
     };
   },
@@ -373,8 +392,8 @@ export const moneyService = {
     ),
 
   /**
-   * The organizer pays in the cash people gave them. TODO(backend): take it
-   * from their BRDRS Wallet, with their PIN, like contribute.
+   * The organizer pays in the cash people gave them, from their own BRDRS
+   * Wallet.
    */
   addCash: async (tripId: string, pin: string) => {
     await api.post(tripUrl(tripId, "/wallet/cash"), { pin });
@@ -475,21 +494,26 @@ export const moneyService = {
    * `amount` is in the trip's currency, and a 400 when it's more than you
    * still owe; `debited` is what came out of yours.
    */
-  contribute: async (tripId: string, input: PayInInput) => {
+  contribute: async (tripId: string, { pin, ...input }: PayInInput) => {
+    const press = pressOf([tripId, input]);
     const result = await api.post<{ amount: number; debited: number }>(
       tripUrl(tripId, "/wallet/contribute"),
-      input,
+      { ...input, pin, idempotencyKey: press.key },
     );
+    press.done();
     return { amount: result.amount, debited: result.debited };
   },
 
   /** Records a booking or cost paid for out of the group wallet. */
   spend: async (tripId: string, input: SpendInput) => {
+    const press = pressOf([tripId, input.amount, input.description]);
     await api.post(tripUrl(tripId, "/wallet/spend"), {
       amount: input.amount,
       description: input.description,
       receiptKey: input.receiptKey,
+      idempotencyKey: press.key,
     });
+    press.done();
   },
 
   settlement: async (tripId: string) =>

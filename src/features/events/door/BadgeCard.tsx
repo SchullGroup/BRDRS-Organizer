@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { LIVE } from "@/config/env";
 import { clock, day as dayName, eventDays, when } from "../lib";
 import { QR } from "../parts/bits";
 import { textOn } from "../skin";
@@ -128,7 +129,9 @@ export function BadgeCard({
               </span>
             )}
           </div>
-          {b.code && <QR seed={who.id} label="" />}
+          {b.code && (who.code || !LIVE) && (
+            <QR seed={who.code ?? who.id} label="" />
+          )}
         </div>
       </div>
     </div>

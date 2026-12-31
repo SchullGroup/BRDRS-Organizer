@@ -28,18 +28,22 @@ export class ApiError extends Error {
   readonly fieldErrors: ApiFieldError[];
   /** What went wrong, for code to check, like "EMAIL_NOT_VERIFIED". */
   readonly code: string | null;
+  /** What goes with it, like how many tries are left. */
+  readonly facts: Record<string, unknown>;
 
   constructor(
     message: string,
     status: number,
     fieldErrors: ApiFieldError[] = [],
     code: string | null = null,
+    facts: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
     this.code = code;
+    this.facts = facts;
   }
 
   get isNetworkError() {
@@ -71,6 +75,7 @@ export interface RequestOptions {
   body?: unknown;
   /** Send the access token. Default true; sign-in calls turn it off. */
   auth?: boolean;
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -83,6 +88,7 @@ interface ErrorBody {
   message?: unknown;
   errors?: unknown;
   code?: unknown;
+  facts?: Record<string, unknown>;
 }
 
 function buildUrl(path: string, query?: RequestOptions["query"]) {
@@ -126,7 +132,7 @@ async function toApiError(response: Response) {
         .map(parseFieldError)
     : [];
   const code = typeof body?.code === "string" ? body.code : null;
-  return new ApiError(message, response.status, fieldErrors, code);
+  return new ApiError(message, response.status, fieldErrors, code, body?.facts);
 }
 
 async function send(
@@ -135,7 +141,10 @@ async function send(
   options: RequestOptions,
   token: string | null,
 ) {
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...options.headers,
+  };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   try {

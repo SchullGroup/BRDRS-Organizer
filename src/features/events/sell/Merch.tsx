@@ -16,11 +16,16 @@ import {
   Tabs,
   Toggle,
 } from "@/kit/kit";
+import { FormAlert } from "@/components/ui/FormAlert";
 import { Switch } from "@/components/ui/Switch";
+import { LIVE } from "@/config/env";
 import { toast } from "@/kit/toast";
-import { downloadCsv } from "@/lib/csv";
+import { downloadCsv, downloadCsvText } from "@/lib/csv";
 import { showMistake } from "@/lib/showMistake";
+import { api } from "@/services/api/client";
 import { money, newId, num, useShow, useTitle } from "../lib";
+import { may } from "../live/may";
+import { tap, useSaving } from "../live/saving";
 import { ACCENTS } from "../media";
 import { MerchArt } from "../parts/MerchArt";
 import { MoneyField } from "../parts/MoneyField";
@@ -28,8 +33,8 @@ import { Off } from "../parts/Off";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import { isOver } from "../stats";
-import { edit } from "../store";
-import type { MerchArt as Art, MerchItem } from "../types";
+import type { MerchArt as Art, MerchItem, MerchSale } from "../types";
+import { deleteItem, handOver, saveItem } from "./shop";
 
 const ARTS: { id: Art; name: string }[] = [
   { id: "tee", name: "T-shirt" },
@@ -39,6 +44,14 @@ const ARTS: { id: Art; name: string }[] = [
   { id: "flask", name: "Flask" },
 ];
 const SIZES = ["S", "M", "L", "XL", "2XL"];
+/** Orders say a colour by its name, so no two on one thing can share it. */
+const ownName = (others: string[]) => {
+  let name = "Own colour";
+  for (let n = 2; others.includes(name); n++) name = `Own colour ${n}`;
+  return name;
+};
+/** Reserved ones are set aside like sold ones, and paid for later. */
+const sold = (m: MerchItem) => (m.reserved ? "sold or reserved" : "sold");
 const digits = (s: string) => Number(s.replace(/\D/g, ""));
 
 function ItemSheet({
@@ -65,27 +78,36 @@ function ItemSheet({
     },
   );
   const [look, setLook] = useState(0);
+  const sizes = [...new Set([...SIZES, ...(item?.sizes ?? [])])];
   const [tried, setTried] = useState(false);
   const [asking, setAsking] = useState(false);
+  const { busy, error, run } = useSaving();
+  const edits = may(e, "page");
   const file = useRef<HTMLInputElement>(null);
   const bad = {
     name: !m.name.trim() ? "Name it" : undefined,
     price: !m.price ? "Enter a price" : undefined,
-    stock: m.stock < m.sold ? `${m.sold} already sold` : undefined,
+    stock:
+      m.stock < m.sold
+        ? `${m.sold} already ${sold(m)}`
+        : !m.stock
+          ? "Enter how many you have"
+          : undefined,
   };
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (Object.values(bad).some(Boolean)) return;
-    edit(e.id, (x) => ({
-      merch: item
-        ? x.merch.map((o) => (o.id === m.id ? m : o))
-        : [...x.merch, m],
-    }));
-    toast(item ? "Item saved" : `${m.name} added to your shop`);
-    onClose();
+    const saved = await run(
+      () => saveItem(e, item, { ...m, name: m.name.trim() }),
+      item ? "Item saved" : `${m.name} added to your shop`,
+    );
+    if (saved) onClose();
   };
-  const colour = m.colours[Math.min(look, m.colours.length - 1)];
+  const colour = m.colours[Math.min(look, m.colours.length - 1)] ?? {
+    name: "Event colour",
+    hex: accent,
+  };
   return (
     <Sheet
       open
@@ -93,17 +115,21 @@ function ItemSheet({
       side
       title={item ? item.name : "New item"}
       actions={
-        <>
-          <Btn onClick={save}>{item ? "Save item" : "Add to shop"}</Btn>
-          {item && !item.sold && (
-            <Btn kind="ghost" onClick={() => setAsking(true)}>
-              Delete
+        edits && (
+          <>
+            <Btn busy={busy} onClick={save}>
+              {item ? "Save item" : "Add to shop"}
             </Btn>
-          )}
-        </>
+            {item && !item.sold && (
+              <Btn kind="ghost" onClick={() => setAsking(true)}>
+                Delete
+              </Btn>
+            )}
+          </>
+        )
       }
     >
-      <div className="k-form ev-form gap-5!">
+      <fieldset disabled={!edits} className="k-form ev-form min-w-0 gap-5!">
         <div className="ev-artbox">
           <MerchArt
             art={m.art}
@@ -112,7 +138,6 @@ function ItemSheet({
             name={e.page.saved.title || e.name}
             label={`${m.name || "New item"} in ${colour.name}`}
           />
-          {/* TODO(backend): upload the photo. */}
           <div className="k-acts mt-4 justify-center">
             <Btn small kind="soft" onClick={() => file.current?.click()}>
               <ImagePlus aria-hidden />
@@ -163,12 +188,14 @@ function ItemSheet({
           label="Name"
           value={m.name}
           onChange={(x) => setM({ ...m, name: x.target.value })}
+          maxLength={60}
           error={tried ? bad.name : undefined}
         />
         <Field
           label="One line about it"
           value={m.note}
           onChange={(x) => setM({ ...m, note: x.target.value })}
+          maxLength={300}
         />
         <div className="grid gap-3">
           <span className="k-legend">Colours</span>
@@ -225,16 +252,20 @@ function ItemSheet({
                 type="color"
                 aria-label={`Change ${colour.name}`}
                 value={colour.hex}
-                onChange={(x) =>
+                onChange={(x) => {
+                  const own = {
+                    name: ownName(
+                      m.colours.filter((_, i) => i !== look).map((c) => c.name),
+                    ),
+                    hex: x.target.value,
+                  };
                   setM({
                     ...m,
-                    colours: m.colours.map((c, i) =>
-                      i === look
-                        ? { name: "Own colour", hex: x.target.value }
-                        : c,
-                    ),
-                  })
-                }
+                    colours: m.colours.length
+                      ? m.colours.map((c, i) => (i === look ? own : c))
+                      : [own],
+                  });
+                }}
               />
               <span style={{ background: colour.hex }} />
             </label>
@@ -249,17 +280,18 @@ function ItemSheet({
               onPick={(z) =>
                 setM({
                   ...m,
-                  sizes: SIZES.filter((o) =>
+                  sizes: sizes.filter((o) =>
                     o === z ? !m.sizes.includes(z) : m.sizes.includes(o),
                   ),
                 })
               }
-              items={SIZES.map((z) => ({ id: z, name: z }))}
+              items={sizes.map((z) => ({ id: z, name: z }))}
             />
             {m.bySize && m.sold > 0 && (
               <p className="k-soft leading-relaxed">
-                Sold so far:{" "}
-                {SIZES.filter((z) => m.bySize?.[z])
+                {m.reserved ? "Sold or reserved" : "Sold"} so far:{" "}
+                {sizes
+                  .filter((z) => m.bySize?.[z])
                   .map((z) => `${m.bySize?.[z]} in ${z}`)
                   .join(", ")}
                 .
@@ -281,25 +313,27 @@ function ItemSheet({
             value={m.stock || ""}
             onChange={(x) => setM({ ...m, stock: digits(x.target.value) })}
             error={tried ? bad.stock : undefined}
-            hint={m.sold ? `${m.sold} sold so far` : undefined}
+            hint={m.sold ? `${m.sold} ${sold(m)} so far` : undefined}
           />
         </div>
         <Toggle
           title="Show it in the shop"
           on={m.on}
           onChange={(on) => setM({ ...m, on })}
+          disabled={!edits}
         />
-      </div>
+        <FormAlert message={error} />
+      </fieldset>
       <Confirm
         open={asking}
         onClose={() => setAsking(false)}
         title={`Delete ${item?.name}?`}
         action="Delete item"
         danger
-        onConfirm={() => {
-          edit(e.id, (x) => ({ merch: x.merch.filter((o) => o.id !== m.id) }));
-          toast("Item deleted");
-          onClose();
+        busy={busy}
+        onConfirm={async () => {
+          if (await run(() => deleteItem(e, m.id), "Item deleted")) onClose();
+          else setAsking(false);
         }}
       >
         Nobody has bought one yet, so nothing else changes.
@@ -314,11 +348,13 @@ function Buyers() {
   const [q, setQ] = useState("");
   const [item, setItem] = useState("all");
   const [all, setAll] = useState(false);
-  const sales = e.merch.flatMap((m) =>
-    (m.sales ?? []).map((s) => ({ ...s, item: m.id, what: m.name })),
-  );
-  type Sale = (typeof sales)[number];
-  const got = sales.filter((s) => s.collected).length;
+  const sales =
+    e.bought ??
+    e.merch.flatMap((m) =>
+      (m.sales ?? []).map((s) => ({ ...s, item: m.id, what: m.name })),
+    );
+  const things = (all: MerchSale[]) =>
+    num(all.reduce((n, s) => n + (s.qty ?? 1), 0));
   const rows = sales
     .filter(
       (s) =>
@@ -326,38 +362,33 @@ function Buyers() {
         `${s.name} ${s.email}`.toLowerCase().includes(q.toLowerCase().trim()),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
-  const hand = (s: Sale, collected: boolean) => {
-    edit(e.id, (x) => ({
-      merch: x.merch.map((m) =>
-        m.id === s.item
-          ? {
-              ...m,
-              sales: m.sales?.map((o) =>
-                o.id === s.id ? { ...o, collected } : o,
-              ),
-            }
-          : m,
-      ),
-    }));
+  const hand = async (s: MerchSale, collected: boolean) => {
+    if (!(await handOver(e, s, collected))) return;
+    const what = s.paid === false ? "reservation" : s.what;
     toast(
       collected
-        ? `${s.name} has their ${s.what}`
-        : `${s.name}’s ${s.what} is back with you`,
+        ? `${s.name} has their ${what}`
+        : `${s.name}’s ${what} is back with you`,
     );
   };
-  const save = () => {
-    downloadCsv(`${e.id}-merch.csv`, [
-      ["Name", "Email", "Item", "Size", "Collected"],
-      ...sales.map((s) => [
-        s.name,
-        s.email,
-        s.what,
-        s.size ?? "",
-        s.collected ? "Yes" : "No",
-      ]),
-    ]);
-    toast("Merch list exported");
-  };
+  const save = () =>
+    tap(async () => {
+      if (LIVE)
+        return downloadCsvText(
+          `${e.slug}-merch.csv`,
+          await api.getText(`/organiser/events/${e.id}/merch/sales.csv`),
+        );
+      downloadCsv(`${e.id}-merch.csv`, [
+        ["Name", "Email", "Item", "Size", "Collected"],
+        ...sales.map((s) => [
+          s.name,
+          s.email,
+          s.what ?? "",
+          s.size ?? "",
+          s.collected ? "Yes" : "No",
+        ]),
+      ]);
+    }, "Merch list exported");
   if (!sales.length)
     return (
       <Empty title="Nobody has bought anything yet">
@@ -386,7 +417,8 @@ function Buyers() {
           Export the list
         </Btn>
         <span className="k-soft">
-          {num(got)} of {num(sales.length)} collected
+          {things(sales.filter((s) => s.collected))} of {things(sales)}{" "}
+          collected
         </span>
       </div>
       {rows.length ? (
@@ -405,17 +437,40 @@ function Buyers() {
                   </>
                 ),
               },
-              { head: "Item", cell: (s) => s.what },
-              { head: "Size", cell: (s) => s.size ?? "One size" },
+              {
+                head: "Item",
+                cell: (s) => (
+                  <span>
+                    {(s.qty ?? 1) > 1 ? `${s.what}, ${s.qty} of them` : s.what}
+                    {s.paid === false && (
+                      <small>
+                        {s.collected
+                          ? `Reserved as ${s.ref}`
+                          : `Pays at your stand, ${s.ref}`}
+                      </small>
+                    )}
+                  </span>
+                ),
+              },
+              {
+                head: "Size",
+                cell: (s) =>
+                  [s.size ?? "One size", s.colour].filter(Boolean).join(", "),
+              },
               {
                 head: "Collected",
-                cell: (s) => (
-                  <Switch
-                    aria-label={`${s.name} has collected their ${s.what}`}
-                    checked={s.collected}
-                    onCheckedChange={(on) => hand(s, on)}
-                  />
-                ),
+                cell: (s) =>
+                  may(e, "door") ? (
+                    <Switch
+                      aria-label={`${s.name} has collected their ${s.what}`}
+                      checked={s.collected}
+                      onCheckedChange={(on) => hand(s, on)}
+                    />
+                  ) : s.collected ? (
+                    "Yes"
+                  ) : (
+                    "Not yet"
+                  ),
                 end: true,
               },
             ]}
@@ -440,11 +495,18 @@ export function Merch() {
   const e = useEv();
   useTitle(`Merch, ${e.name}`);
   const empty = useShow() === "empty";
-  const { tab, pick, adding, add, close } = useTab(["shop", "buyers"] as const);
   const [open, setOpen] = useState<string | null>(null);
   const items = empty ? [] : e.merch;
   const item = items.find((m) => m.id === open) ?? null;
-  const takings = items.reduce((n, m) => n + m.sold * m.price, 0);
+  const edits = may(e, "page");
+  const buyers = may(e, "people");
+  const { tab, pick, adding, add, close } = useTab(
+    buyers ? (["shop", "buyers"] as const) : (["shop"] as const),
+  );
+  // Prices change, so the backend adds up what people really paid.
+  const takings =
+    e.sums?.merch ?? items.reduce((n, m) => n + m.sold * m.price, 0);
+  const reserved = items.reduce((n, m) => n + (m.reserved ?? 0), 0);
   const off = e.page.saved.off.includes("merch");
   return (
     <Page
@@ -457,11 +519,12 @@ export function Merch() {
       actions={
         items.length > 0 &&
         tab === "shop" &&
+        edits &&
         !isOver(e) && <Btn onClick={add}>New item</Btn>
       }
     >
       <Off e={e} />
-      {items.length > 0 && (
+      {items.length > 0 && buyers && (
         <Tabs
           label="Merch"
           value={tab}
@@ -503,7 +566,7 @@ export function Merch() {
                     <MerchArt
                       art={m.art}
                       photo={m.photo}
-                      colour={m.colours[0].hex}
+                      colour={m.colours[0]?.hex ?? e.page.saved.accent}
                       name={e.page.saved.title || e.name}
                     />
                     {!m.on ? (
@@ -518,7 +581,7 @@ export function Merch() {
                   <span className="nums">
                     <span>{money(m.price, e.currency)}</span>
                     <span>
-                      {num(m.sold)} of {num(m.stock)} sold
+                      {num(m.sold)} of {num(m.stock)} {sold(m)}
                     </span>
                   </span>
                 </button>
@@ -530,8 +593,16 @@ export function Merch() {
               rows={[
                 {
                   label: "Things sold",
-                  value: num(items.reduce((n, m) => n + m.sold, 0)),
+                  value: num(items.reduce((n, m) => n + m.sold, 0) - reserved),
                 },
+                ...(reserved
+                  ? [
+                      {
+                        label: "Reserved, to pay at your stand",
+                        value: num(reserved),
+                      },
+                    ]
+                  : []),
               ]}
               total={{
                 label: "Merch sales",
@@ -543,13 +614,13 @@ export function Merch() {
       ) : (
         <Empty
           title="Open a shop"
-          actions={!isOver(e) && <Btn onClick={add}>Add an item</Btn>}
+          actions={edits && !isOver(e) && <Btn onClick={add}>Add an item</Btn>}
         >
           Sell shirts, towels and cups before the day, so you know how many to
           print and in which sizes.
         </Empty>
       )}
-      {(item || adding) && (
+      {(item || (adding && edits)) && (
         <ItemSheet
           key={item?.id ?? "new"}
           item={item}

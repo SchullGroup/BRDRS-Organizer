@@ -52,7 +52,7 @@ import {
   announcementSchema,
   type AnnouncementValues,
 } from "@/lib/schemas/money";
-import { memberOwes } from "@/lib/trip-stats";
+import { stillOwes } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/services/api/client";
 import { useTrips } from "@/stores/trips-context";
@@ -86,7 +86,7 @@ function recipients(trip: Trip, audience: AnnouncementAudience) {
   const others = trip.members.filter((m) => !m.isYou);
   if (audience === "going") return others.filter((m) => m.rsvp === "going");
   if (audience === "unpaid") {
-    return others.filter((m) => memberOwes(trip, m) > 0);
+    return others.filter((m) => stillOwes(trip, m));
   }
   return others;
 }

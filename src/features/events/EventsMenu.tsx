@@ -12,6 +12,7 @@ import {
 import { EVENT_NAV, eventPath } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 import { when } from "./lib";
+import { mayOpen } from "./live/may";
 import { useEvents, useLastEvent } from "./store";
 import type { Ev } from "./types";
 
@@ -87,6 +88,14 @@ const Switcher = ({ e }: { e: Ev }) => {
 export const EventsMenu = () => {
   const { pathname } = useLocation();
   const e = useLastEvent();
+  const id = e?.id ?? "";
+  // Only the pages their role can open, and no heading over an empty group.
+  const groups = EVENT_NAV.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => e && (!item.mas || e.mas) && mayOpen(e, item.section),
+    ),
+  })).filter((group) => group.items.length);
   const nav = useRef<HTMLElement>(null);
   // The menu is taller than most laptops, so bring the page you're on into view.
   useEffect(() => {
@@ -113,10 +122,8 @@ export const EventsMenu = () => {
             </Link>
           </li>
         </ul>
-        <div className="mt-4">
-          <Switcher e={e} />
-        </div>
-        {EVENT_NAV.map((group) => (
+        <div className="mt-4">{e && <Switcher e={e} />}</div>
+        {groups.map((group) => (
           <div key={group.label ?? "home"} className="mt-4 first-of-type:mt-3">
             {group.label && (
               <p className="px-4 pb-1 text-sm font-semibold text-(--soft)">
@@ -124,32 +131,33 @@ export const EventsMenu = () => {
               </p>
             )}
             <ul className="flex flex-col gap-0.5">
-              {group.items
-                .filter((item) => !item.mas || e.mas)
-                .map(({ label, icon: Icon, section }) => (
-                  <li key={section}>
-                    <NavLink
-                      to={eventPath(e.id, section)}
-                      end
-                      className={({ isActive }) => look(isActive)}
-                    >
-                      <Icon
-                        aria-hidden
-                        className="size-5 shrink-0"
-                        strokeWidth={1.75}
-                      />
-                      {label}
-                    </NavLink>
-                  </li>
-                ))}
+              {group.items.map(({ label, icon: Icon, section }) => (
+                <li key={section}>
+                  <NavLink
+                    to={eventPath(id, section)}
+                    end
+                    className={({ isActive }) => look(isActive)}
+                  >
+                    <Icon
+                      aria-hidden
+                      className="size-5 shrink-0"
+                      strokeWidth={1.75}
+                    />
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
             </ul>
           </div>
         ))}
         <div className="mt-auto flex flex-col gap-1 pt-6 text-sm text-(--soft)">
-          {[
-            { to: eventPath(e.id, "details"), name: "Event details" },
-            { to: eventPath(e.id, "team"), name: "Team and roles" },
-          ].map((l) => (
+          {(e && mayOpen(e, "details")
+            ? [
+                { to: eventPath(id, "details"), name: "Event details" },
+                { to: eventPath(id, "team"), name: "Team and roles" },
+              ]
+            : []
+          ).map((l) => (
             <NavLink
               key={l.to}
               to={l.to}

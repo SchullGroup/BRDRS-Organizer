@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { LIVE } from "@/config/env";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { eventPath } from "@/config/navigation";
+import { api } from "@/services/api/client";
 import {
   Btn,
   Card,
@@ -22,7 +26,7 @@ import {
 } from "@/kit/kit";
 import { Switch } from "@/components/ui/Switch";
 import { toast } from "@/kit/toast";
-import { downloadCsv } from "@/lib/csv";
+import { downloadCsv, downloadCsvText } from "@/lib/csv";
 import { showMistake } from "@/lib/showMistake";
 import {
   addDays,
@@ -33,9 +37,13 @@ import {
   num,
   pct,
   shortDay,
+  TODAY,
   useShow,
   useTitle,
 } from "../lib";
+import { bandAt } from "../live/load";
+import { may } from "../live/may";
+import { tap, useSaving } from "../live/saving";
 import { PHOTOS } from "../media";
 import { Meter, PhotoPick } from "../parts/bits";
 import { MoneyField } from "../parts/MoneyField";
@@ -43,40 +51,55 @@ import { Off } from "../parts/Off";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
 import { costume, isOver, owes, taken } from "../stats";
-import { edit } from "../store";
 import { SIZES } from "../make";
-import type { BandRules, CostumeTier, MasSection, Masquerader } from "../types";
+import type { CostumeTier, Ev, MasSection, Masquerader } from "../types";
+import {
+  handOver,
+  release,
+  remind as sendReminders,
+  RULES,
+  saveRules,
+  saveSection,
+} from "./bandActions";
 
 const TABS = ["sections", "people", "owing", "payments", "rules"] as const;
-/** Until a band says otherwise. */
-const RULES: BandRules = {
-  sizes: ["XS", "S", "M", "L", "XL", "2XL"],
-  sizesBy: null,
-  depositBack: false,
-};
 const digits = (s: string) => s.replace(/\D/g, "");
-const made = (t: CostumeTier) =>
-  SIZES.reduce((n, z) => n + (t.stock[z] ?? 0), 0);
+const sum = (stock: CostumeTier["stock"]) =>
+  Object.values(stock).reduce<number>((n, x) => n + (x ?? 0), 0);
+const made = (t: CostumeTier) => sum(t.stock);
+/** How many are spoken for, counting any being paid for right now. */
+const gone = (e: Ev, s: MasSection, t: CostumeTier, z?: string) =>
+  !t.taken ? taken(e, s.id, t.id, z) : z ? (t.taken[z] ?? 0) : sum(t.taken);
+/** A band names its own sizes. */
+const sizesOf = (e: Ev) => (LIVE ? (e.band ?? RULES).sizes : SIZES);
+/** The event, in the money its band charges in. */
+function useBand() {
+  const e = useEv();
+  return { ...e, currency: e.band?.currency ?? e.currency };
+}
+/** The band's owner and managers change what it sells. Finance looks after who has paid. */
+const mayChange = (e: Ev) =>
+  !e.masBand || ["owner", "manager"].includes(e.masBand.role ?? "");
 
 function SectionRow({ s, onOpen }: { s: MasSection; onOpen: () => void }) {
-  const e = useEv();
+  const e = useBand();
   const total = s.tiers.reduce((n, t) => n + made(t), 0);
-  const gone = s.tiers.reduce((n, t) => n + taken(e, s.id, t.id), 0);
+  const sold = s.tiers.reduce((n, t) => n + gone(e, s, t), 0);
   return (
     <article className="ev-mas">
-      <img src={s.img} alt="" />
+      <img src={s.img || PHOTOS.road} alt="" />
       <div>
         <header>
           <div>
             <h2>{s.name}</h2>
             <p>{s.about}</p>
           </div>
-          <Status tone={!s.open ? "plain" : gone >= total ? "info" : "good"}>
+          <Status tone={!s.open ? "plain" : sold >= total ? "info" : "good"}>
             {!s.open
               ? "Closed"
-              : gone >= total
+              : sold >= total
                 ? "Sold out"
-                : `${many(total - gone, "costume")} left`}
+                : `${many(total - sold, "costume")} left`}
           </Status>
         </header>
         {s.tiers.map((t) => (
@@ -91,44 +114,57 @@ function SectionRow({ s, onOpen }: { s: MasSection; onOpen: () => void }) {
               </span>
             </p>
             <ul aria-label={`${t.name} sizes`}>
-              {SIZES.filter((z) => t.stock[z]).map((z) => {
-                const have = t.stock[z] ?? 0;
-                const left = Math.max(0, have - taken(e, s.id, t.id, z));
-                return (
-                  <li
-                    key={z}
-                    data-low={
-                      left === 0 ? "none" : left <= 2 ? "low" : undefined
-                    }
-                  >
-                    <small>{z}</small>
-                    <b>{left ? left : "Gone"}</b>
-                    <Meter
-                      value={have - left}
-                      max={have}
-                      label={`${pct(have - left, have)}% of size ${z} taken`}
-                    />
-                  </li>
-                );
-              })}
+              {sizesOf(e)
+                .filter((z) => t.stock[z])
+                .map((z) => {
+                  const have = t.stock[z] ?? 0;
+                  const left = Math.max(0, have - gone(e, s, t, z));
+                  return (
+                    <li
+                      key={z}
+                      data-low={
+                        left === 0 ? "none" : left <= 2 ? "low" : undefined
+                      }
+                    >
+                      <small>{z}</small>
+                      <b>{left ? left : "Gone"}</b>
+                      <Meter
+                        value={have - left}
+                        max={have}
+                        label={`${pct(have - left, have)}% of size ${z} taken`}
+                      />
+                    </li>
+                  );
+                })}
             </ul>
           </div>
         ))}
-        <Btn small kind="soft" className="justify-self-start" onClick={onOpen}>
-          Edit section
-        </Btn>
+        {mayChange(e) && (
+          <Btn
+            small
+            kind="soft"
+            className="justify-self-start"
+            onClick={onOpen}
+          >
+            Edit section
+          </Btn>
+        )}
       </div>
     </article>
   );
 }
 
-const newTier = (): CostumeTier => ({
+const newTier = (e: Ev): CostumeTier => ({
   id: newId(),
   name: "",
   includes: "",
   price: 0,
   deposit: 0,
-  stock: { S: 10, M: 10, L: 10 },
+  stock: Object.fromEntries(
+    ["S", "M", "L"]
+      .filter((z) => !LIVE || sizesOf(e).includes(z))
+      .map((z) => [z, 10]),
+  ),
 });
 function SectionSheet({
   section,
@@ -137,7 +173,8 @@ function SectionSheet({
   section: MasSection | null;
   onClose: () => void;
 }) {
-  const e = useEv();
+  const e = useBand();
+  const { busy, error, run } = useSaving();
   const [s, setS] = useState<MasSection>(
     section ?? {
       id: newId(),
@@ -145,7 +182,7 @@ function SectionSheet({
       about: "",
       img: PHOTOS.road,
       open: true,
-      tiers: [newTier()],
+      tiers: [newTier(e)],
     },
   );
   const [tried, setTried] = useState(false);
@@ -159,13 +196,15 @@ function SectionSheet({
     price: !t.price ? "Enter the full price" : undefined,
     deposit: t.deposit > t.price ? "More than the price" : undefined,
     stock:
-      SIZES.map((z) =>
-        taken(e, s.id, t.id, z) > (t.stock[z] ?? 0)
-          ? `${taken(e, s.id, t.id, z)} people already have size ${z}`
-          : null,
-      ).find(Boolean) ?? undefined,
+      sizesOf(e)
+        .map((z) =>
+          gone(e, s, t, z) > (t.stock[z] ?? 0)
+            ? `${gone(e, s, t, z)} people already have size ${z}`
+            : null,
+        )
+        .find(Boolean) ?? undefined,
   });
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (
@@ -173,13 +212,11 @@ function SectionSheet({
       s.tiers.some((t) => Object.values(wrong(t)).some(Boolean))
     )
       return;
-    edit(e.id, (x) => ({
-      sections: section
-        ? x.sections.map((o) => (o.id === s.id ? s : o))
-        : [...x.sections, s],
-    }));
-    toast(section ? "Section saved" : `${s.name} added`);
-    onClose();
+    const ok = await run(
+      () => saveSection(e, s, section),
+      section ? "Section saved" : `${s.name} added`,
+    );
+    if (ok) onClose();
   };
   return (
     <Sheet
@@ -188,7 +225,9 @@ function SectionSheet({
       side
       title={section ? section.name : "New section"}
       actions={
-        <Btn onClick={save}>{section ? "Save section" : "Add section"}</Btn>
+        <Btn busy={busy} onClick={save}>
+          {section ? "Save section" : "Add section"}
+        </Btn>
       }
     >
       <div className="k-form gap-5!">
@@ -250,28 +289,29 @@ function SectionSheet({
                 />
               </div>
               <div className="ev-sizes">
-                {SIZES.filter(
-                  (z) =>
-                    (e.band ?? RULES).sizes.includes(z) ||
-                    taken(e, s.id, t.id, z),
-                ).map((z) => (
-                  <Field
-                    key={z}
-                    label={z}
-                    aria-label={`Size ${z}, how many you can make`}
-                    inputMode="numeric"
-                    value={t.stock[z] ?? ""}
-                    placeholder="0"
-                    onChange={(x) =>
-                      tier(t.id, {
-                        stock: {
-                          ...t.stock,
-                          [z]: Number(digits(x.target.value)) || undefined,
-                        },
-                      })
-                    }
-                  />
-                ))}
+                {sizesOf(e)
+                  .filter(
+                    (z) =>
+                      (e.band ?? RULES).sizes.includes(z) || gone(e, s, t, z),
+                  )
+                  .map((z) => (
+                    <Field
+                      key={z}
+                      label={z}
+                      aria-label={`Size ${z}, how many you can make`}
+                      inputMode="numeric"
+                      value={t.stock[z] ?? ""}
+                      placeholder="0"
+                      onChange={(x) =>
+                        tier(t.id, {
+                          stock: {
+                            ...t.stock,
+                            [z]: Number(digits(x.target.value)) || undefined,
+                          },
+                        })
+                      }
+                    />
+                  ))}
               </div>
               {bad.stock ? (
                 <p className="text-[14px] font-semibold text-(--bad)">
@@ -283,7 +323,7 @@ function SectionSheet({
                   rules.
                 </p>
               )}
-              {s.tiers.length > 1 && !taken(e, s.id, t.id) && (
+              {s.tiers.length > 1 && !gone(e, s, t) && (
                 <Btn
                   small
                   kind="ghost"
@@ -300,7 +340,7 @@ function SectionSheet({
         })}
         <Btn
           kind="soft"
-          onClick={() => setS({ ...s, tiers: [...s.tiers, newTier()] })}
+          onClick={() => setS({ ...s, tiers: [...s.tiers, newTier(e)] })}
         >
           Add another costume
         </Btn>
@@ -309,6 +349,7 @@ function SectionSheet({
           on={s.open}
           onChange={(open) => setS({ ...s, open })}
         />
+        <FormAlert message={error} />
       </div>
     </Sheet>
   );
@@ -316,25 +357,20 @@ function SectionSheet({
 
 /** Everyone in costume, with the counts and the list a maker needs. */
 function People() {
-  const e = useEv();
+  const e = useBand();
   const [q, setQ] = useState("");
   const [section, setSection] = useState("all");
   const [all, setAll] = useState(false);
   const [owing, setOwing] = useState<Masquerader | null>(null);
   const inAll = e.masquerade.filter((m) => !m.released);
   const got = inAll.filter((m) => m.collected).length;
-  const hand = (m: Masquerader, collected: boolean) => {
-    edit(e.id, (x) => ({
-      masquerade: x.masquerade.map((o) =>
-        o.id === m.id ? { ...o, collected } : o,
-      ),
-    }));
-    toast(
+  const hand = (m: Masquerader, collected: boolean) =>
+    tap(
+      () => handOver(e, m, collected),
       collected
         ? `${m.name} has their costume`
         : `${m.name}’s costume is back with you`,
     );
-  };
   const sectionOf = (m: Masquerader) =>
     e.sections.find((s) => s.id === m.section)?.name ?? "";
   const rows = inAll
@@ -344,31 +380,38 @@ function People() {
         `${m.name} ${m.email}`.toLowerCase().includes(q.toLowerCase().trim()),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
-  const save = () => {
-    downloadCsv(`${e.id}-costumes.csv`, [
-      [
-        "Name",
-        "Email",
-        "Section",
-        "Costume",
-        "Size",
-        `Paid (${e.currency})`,
-        `Owes (${e.currency})`,
-        "Collected",
-      ],
-      ...inAll.map((m) => [
-        m.name,
-        m.email,
-        sectionOf(m),
-        costume(e, m)?.name ?? "",
-        m.size,
-        m.paid,
-        owes(e, m),
-        m.collected ? "Yes" : "No",
-      ]),
-    ]);
-    toast("Costume list exported");
-  };
+  const save = () =>
+    tap(async () => {
+      if (e.masBand)
+        return downloadCsvText(
+          `${e.masBand.entryId}-costumes.csv`,
+          await api.getText(`${bandAt(e.masBand)}/orders.csv`, {
+            query: { for: "band" },
+          }),
+        );
+      downloadCsv(`${e.id}-costumes.csv`, [
+        [
+          "Name",
+          "Email",
+          "Section",
+          "Costume",
+          "Size",
+          `Paid (${e.currency})`,
+          `Owes (${e.currency})`,
+          "Collected",
+        ],
+        ...inAll.map((m) => [
+          m.name,
+          m.email,
+          sectionOf(m),
+          costume(e, m)?.name ?? "",
+          m.size,
+          m.paid,
+          owes(e, m),
+          m.collected ? "Yes" : "No",
+        ]),
+      ]);
+    }, "Costume list exported");
   if (!inAll.length)
     return (
       <Empty title="Nobody in costume yet">
@@ -392,7 +435,8 @@ function People() {
               .filter((t) => taken(e, s.id, t.id))
               .map((t) => ({
                 label: `${s.name}, ${t.name}`,
-                value: SIZES.filter((z) => taken(e, s.id, t.id, z))
+                value: sizesOf(e)
+                  .filter((z) => taken(e, s.id, t.id, z))
                   .map((z) => `${taken(e, s.id, t.id, z)}\u00a0${z}`)
                   .join(", "),
               })),
@@ -459,7 +503,7 @@ function People() {
                     aria-label={`${m.name} has collected their costume`}
                     checked={!!m.collected}
                     onCheckedChange={(on) =>
-                      on && owes(e, m) ? setOwing(m) : hand(m, on)
+                      on && owes(e, m) ? setOwing(m) : void hand(m, on)
                     }
                   />
                 ),
@@ -485,7 +529,7 @@ function People() {
         title={`Hand over ${owing?.name}’s costume?`}
         action="Yes, they have it"
         onConfirm={() => {
-          if (owing) hand(owing, true);
+          if (owing) void hand(owing, true);
           setOwing(null);
         }}
       >
@@ -497,13 +541,16 @@ function People() {
 }
 
 function Owing() {
-  const e = useEv();
+  const e = useBand();
   const [q, setQ] = useState("");
   const [section, setSection] = useState("all");
   const [open, setOpen] = useState<Masquerader | null>(null);
   const [all, setAll] = useState(false);
   const owing = e.masquerade.filter((m) => owes(e, m) > 0);
-  const unasked = owing.filter((m) => !m.reminded);
+  // A real one can be told again the next day.
+  const asked = (m: Masquerader) =>
+    m.remindedOn ? m.remindedOn >= TODAY : !!m.reminded;
+  const unasked = owing.filter((m) => !asked(m));
   const total = owing.reduce((n, m) => n + owes(e, m), 0);
   const rows = owing
     .filter(
@@ -514,14 +561,30 @@ function Owing() {
     .sort((a, b) => owes(e, b) - owes(e, a));
   const nameOf = (m: Masquerader) =>
     `${e.sections.find((s) => s.id === m.section)?.name}, ${costume(e, m)?.name}`;
-  const remind = (list: Masquerader[]) => {
-    const ids = new Set(list.map((m) => m.id));
-    edit(e.id, (x) => ({
-      masquerade: x.masquerade.map((m) =>
-        ids.has(m.id) ? { ...m, reminded: "Just now" } : m,
-      ),
-    }));
-    toast(`${many(list.length, "reminder")} sent`);
+  const { busy, error, run, clear } = useSaving();
+  const remind = (list: Masquerader[]) =>
+    tap(async () => {
+      const sent = await sendReminders(e, list);
+      toast(
+        sent
+          ? `${many(sent, "reminder")} sent`
+          : "They’ve had one today already. You can send another tomorrow",
+      );
+    });
+  const [letting, setLetting] = useState(false);
+  // They have until the end of that day to pay.
+  const late = !LIVE || (!!e.balanceDue && e.balanceDue < TODAY);
+  const letGo = async (m: Masquerader) => {
+    const said = `Costume released. Size ${m.size} is back on sale`;
+    if (!(await run(() => release(e, m)))) return;
+    toast(
+      said,
+      LIVE
+        ? undefined
+        : { label: "Undo", run: () => void release(e, m, false) },
+    );
+    setLetting(false);
+    setOpen(null);
   };
   const live = open && e.masquerade.find((m) => m.id === open.id);
   if (!owing.length)
@@ -589,7 +652,7 @@ function Owing() {
             {
               head: "",
               cell: (m) =>
-                m.reminded ? (
+                asked(m) ? (
                   <span className="k-soft">Reminded</span>
                 ) : (
                   <Btn small kind="soft" onClick={() => remind([m])}>
@@ -620,29 +683,10 @@ function Owing() {
               <Btn onClick={() => remind([live])}>
                 {live.reminded ? "Remind again" : "Send a reminder"}
               </Btn>
-              {!live.collected && (
+              {!live.collected && late && (
                 <Btn
                   kind="ghost"
-                  onClick={() => {
-                    edit(e.id, (x) => ({
-                      masquerade: x.masquerade.map((m) =>
-                        m.id === live.id ? { ...m, released: true } : m,
-                      ),
-                    }));
-                    toast(
-                      `Costume released. Size ${live.size} is back on sale`,
-                      {
-                        label: "Undo",
-                        run: () =>
-                          edit(e.id, (x) => ({
-                            masquerade: x.masquerade.map((m) =>
-                              m.id === live.id ? { ...m, released: false } : m,
-                            ),
-                          })),
-                      },
-                    );
-                    setOpen(null);
-                  }}
+                  onClick={() => (LIVE ? setLetting(true) : void letGo(live))}
                 >
                   Release costume
                 </Btn>
@@ -659,8 +703,13 @@ function Owing() {
                 { label: "Size", value: live.size },
                 { label: "Email", value: live.email },
                 {
-                  label: "Full price",
-                  value: money(costume(e, live)?.price ?? 0, e.currency),
+                  label: live.total
+                    ? "In all, with extras and fees"
+                    : "Full price",
+                  value: money(
+                    live.total ?? costume(e, live)?.price ?? 0,
+                    e.currency,
+                  ),
                 },
                 { label: "Paid so far", value: money(live.paid, e.currency) },
               ]}
@@ -692,7 +741,14 @@ function Owing() {
                 },
               ]}
             />
-            {!live.collected && (
+            {LIVE && !live.collected && !late && (
+              <p className="k-soft leading-relaxed">
+                {e.balanceDue
+                  ? `They have until ${shortDay(e.balanceDue)} to pay. After that you can put the costume back on sale.`
+                  : "Set a payment date first. Once it has gone you can put the costume back on sale."}
+              </p>
+            )}
+            {!LIVE && !live.collected && (
               <Notice tone="warn" title="Releasing gives up the costume">
                 It goes back on sale straight away.{" "}
                 {(e.band ?? RULES).depositBack
@@ -703,17 +759,48 @@ function Owing() {
           </div>
         )}
       </Sheet>
+      <Confirm
+        open={letting && !!live}
+        onClose={() => {
+          setLetting(false);
+          clear();
+        }}
+        title={`Release ${live?.name}’s costume?`}
+        action="Release costume"
+        danger
+        busy={busy}
+        onConfirm={() => live && void letGo(live)}
+      >
+        It goes back on sale straight away, and you can’t undo it. The deposit
+        isn’t returned. Anything they paid above it goes back to them.
+        <div className="mt-3">
+          <FormAlert message={error} />
+        </div>
+      </Confirm>
     </>
   );
 }
 
+const place = (z: string) => {
+  const at = SIZES.findIndex((s) => s === z || s === `${z}L`);
+  return at < 0 ? SIZES.length : at;
+};
+/** The usual sizes and any of the band's own, smallest first. "2X" and "2XL" are the same size, so it's only here once. */
+const everySize = (own: string[]) =>
+  [
+    ...own,
+    ...SIZES.filter((z) => !own.some((o) => o === z || `${o}L` === z)),
+  ].sort((a, b) => place(a) - place(b));
 /** What the band decides for itself. Everyone sees it before they pay. */
 function Rules() {
-  const e = useEv();
+  const e = useBand();
+  const { busy, error, run } = useSaving();
   const saved = e.band ?? RULES;
   const [r, setR] = useState(saved);
-  const last = e.start?.slice(0, 10);
-  const inUse = SIZES.filter((z) =>
+  // The road isn't always the day of the event, so the backend checks against the Carnival's own dates.
+  const last = LIVE ? undefined : e.start?.slice(0, 10);
+  const sizes = everySize(saved.sizes);
+  const inUse = sizes.filter((z) =>
     e.masquerade.some((m) => !m.released && m.size === z),
   );
   const bad = {
@@ -744,12 +831,12 @@ function Rules() {
                   return toast(`Someone already has size ${z}`);
                 setR((x) => ({
                   ...x,
-                  sizes: SIZES.filter((o) =>
+                  sizes: sizes.filter((o) =>
                     o === z ? !x.sizes.includes(z) : x.sizes.includes(o),
                   ),
                 }));
               }}
-              items={SIZES.map((z) => ({ id: z, name: z }))}
+              items={sizes.map((z) => ({ id: z, name: z }))}
             />
             {bad.sizes && (
               <p
@@ -797,24 +884,45 @@ function Rules() {
           ]}
         />
       </Card>
-      <Btn
-        className="justify-self-start"
-        disabled={same || !!bad.sizes || !!bad.by}
-        onClick={() => {
-          edit(e.id, { band: r });
-          toast("Your rules are saved");
-        }}
-      >
-        Save your rules
-      </Btn>
+      {LIVE && (
+        <Card
+          title="Sign-ups"
+          note="Nobody can order a costume until you open these."
+        >
+          <Toggle
+            title="People can sign up"
+            note={
+              !e.balanceDue
+                ? "Choose when the balance is due under Payment dates first"
+                : undefined
+            }
+            on={!!r.isOpen}
+            disabled={!r.isOpen && !e.balanceDue}
+            onChange={(isOpen) => setR((o) => ({ ...o, isOpen }))}
+          />
+        </Card>
+      )}
+      <div className="grid justify-items-start gap-4">
+        <Btn
+          busy={busy}
+          disabled={same || !!bad.sizes || !!bad.by}
+          onClick={() =>
+            run(() => saveRules(e, { band: r }), "Your rules are saved")
+          }
+        >
+          Save your rules
+        </Btn>
+        <FormAlert message={error} />
+      </div>
     </div>
   );
 }
 
 function Payments() {
-  const e = useEv();
+  const e = useBand();
+  const { busy, error, run } = useSaving();
   const [due, setDue] = useState(e.balanceDue ?? "");
-  const last = e.start?.slice(0, 10);
+  const last = LIVE ? undefined : e.start?.slice(0, 10);
   const bad = !due
     ? "Choose a day"
     : daysTo(due) < 1
@@ -855,25 +963,35 @@ function Payments() {
               },
             ]}
           />
-          <Field
-            label="Balance due by"
-            type="date"
-            max={last}
-            value={due}
-            onChange={(x) => setDue(x.target.value)}
-            error={bad}
-            hint="Leave yourself time to make and hand out costumes"
-          />
-          <Btn
-            className="justify-self-start"
-            disabled={!!bad || due === e.balanceDue}
-            onClick={() => {
-              edit(e.id, { balanceDue: due });
-              toast("Due date saved. Everyone who owes has been told");
-            }}
-          >
-            Save due date
-          </Btn>
+          {mayChange(e) && (
+            <>
+              <Field
+                label="Balance due by"
+                type="date"
+                max={last}
+                value={due}
+                onChange={(x) => setDue(x.target.value)}
+                error={bad}
+                hint="Leave yourself time to make and hand out costumes"
+              />
+              <Btn
+                className="justify-self-start"
+                busy={busy}
+                disabled={!!bad || due === e.balanceDue}
+                onClick={() =>
+                  run(
+                    () => saveRules(e, { balanceDue: due }),
+                    LIVE && !e.balanceDue
+                      ? "Due date saved"
+                      : "Due date saved. Everyone who owes has been told",
+                  )
+                }
+              >
+                Save due date
+              </Btn>
+              <FormAlert message={error} />
+            </>
+          )}
         </div>
       </Card>
       <Card title="Money in">
@@ -912,14 +1030,15 @@ function Payments() {
 }
 
 export function Costumes() {
-  const e = useEv();
+  const e = useBand();
   useTitle(`Costumes, ${e.name}`);
   const empty = useShow() === "empty";
-  const { tab, pick, adding, add, close } = useTab(TABS);
+  const { tab: asked, pick, adding, add, close } = useTab(TABS);
+  const tab = asked === "rules" && !mayChange(e) ? "sections" : asked;
   const [open, setOpen] = useState<string | null>(null);
   const sections = empty ? [] : e.sections;
   const section = sections.find((s) => s.id === open) ?? null;
-  const sheet = (section || adding) && (
+  const sheet = (section || adding) && mayChange(e) && (
     <SectionSheet
       key={section?.id ?? "new"}
       section={section}
@@ -929,12 +1048,37 @@ export function Costumes() {
       }}
     />
   );
+  if (LIVE && !e.mas)
+    return (
+      <Page title="Costumes">
+        {e.masBand ? (
+          <Empty title={`These belong to ${e.masBand.name}`}>
+            A band has its own team. Ask its owner to add you if you need to see
+            who’s in costume.
+          </Empty>
+        ) : (
+          <Empty
+            title="No band on this event"
+            actions={
+              may(e, "run") && (
+                <Btn to={eventPath(e.id, "details")}>Event details</Btn>
+              )
+            }
+          >
+            Once you choose your band in the event’s details, its costumes show
+            here.
+          </Empty>
+        )}
+      </Page>
+    );
   if (!sections.length)
     return (
       <Page title="Costumes">
         <Empty
           title="No sections yet"
-          actions={!isOver(e) && <Btn onClick={add}>Add a section</Btn>}
+          actions={
+            !isOver(e) && mayChange(e) && <Btn onClick={add}>Add a section</Btn>
+          }
         >
           Each section has its own costumes, sizes and prices. People pay a
           deposit now and the rest by a date you choose.
@@ -946,7 +1090,9 @@ export function Costumes() {
     <Page
       title="Costumes"
       actions={
-        tab === "sections" && !isOver(e) && <Btn onClick={add}>New section</Btn>
+        tab === "sections" &&
+        !isOver(e) &&
+        mayChange(e) && <Btn onClick={add}>New section</Btn>
       }
     >
       <Off e={e} />
@@ -967,7 +1113,9 @@ export function Costumes() {
             count: e.masquerade.filter((m) => owes(e, m) > 0).length,
           },
           { id: "payments", name: "Payment dates" },
-          { id: "rules", name: "Your rules" },
+          ...(mayChange(e)
+            ? [{ id: "rules" as const, name: "Your rules" }]
+            : []),
         ]}
       />
       {tab === "sections" && (

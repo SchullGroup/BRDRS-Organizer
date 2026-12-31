@@ -1,10 +1,14 @@
-import { isEmail } from "../lib";
-
 export interface Row {
   name: string;
   email: string;
   bad: string | null;
 }
+
+/** The same check the backend makes, so nobody is refused after their row said "Ready". */
+export const isAddress = (text: string) =>
+  /^(?!\.)(?!.*\.\.)[\w'+.-]*[\w+-]@([a-z\d][a-z\d-]*\.)+[a-z]{2,}$/i.test(
+    text.trim(),
+  );
 
 const cells = (line: string) =>
   [...line.matchAll(/("([^"]|"")*"|[^,;\t]*)([,;\t]|$)/g)]
@@ -29,13 +33,15 @@ export function parseList(text: string, known: Set<string>): Row[] {
       const name = c.find((x) => x && !x.includes("@")) ?? "";
       const bad = !email
         ? "No email"
-        : !isEmail(email)
+        : !isAddress(email)
           ? "Check this email"
           : seen.has(email)
             ? "Listed twice"
             : known.has(email)
               ? "Already has a ticket"
-              : null;
+              : name.length > 80
+                ? "Name is too long"
+                : null;
       seen.add(email);
       return { name, email, bad };
     });

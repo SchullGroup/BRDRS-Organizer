@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { LIVE } from "@/config/env";
 import { BarList } from "@/kit/charts";
 import {
   Btn,
@@ -22,10 +23,12 @@ import {
   useShow,
   useTitle,
 } from "../lib";
+import { may } from "../live/may";
 import { Head } from "../parts/bits";
 import { Off } from "../parts/Off";
 import { useEv } from "../parts/useEv";
 import { isOver, totals } from "../stats";
+import { sampleInvite } from "./actions";
 import { AdIds } from "./AdIds";
 import { LinkSheet, NewLink } from "./LinkSheets";
 import { NewSeller, SellerSheet } from "./SellerSheets";
@@ -68,6 +71,12 @@ export function MarketingPage() {
   const stop = () => setParams({}, { replace: true });
   const [link, setLink] = useState<string | null>(null);
   const [seller, setSeller] = useState<string | null>(null);
+  // The backend says each one once, so it's kept for as long as this page is open.
+  const [invites, setInvites] = useState<Record<string, string>>({});
+  const keepInvite = (id: string, link: string) =>
+    setInvites((all) => ({ ...all, [id]: link }));
+  const posts = may(e, "promos");
+  const runs = may(e, "run");
 
   const m = empty ? NONE : marketing(e);
   const from = sources(e);
@@ -107,7 +116,7 @@ export function MarketingPage() {
 
   const sheets = (
     <>
-      {adding === "link" && (
+      {adding === "link" && posts && (
         <NewLink
           onClose={stop}
           onMade={(id) => {
@@ -116,10 +125,11 @@ export function MarketingPage() {
           }}
         />
       )}
-      {adding === "seller" && (
+      {adding === "seller" && runs && (
         <NewSeller
           onClose={stop}
-          onMade={(id) => {
+          onMade={({ id, invite }) => {
+            keepInvite(id, invite);
             stop();
             setSeller(id);
           }}
@@ -127,7 +137,13 @@ export function MarketingPage() {
       )}
       {link && <LinkSheet key={link} id={link} onClose={() => setLink(null)} />}
       {seller && (
-        <SellerSheet key={seller} id={seller} onClose={() => setSeller(null)} />
+        <SellerSheet
+          key={seller}
+          id={seller}
+          invite={LIVE ? invites[seller] : sampleInvite(e, seller)}
+          onInvite={(link) => keepInvite(seller, link)}
+          onClose={() => setSeller(null)}
+        />
       )}
     </>
   );
@@ -149,10 +165,14 @@ export function MarketingPage() {
           actions={
             !over && (
               <>
-                <Btn onClick={() => start("link")}>Make a tracking link</Btn>
-                <Btn kind="soft" onClick={() => start("seller")}>
-                  Invite someone to sell
-                </Btn>
+                {posts && (
+                  <Btn onClick={() => start("link")}>Make a tracking link</Btn>
+                )}
+                {runs && (
+                  <Btn kind="soft" onClick={() => start("seller")}>
+                    Invite someone to sell
+                  </Btn>
+                )}
               </>
             )
           }
@@ -161,7 +181,7 @@ export function MarketingPage() {
             ? "Nobody made a tracking link or invited anyone to sell for this one."
             : "Post a different link in each place and see which one brings people in. You can also give promoters and hosts a link of their own."}
         </Empty>
-        {!over && <AdIds saved={m.ads} />}
+        {!over && posts && <AdIds saved={m.ads} />}
         {sheets}
       </Page>
     );
@@ -178,7 +198,8 @@ export function MarketingPage() {
               </p>
               <span>
                 {both.tickets === 1 ? "ticket" : "tickets"} came through your
-                links and sellers, {pct(both.tickets, all)}% of {num(all)}
+                links and sellers
+                {all > 0 && `, ${pct(both.tickets, all)}% of ${num(all)}`}
               </span>
             </div>
           </div>
@@ -195,17 +216,19 @@ export function MarketingPage() {
             )}
           </dl>
         </section>
-        <Card title="Where tickets came from">
-          <BarList
-            label="Tickets by where they came from"
-            items={[
-              { name: "Straight to your page", value: from.straight },
-              { name: "Tracking links", value: linked.tickets },
-              { name: "People who sell for you", value: sold.tickets },
-              { name: "Guest list", value: from.guestList },
-            ].filter((x) => x.value)}
-          />
-        </Card>
+        {all > 0 && (
+          <Card title="Where tickets came from">
+            <BarList
+              label="Tickets by where they came from"
+              items={[
+                { name: "Straight to your page", value: from.straight },
+                { name: "Tracking links", value: linked.tickets },
+                { name: "People who sell for you", value: sold.tickets },
+                { name: "Guest list", value: from.guestList },
+              ].filter((x) => x.value)}
+            />
+          </Card>
+        )}
       </div>
 
       <section className="ev-gap">
@@ -213,7 +236,8 @@ export function MarketingPage() {
           title="Tracking links"
           note="They all open your event page. Post a different one in each place to see which works."
           action={
-            !over && (
+            !over &&
+            posts && (
               <Btn small onClick={() => start("link")}>
                 New link
               </Btn>
@@ -287,7 +311,8 @@ export function MarketingPage() {
           title="People who sell for you"
           note="Promoters and hosts get a link of their own. You decide what they earn, and you pay them."
           action={
-            !over && (
+            !over &&
+            runs && (
               <Btn small onClick={() => start("seller")}>
                 Invite someone
               </Btn>
@@ -369,7 +394,7 @@ export function MarketingPage() {
         </p>
       </section>
 
-      {!over && <AdIds saved={m.ads} />}
+      {!over && posts && <AdIds saved={m.ads} />}
       {sheets}
     </Page>
   );

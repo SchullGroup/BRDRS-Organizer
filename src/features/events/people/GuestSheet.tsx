@@ -1,14 +1,25 @@
 import { useState } from "react";
 import { Btn, Field, Lines, Notice, Sheet } from "@/kit/kit";
-import { toast } from "@/kit/toast";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
 import { showMistake } from "@/lib/showMistake";
-import { clock, day, isEmail, shortDay } from "../lib";
+import { clock, day, shortDay } from "../lib";
+import { useSaving } from "../live/saving";
+import { useGet } from "../live/useGet";
 import { QR } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import { guestName, isOver, tierName } from "../stats";
-import { editGuest, makeCode } from "../store";
-import type { Guest, Order } from "../types";
+import type { Guest } from "../types";
+import {
+  guestAt,
+  moveTicket,
+  nameGuest,
+  sendAgain,
+  type Note,
+} from "./actions";
+import { Notes } from "./Notes";
+import { isAddress } from "./parse";
 import { RefundSheet } from "./RefundSheet";
 
 type Doing = "look" | "edit" | "transfer" | "refund";
@@ -21,22 +32,29 @@ export function GuestSheet({
   onClose: () => void;
 }) {
   const e = useEv();
-  const order = e.orders.find((o) => o.ref === g.order) as Order;
+  const order = e.orders.find((o) => o.ref === g.order);
   const [doing, setDoing] = useState<Doing>("look");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [tried, setTried] = useState(false);
+  const { busy, error, run } = useSaving();
+  const where = guestAt(e, g.code);
+  const { got: more, again } = useGet<{ notes: Note[] }>(LIVE ? where : null);
+  // A real ticket's email only changes by moving the ticket, which gives it a new code.
+  const naming = LIVE && doing === "edit";
   const visits = Object.entries(g.in);
   const group = e.tiers.find((t) => t.id === g.tier)?.people ?? 1;
   const live = g.state === "valid" && !isOver(e);
   const bad = {
     name: !name.trim() ? "Who is it for?" : undefined,
-    email: !isEmail(email)
-      ? "Enter their email"
-      : doing === "transfer" &&
-          email.trim().toLowerCase() === g.email.toLowerCase()
-        ? "This person already has the ticket"
-        : undefined,
+    email: naming
+      ? undefined
+      : !isAddress(email)
+        ? "Enter their email"
+        : doing === "transfer" &&
+            email.trim().toLowerCase() === g.email.toLowerCase()
+          ? "This person already has the ticket"
+          : undefined,
   };
   const start = (d: Doing) => {
     setTried(false);
@@ -44,26 +62,26 @@ export function GuestSheet({
     setEmail(d === "edit" ? g.email : "");
     setDoing(d);
   };
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (bad.name || bad.email) return;
+    const to = { name: name.trim(), email: email.trim() };
     if (doing === "edit") {
-      editGuest(e.id, g.code, { name: name.trim(), email: email.trim() });
-      toast("Details saved");
-      return setDoing("look");
-    }
-    editGuest(e.id, g.code, {
-      name: name.trim(),
-      email: email.trim(),
-      code: makeCode(e),
-      movedFrom: guestName(g),
-    });
-    toast(`Ticket moved to ${name.trim()}`);
-    onClose();
+      if (
+        await run(
+          () => nameGuest(e, g.code, to.name, to.email),
+          LIVE ? "Name saved" : "Details saved",
+        )
+      )
+        setDoing("look");
+    } else if (
+      await run(() => moveTicket(e, g, to), `Ticket moved to ${to.name}`)
+    )
+      onClose();
   };
 
-  if (doing === "refund")
+  if (doing === "refund" && order)
     return <RefundSheet order={order} first={g.code} onClose={onClose} />;
   if (doing !== "look")
     return (
@@ -71,10 +89,16 @@ export function GuestSheet({
         open
         onClose={onClose}
         side
-        title={doing === "edit" ? "Change details" : "Move to someone else"}
+        title={
+          naming
+            ? "Name on the ticket"
+            : doing === "edit"
+              ? "Change details"
+              : "Move to someone else"
+        }
         actions={
           <>
-            <Btn onClick={save}>
+            <Btn busy={busy} onClick={save}>
               {doing === "edit" ? "Save" : "Move ticket"}
             </Btn>
             <Btn kind="soft" onClick={() => setDoing("look")}>
@@ -93,18 +117,22 @@ export function GuestSheet({
           <Field
             label="Name"
             value={name}
+            maxLength={80}
             onChange={(x) => setName(x.target.value)}
             error={tried ? bad.name : undefined}
             autoComplete="off"
           />
-          <Field
-            label="Email"
-            type="email"
-            value={email}
-            onChange={(x) => setEmail(x.target.value)}
-            error={tried ? bad.email : undefined}
-            autoComplete="off"
-          />
+          {!naming && (
+            <Field
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(x) => setEmail(x.target.value)}
+              error={tried ? bad.email : undefined}
+              autoComplete="off"
+            />
+          )}
+          <FormAlert message={error} />
         </div>
       </Sheet>
     );
@@ -118,32 +146,42 @@ export function GuestSheet({
         live && (
           <>
             <Btn
-              onClick={() => {
-                toast(`Ticket sent again to ${g.email}`);
-                onClose();
+              busy={busy}
+              onClick={async () => {
+                if (
+                  await run(
+                    () => sendAgain(where),
+                    `Ticket sent again to ${g.email}`,
+                  )
+                )
+                  onClose();
               }}
             >
               Send ticket again
             </Btn>
             <Btn kind="soft" onClick={() => start("edit")}>
-              {g.name ? "Change details" : "Add a name"}
+              {!g.name ? "Add a name" : LIVE ? "Change name" : "Change details"}
             </Btn>
             <Btn kind="soft" onClick={() => start("transfer")}>
               Move to someone else
             </Btn>
-            <Btn kind="ghost" onClick={() => setDoing("refund")}>
-              {g.free ? "Cancel ticket" : "Refund"}
-            </Btn>
+            {order && (
+              <Btn kind="ghost" onClick={() => setDoing("refund")}>
+                {g.free ? "Cancel ticket" : "Refund"}
+              </Btn>
+            )}
           </>
         )
       }
     >
       <div className="ev-gap">
+        <FormAlert message={error} />
         <div
           className="ev-pass"
           data-off={g.state === "refunded" ? "" : undefined}
         >
-          <QR seed={g.code} label={`Ticket code ${g.code}`} />
+          {/* The pattern is only a drawing, so a real ticket shows its code and nothing that looks like it would scan. */}
+          {!LIVE && <QR seed={g.code} label={`Ticket code ${g.code}`} />}
           <div>
             <b>{tierName(e, g.tier)}</b>
             <span>{g.code}</span>
@@ -178,7 +216,7 @@ export function GuestSheet({
               ),
             },
             {
-              label: g.free ? "Put on the guest list" : "Bought",
+              label: (g.gift ?? g.free) ? "Put on the guest list" : "Bought",
               value: order
                 ? `${shortDay(order.at)}, ${clock(order.at.slice(11, 16))}`
                 : "",
@@ -197,6 +235,7 @@ export function GuestSheet({
               : [{ label: "Checked in", value: "Not yet" }]),
           ]}
         />
+        {more && <Notes notes={more.notes} at={where} again={again} />}
       </div>
     </Sheet>
   );

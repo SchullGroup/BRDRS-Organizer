@@ -4,6 +4,9 @@ export const API_BASE_URL = (
   "https://brdrs-backend.onrender.com/api/v1"
 ).replace(/\/+$/, "");
 
+/** Events are real unless this is a demo, so a site nobody has set up can't show made-up ones. */
+export const LIVE = import.meta.env.VITE_SAMPLES !== "true";
+
 /** The shared S3 file-upload service (Lambda behind API Gateway). */
 export const UPLOAD_BASE_URL = (
   import.meta.env.VITE_UPLOAD_BASE_URL ||

@@ -84,10 +84,12 @@ export const NotificationsMenu = () => {
 
   /** Where it goes: only trips you manage open here. */
   const destination = (n: AppNotification) =>
-    n.to ??
-    (n.tripId && n.topic && trips?.some((t) => t.id === n.tripId)
-      ? tripPath(n.tripId, SECTIONS[n.topic])
-      : undefined);
+    n.tripId && !trips?.some((t) => t.id === n.tripId)
+      ? undefined
+      : (n.to ??
+        (n.tripId && n.topic
+          ? tripPath(n.tripId, SECTIONS[n.topic])
+          : undefined));
 
   const open = (n: AppNotification) => {
     if (!n.read) {

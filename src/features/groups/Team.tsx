@@ -16,6 +16,7 @@ import {
   Status,
   Toggle,
 } from "@/kit/kit";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { toast } from "@/kit/toast";
 import { errorMessage } from "@/services/api/client";
@@ -31,10 +32,12 @@ const CAN: Record<Can, [string, string]> = {
     "Send invitations and answer people who ask to join",
   ],
   plan: ["Change the plan", "Add and move plans, run votes and set rooms"],
-  money: [
-    "See who has paid what",
-    "Without this they only see paid or not paid",
-  ],
+  money: LIVE
+    ? [
+        "Look after the money",
+        "See what everyone pays and record payments. Without this they only see who has paid. Trip settings has a switch for changing the amounts too",
+      ]
+    : ["See who has paid what", "Without this they only see paid or not paid"],
   remind: [
     "Send payment reminders",
     "Each one goes out in the name of whoever sends it",
@@ -79,12 +82,13 @@ function TeamPage({ trip, path, co, does }: TripProps) {
   const [q] = useSearchParams(),
     [asking, setAsking] = useState(q.get("open") === "ask"),
     [gone, setGone] = useState<Person | null>(null),
-    [hand, setHand] = useState(false);
+    [hand, setHand] = useState(false),
+    [stopped, setStopped] = useState(false);
   const team = trip.people.filter((p) => p.role === "co" && !p.out),
     boss = trip.people.find((p) => p.role === "organiser");
   const you = trip.people.find((p) => p.you),
     me = you?.role === "organiser" ? team[0] : you;
-  if (co && me?.role !== "co")
+  if (stopped || (co && me?.role !== "co"))
     return (
       <Outcome
         mood="hello"
@@ -101,6 +105,10 @@ function TeamPage({ trip, path, co, does }: TripProps) {
         {...{ trip, path, does }}
         me={me}
         boss={boss?.name ?? "The organiser"}
+        onStopped={() => {
+          setStopped(true);
+          toast("You’ve stopped helping");
+        }}
       />
     );
   const flip = (p: Person, can: Can, on: boolean) =>
@@ -484,7 +492,12 @@ function Helper({
   does,
   me,
   boss,
-}: Pick<TripProps, "trip" | "path" | "does"> & { me: Person; boss: string }) {
+  onStopped,
+}: Pick<TripProps, "trip" | "path" | "does"> & {
+  me: Person;
+  boss: string;
+  onStopped: () => void;
+}) {
   const [sure, setSure] = useState(false),
     yes = ALL_CAN.filter((c) => me.can?.includes(c)),
     no = ALL_CAN.filter((c) => !me.can?.includes(c));
@@ -514,13 +527,19 @@ function Helper({
         <Notice
           title="Need to do more?"
           actions={
-            <Btn
-              small
-              kind="soft"
-              onClick={() => toast(`${boss} has been asked`)}
-            >
-              Ask {boss.split(" ")[0]}
-            </Btn>
+            LIVE ? (
+              <Btn small kind="soft" to={path("messages")}>
+                Message {boss.split(" ")[0]}
+              </Btn>
+            ) : (
+              <Btn
+                small
+                kind="soft"
+                onClick={() => toast(`${boss} has been asked`)}
+              >
+                Ask {boss.split(" ")[0]}
+              </Btn>
+            )
           }
         >
           They can switch things on for you any time.
@@ -538,8 +557,8 @@ function Helper({
         action="Stop helping"
         onConfirm={() => {
           say(
-            does.demote(me.id),
-            () => toast("You’ve stopped helping"),
+            does.stop(me.id),
+            onStopped,
             `We couldn’t do that. Ask ${boss.split(" ")[0]} to remove you.`,
           );
           setSure(false);

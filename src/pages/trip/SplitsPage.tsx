@@ -27,7 +27,7 @@ import {
 } from "@/components/format";
 import { canNudge, memberBalance, splitProgress } from "@/lib/ledger";
 import { isClosed } from "@/lib/settlement";
-import { tripStats } from "@/lib/trip-stats";
+import { seesMoney, tripStats } from "@/lib/trip-stats";
 import { cn } from "@/lib/utils";
 import { useTrips } from "@/stores/trips-context";
 import type {
@@ -142,9 +142,10 @@ export const SplitsPage = () => {
     );
   const setNewOpen = (open: boolean) => setParam("new", open ? "1" : null);
 
-  const members = query
-    ? trip.members.filter((m) => m.name.toLowerCase().includes(query))
-    : trip.members;
+  const members = trip.members.filter(
+    (m) => !m.standing && m.name.toLowerCase().includes(query),
+  );
+  const all = seesMoney(trip);
   const splits = [...trip.splits]
     .filter(
       (s) =>
@@ -167,16 +168,18 @@ export const SplitsPage = () => {
             {canSplit && (
               <Button onClick={() => setNewOpen(true)}>Split a cost</Button>
             )}
-            <Button
-              variant="outline"
-              disabled={empty}
-              isLoading={exporting}
-              onClick={async () => {
-                if (await exportLedger()) toast("Ledger downloaded");
-              }}
-            >
-              Download the ledger
-            </Button>
+            {all && (
+              <Button
+                variant="outline"
+                disabled={empty}
+                isLoading={exporting}
+                onClick={async () => {
+                  if (await exportLedger()) toast("Ledger downloaded");
+                }}
+              >
+                Download the ledger
+              </Button>
+            )}
           </>
         }
       />
@@ -329,11 +332,13 @@ const BalancesTable = ({
   return (
     <SectionCard
       flush
-      title="Balances"
+      title={seesMoney(trip) ? "Balances" : "Your balance"}
       note={
-        query
-          ? `${plural(members.length, "person", "people")} matching “${query}”`
-          : undefined
+        !seesMoney(trip)
+          ? "Everyone else’s is only for whoever looks after the money."
+          : query
+            ? `${plural(members.length, "person", "people")} matching “${query}”`
+            : undefined
       }
     >
       {error && (

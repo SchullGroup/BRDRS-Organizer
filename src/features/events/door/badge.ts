@@ -4,6 +4,8 @@ import type { BadgeDesign, Ev } from "../types";
 
 export interface Wearer {
   id: string;
+  /** What's scanned. Only a ticket has one. */
+  code?: string;
   name: string | null;
   /** The band across the badge: Speaker, Team, or their ticket. */
   kind: string;
@@ -97,6 +99,7 @@ export function wearers(e: Ev, which: Batch[]): Wearer[] {
           .sort((a, b) => (a.name ?? "~").localeCompare(b.name ?? "~"))
           .map((g) => ({
             id: g.code,
+            code: g.code,
             name: g.name,
             kind: tierName(e, g.tier),
             role: "",

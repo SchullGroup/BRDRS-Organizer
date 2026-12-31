@@ -23,7 +23,12 @@ import {
   reminderSchema,
   type ReminderValues,
 } from "@/lib/schemas/members";
-import { isUnanswered, memberOwes, reminderCandidates } from "@/lib/trip-stats";
+import {
+  isUnanswered,
+  memberOwes,
+  reminderCandidates,
+  STANDING_LABELS,
+} from "@/lib/trip-stats";
 import type { ReminderKind, ReminderPreview } from "@/services/trips";
 import { useTrips } from "@/stores/trips-context";
 import type { Member, Trip } from "@/types/trip";
@@ -394,6 +399,12 @@ const RecipientDetail = ({
       <span className="text-(--warn)">Already answered</span>
     );
   }
+  if (member.standing)
+    return (
+      <span className="text-(--soft)">
+        {STANDING_LABELS[member.standing].label}
+      </span>
+    );
   const owes = memberOwes(trip, member);
   return owes > 0 ? (
     <span className="tabular-nums text-(--bad)">

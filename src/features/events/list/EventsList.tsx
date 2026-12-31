@@ -10,16 +10,18 @@ import {
   money,
   num,
   pct,
-  TODAY,
   useShow,
   useTitle,
   when,
   whereabouts,
 } from "../lib";
 import { EventStatus, Meter } from "../parts/bits";
-import { inside, isOver, jobs, totals } from "../stats";
+import { cameIn, isOver, jobs, totals, isDraft } from "../stats";
+import { useList } from "../live/keep";
+import { mayOpen } from "../live/may";
 import { useEvents } from "../store";
 import type { Ev } from "../types";
+import { CompanyNews } from "./Company";
 import "../events.css";
 
 type Tab = "upcoming" | "drafts" | "past";
@@ -28,6 +30,9 @@ type Tab = "upcoming" | "drafts" | "past";
 function Next({ e }: { e: Ev }) {
   const t = totals(e);
   const live = e.status === "live";
+  // Door staff only get the scanner, and none of the figures.
+  const door = e.role === "door";
+  const came = cameIn(e);
   return (
     <article className="ev-next">
       <img src={e.cover} alt="" />
@@ -48,23 +53,34 @@ function Next({ e }: { e: Ev }) {
         </p>
       </div>
       <div className="side">
-        <b>{live ? num(inside(e, TODAY).length) : num(t.tickets)}</b>
-        <span>
-          {live
-            ? `inside, of ${num(t.people)} expected`
-            : `of ${num(t.capacity)} tickets sold`}
-        </span>
-        <Meter
-          value={live ? inside(e, TODAY).length : t.tickets}
-          max={live ? t.people : t.capacity}
-          label={`${pct(live ? inside(e, TODAY).length : t.tickets, live ? t.people : t.capacity)}% full`}
-        />
+        {!door && (
+          <>
+            <b>{live ? num(came) : num(t.tickets)}</b>
+            <span>
+              {live
+                ? `inside, of ${num(t.people)} expected`
+                : `of ${num(t.capacity)} tickets sold`}
+            </span>
+            <Meter
+              value={live ? came : t.tickets}
+              max={live ? t.people : t.capacity}
+              label={`${pct(live ? came : t.tickets, live ? t.people : t.capacity)}% full`}
+            />
+          </>
+        )}
         <div className="k-acts mt-2">
           <Btn
             kind="white"
-            to={live ? eventPath(e.id, "check-in") : eventPath(e.id)}
+            to={eventPath(
+              e.id,
+              door ? "scan" : live && mayOpen(e, "check-in") ? "check-in" : "",
+            )}
           >
-            {live ? "Watch the door" : "Open event"}
+            {door
+              ? "Open the scanner"
+              : live && mayOpen(e, "check-in")
+                ? "Watch the door"
+                : "Open event"}
           </Btn>
         </div>
       </div>
@@ -76,20 +92,24 @@ export function EventsList() {
   useTitle("Your events");
   const all = useEvents();
   const show = useShow();
+  const { going, again } = useList();
   const [params] = useSearchParams();
   const asked = params.get("tab");
   const [tab, setTab] = useState<Tab>(
     asked === "drafts" || asked === "past" ? asked : "upcoming",
   );
   const q = (params.get("q") ?? "").trim().toLowerCase();
-  if (show === "loading") return <Loading>Getting your events</Loading>;
-  if (show === "error")
+  if (show === "loading" || (!show && going === "loading"))
+    return <Loading>Getting your events</Loading>;
+  if (show === "error" || (!show && going !== "ready"))
     return (
       <Outcome
         mood="oops"
         title="We couldn’t load your events"
         actions={
-          <Btn onClick={() => location.assign("/events")}>Try again</Btn>
+          <Btn onClick={() => (show ? location.assign("/events") : again())}>
+            Try again
+          </Btn>
         }
       >
         Nothing has changed on your events. Check your connection, then try
@@ -121,10 +141,8 @@ export function EventsList() {
   const byStart = (a: Ev, b: Ev) =>
     (a.start ?? "9").localeCompare(b.start ?? "9");
   const lists: Record<Tab, Ev[]> = {
-    upcoming: events
-      .filter((e) => e.status !== "draft" && !isOver(e))
-      .sort(byStart),
-    drafts: events.filter((e) => e.status === "draft").sort(byStart),
+    upcoming: events.filter((e) => !isDraft(e) && !isOver(e)).sort(byStart),
+    drafts: events.filter(isDraft).sort(byStart),
     past: events.filter(isOver).sort((a, b) => byStart(b, a)),
   };
   const found = q
@@ -139,6 +157,7 @@ export function EventsList() {
       title="Your events"
       actions={<Btn to="/events/new">Create event</Btn>}
     >
+      <CompanyNews />
       {found ? (
         found.length ? (
           <div className="k-card flush">
@@ -209,17 +228,21 @@ export function EventsList() {
                           <span className="k-soft">
                             {when(e)}, {e.city || "venue not set"}
                           </span>
-                          <Meter
-                            value={t.tickets}
-                            max={t.capacity}
-                            label={`${pct(t.tickets, t.capacity)}% sold`}
-                          />
-                          <span className="nums">
-                            <span>
-                              {num(t.tickets)} of {num(t.capacity)} sold
-                            </span>
-                            <span>{money(t.net, e.currency)}</span>
-                          </span>
+                          {e.role !== "door" && (
+                            <>
+                              <Meter
+                                value={t.tickets}
+                                max={t.capacity}
+                                label={`${pct(t.tickets, t.capacity)}% sold`}
+                              />
+                              <span className="nums">
+                                <span>
+                                  {num(t.tickets)} of {num(t.capacity)} sold
+                                </span>
+                                <span>{money(t.net, e.currency)}</span>
+                              </span>
+                            </>
+                          )}
                         </KitLink>
                       );
                     })}
@@ -248,14 +271,24 @@ export function EventsList() {
                       img={e.cover}
                       title={e.name}
                       note={
-                        first
-                          ? `Next: ${first.title.toLowerCase()}`
-                          : "Ready to publish"
+                        e.role === "door"
+                          ? when(e)
+                          : e.status === "checking"
+                            ? "We’ll email you when it’s been read"
+                            : e.status === "changes"
+                              ? (e.note ?? "BRDRS asked for a change")
+                              : first
+                                ? `Next: ${first.title.toLowerCase()}`
+                                : "Ready to publish"
                       }
                       end={
-                        <span className="k-soft text-sm">
-                          {list.length - open.length} of {list.length} done
-                        </span>
+                        e.status === "draft" && e.role !== "door" ? (
+                          <span className="k-soft text-sm">
+                            {list.length - open.length} of {list.length} done
+                          </span>
+                        ) : (
+                          <EventStatus e={e} />
+                        )
                       }
                     />
                   );
@@ -279,13 +312,15 @@ export function EventsList() {
                       key={e.id}
                       to={eventPath(
                         e.id,
-                        e.status === "finished" ? "summary" : "",
+                        e.status === "finished" && e.role !== "door"
+                          ? "summary"
+                          : "",
                       )}
                       img={e.cover}
                       title={e.name}
                       note={`${when(e)}, ${e.city}`}
                       end={
-                        e.status === "finished" ? (
+                        e.status === "finished" && e.role !== "door" ? (
                           <span className="text-right">
                             <b>{money(t.net, e.currency)}</b>
                             <small>{many(t.tickets, "ticket")}</small>

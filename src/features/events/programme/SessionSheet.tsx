@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import {
   Btn,
   Confirm,
@@ -9,12 +11,13 @@ import {
   Sheet,
   TextArea,
 } from "@/kit/kit";
-import { toast } from "@/kit/toast";
 import { showMistake } from "@/lib/showMistake";
-import { day as dayName, eventDays, newId } from "../lib";
+import { day as dayName, eventDays } from "../lib";
+import { may } from "../live/may";
+import { useSaving } from "../live/saving";
 import { useEv } from "../parts/useEv";
-import { edit } from "../store";
 import type { Session } from "../types";
+import { deleteSession, saveSession } from "./actions";
 import { backwards, clashes, endOf, hhmm, mins, startOf } from "./times";
 
 export function SessionSheet({
@@ -30,6 +33,8 @@ export function SessionSheet({
   const [s, setS] = useState(session);
   const [tried, setTried] = useState(false);
   const [asking, setAsking] = useState(false);
+  const { busy, error, run } = useSaving();
+  const edits = may(e, "page");
   const put = (change: Partial<Session>) => setS({ ...s, ...change });
   const bad = {
     title: !s.title.trim() ? "Give it a title" : undefined,
@@ -42,51 +47,60 @@ export function SessionSheet({
   };
   const crash = bad.end ? [] : clashes(e, s);
   const days = eventDays(e);
-  const save = () => {
+  const save = async () => {
     setTried(true);
     showMistake();
     if (bad.title || bad.end) return;
-    const next = { ...s, id: isNew ? newId() : s.id, title: s.title.trim() };
-    edit(e.id, (x) => ({
-      sessions: isNew
-        ? [...x.sessions, next]
-        : x.sessions.map((o) => (o.id === s.id ? next : o)),
-    }));
-    toast(
+    const next = { ...s, title: s.title.trim(), about: s.about.trim() };
+    const moves =
+      s.day !== session.day ||
+      s.start !== session.start ||
+      s.room !== session.room;
+    const told = !LIVE || (e.page.live && moves);
+    const saved = await run(
+      () => saveSession(e, { was: isNew ? null : session, to: next }),
       isNew
         ? "Added to the programme"
-        : "Saved. Anyone who starred it has been told",
+        : told
+          ? "Saved. Anyone who starred it has been told"
+          : "Saved",
     );
-    onClose();
+    if (saved) onClose();
   };
   return (
     <Sheet
       open
       onClose={onClose}
       side
-      title={isNew ? "New session" : "Edit session"}
+      title={isNew ? "New session" : edits ? "Edit session" : session.title}
       actions={
-        <>
-          <Btn onClick={save}>{isNew ? "Add to programme" : "Save"}</Btn>
-          {!isNew && (
-            <Btn kind="ghost" onClick={() => setAsking(true)}>
-              Delete
+        edits && (
+          <>
+            <Btn busy={busy} onClick={save}>
+              {isNew ? "Add to programme" : "Save"}
             </Btn>
-          )}
-        </>
+            {!isNew && (
+              <Btn kind="ghost" onClick={() => setAsking(true)}>
+                Delete
+              </Btn>
+            )}
+          </>
+        )
       }
     >
-      <div className="k-form ev-form gap-5!">
+      <fieldset disabled={!edits} className="k-form ev-form min-w-0 gap-5!">
         <Field
           label="Title"
           value={s.title}
           onChange={(x) => put({ title: x.target.value })}
           error={tried ? bad.title : undefined}
+          maxLength={120}
         />
         <TextArea
           label="About"
           value={s.about}
           onChange={(x) => put({ about: x.target.value })}
+          maxLength={2000}
         />
         {days.length > 1 && (
           <Pills
@@ -154,19 +168,19 @@ export function SessionSheet({
             {crash.join(". ")}. You can still save it.
           </Notice>
         )}
-      </div>
+        <FormAlert message={error} />
+      </fieldset>
       <Confirm
         open={asking}
         onClose={() => setAsking(false)}
         title={`Delete ${s.title}?`}
         action="Delete session"
         danger
-        onConfirm={() => {
-          edit(e.id, (x) => ({
-            sessions: x.sessions.filter((o) => o.id !== s.id),
-          }));
-          toast("Session deleted");
-          onClose();
+        busy={busy}
+        onConfirm={async () => {
+          if (await run(() => deleteSession(e, s.id), "Session deleted"))
+            onClose();
+          else setAsking(false);
         }}
       >
         It comes off your event page. Anyone who starred it gets a message.

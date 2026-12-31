@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Avatar,
   Btn,
@@ -10,14 +11,19 @@ import {
   RowLink,
   Sheet,
 } from "@/kit/kit";
-import { toast } from "@/kit/toast";
+import { FormAlert } from "@/components/ui/FormAlert";
+import { LIVE } from "@/config/env";
 import { eventPath } from "@/config/navigation";
 import { showMistake } from "@/lib/showMistake";
+import { api } from "@/services/api/client";
+import { useAuth } from "@/stores/auth-context";
 import { isEmail, many, newId, useTitle } from "../lib";
+import { may, mayOpen } from "../live/may";
+import { useSaving } from "../live/saving";
 import { Head } from "../parts/bits";
 import { useEv } from "../parts/useEv";
 import { useTab } from "../parts/useTab";
-import { edit } from "../store";
+import { save, type Change } from "../store";
 import type { Mate, Role } from "../types";
 
 const ROLES: Record<Exclude<Role, "door">, { name: string; note: string }> = {
@@ -50,6 +56,9 @@ const pick = (Object.keys(ROLES) as (keyof typeof ROLES)[]).map((id) => ({
 
 export function Team() {
   const e = useEv();
+  const { user } = useAuth();
+  const go = useNavigate();
+  const { busy, error, run, clear } = useSaving();
   useTitle(`Team, ${e.name}`);
   const { adding, add, close } = useTab(["team"] as const);
   const [open, setOpen] = useState<string | null>(null);
@@ -65,55 +74,97 @@ export function Team() {
     (m) => m.role === "owner" && m.state === "active",
   ).length;
   const last = mate?.role === "owner" && owners === 1;
-  const me = mate?.id === "me";
-  const put = (id: string, change: Partial<Mate>) =>
-    edit(e.id, (x) => ({
-      team: x.team.map((m) => (m.id === id ? { ...m, ...change } : m)),
-    }));
+  const isMe = (m?: Mate) =>
+    LIVE ? !!m && m.email === user?.email : m?.id === "me";
+  const me = isMe(mate);
+  const boss = may(e, "team");
+  const write = (
+    ask: (at: string) => Promise<unknown>,
+    team: (now: Mate[]) => Mate[],
+    said: string,
+  ) => {
+    const sample: Change = (x) => ({ team: team(x.team) });
+    return run(() => save(e.id, (at) => ask(`${at}/team`), sample), said);
+  };
+  const shut = () => {
+    setOpen(null);
+    setRemoving(false);
+    clear();
+  };
   const badEmail = !isEmail(email)
     ? "Enter their email"
     : e.team.some((m) => m.email.toLowerCase() === email.trim().toLowerCase())
       ? "They’re already on the team"
       : undefined;
-  const send = () => {
+  const send = async () => {
     setTried(true);
     showMistake();
     if (!name.trim() || badEmail) return;
-    edit(e.id, (x) => ({
-      team: [
-        ...x.team,
-        {
-          id: newId(),
-          name: name.trim(),
-          email: email.trim(),
-          role,
-          state: "invited",
-        },
-      ],
-    }));
-    toast(`Invite sent to ${name.trim()}`);
+    const mate = { name: name.trim(), email: email.trim(), role };
+    const ok = await write(
+      (team) => api.post(team, mate),
+      (now) => [...now, { ...mate, id: newId(), state: "invited" }],
+      `Invite sent to ${mate.name}`,
+    );
+    if (!ok) return;
     setName("");
     setEmail("");
     setTried(false);
     close();
+  };
+  /** They may have opened somebody else while it was saving. */
+  const done = (m: Mate) => setOpen((now) => (now === m.id ? null : now));
+  const giveRole = async (m: Mate, to: Exclude<Role, "door">) => {
+    const ok = await write(
+      (team) => api.patch(`${team}/${m.id}`, { role: to }),
+      (now) => now.map((x) => (x.id === m.id ? { ...x, role: to } : x)),
+      `${m.name} is now ${to === "owner" ? "an owner" : to === "manager" ? "a manager" : `in ${ROLES[to].name.toLowerCase()}`}`,
+    );
+    if (ok) done(m);
+  };
+  const remind = async (m: Mate) => {
+    const ok = await write(
+      (team) => api.post(`${team}/${m.id}/invite`),
+      (now) => now,
+      `Invite sent again to ${m.email}`,
+    );
+    if (ok) done(m);
+  };
+  const remove = async (m: Mate) => {
+    // Gone from their own list too, so there's no event left to fetch.
+    if (LIVE && me)
+      return void (await run(async () => {
+        await api.delete(`/organiser/events/${e.id}/team/${m.id}`);
+        go("/events", { replace: true });
+      }, "You’ve left the team"));
+    const ok = await write(
+      (team) => api.delete(`${team}/${m.id}`),
+      (now) => now.filter((x) => x.id !== m.id),
+      me ? "You’ve left the team" : `${m.name} removed`,
+    );
+    if (ok) shut();
   };
   const door = e.door.filter((d) => d.state !== "removed").length;
   return (
     <Page
       title="Team and roles"
       intro={`Who can work on ${e.name}, and what they can do.`}
-      actions={<Btn onClick={add}>Invite someone</Btn>}
+      actions={boss && <Btn onClick={add}>Invite someone</Btn>}
     >
       <div className="ev-rows">
         {e.team.map((m) => (
           <RowLink
             key={m.id}
-            onClick={() => {
-              setNext(null);
-              setOpen(m.id);
-            }}
+            onClick={
+              boss || (isMe(m) && !m.company)
+                ? () => {
+                    setNext(null);
+                    setOpen(m.id);
+                  }
+                : undefined
+            }
             icon={<Avatar name={m.name} />}
-            title={m.id === "me" ? `${m.name} (you)` : m.name}
+            title={isMe(m) ? `${m.name} (you)` : m.name}
             note={
               <>
                 {m.email}
@@ -132,7 +183,7 @@ export function Team() {
           />
         ))}
         <RowLink
-          to={eventPath(e.id, "check-in")}
+          to={mayOpen(e, "check-in") ? eventPath(e.id, "check-in") : undefined}
           title="Door staff"
           note={
             door
@@ -175,9 +226,16 @@ export function Team() {
       </div>
       <Sheet
         open={adding}
-        onClose={close}
+        onClose={() => {
+          close();
+          clear();
+        }}
         title="Invite someone"
-        actions={<Btn onClick={send}>Send invite</Btn>}
+        actions={
+          <Btn busy={busy} onClick={send}>
+            Send invite
+          </Btn>
+        }
       >
         <div className="k-form gap-5!">
           <Field
@@ -196,42 +254,30 @@ export function Team() {
             autoComplete="off"
           />
           <PickOne label="Role" value={role} onPick={setRole} items={pick} />
+          <FormAlert message={error} />
         </div>
       </Sheet>
       <Sheet
         open={!!mate}
-        onClose={() => {
-          setOpen(null);
-          setRemoving(false);
-        }}
+        onClose={shut}
         title={mate?.name ?? ""}
         actions={
           mate &&
-          !last && (
+          !last &&
+          !mate.company && (
             <>
               {next && next !== mate.role && (
-                <Btn
-                  onClick={() => {
-                    put(mate.id, { role: next });
-                    toast(
-                      `${mate.name} is now ${next === "owner" ? "an owner" : next === "manager" ? "a manager" : `in ${ROLES[next].name.toLowerCase()}`}`,
-                    );
-                    setOpen(null);
-                  }}
-                >
+                <Btn busy={busy} onClick={() => void giveRole(mate, next)}>
                   Save role
                 </Btn>
               )}
-              {mate.state === "invited" && (!next || next === mate.role) && (
-                <Btn
-                  onClick={() => {
-                    toast(`Invite sent again to ${mate.email}`);
-                    setOpen(null);
-                  }}
-                >
-                  Send invite again
-                </Btn>
-              )}
+              {boss &&
+                mate.state === "invited" &&
+                (!next || next === mate.role) && (
+                  <Btn busy={busy} onClick={() => void remind(mate)}>
+                    Send invite again
+                  </Btn>
+                )}
               <Btn kind="ghost" onClick={() => setRemoving(true)}>
                 {me ? "Leave this team" : "Remove"}
               </Btn>
@@ -241,7 +287,17 @@ export function Team() {
       >
         {mate && (
           <div className="ev-gap">
-            {last ? (
+            {mate.company ? (
+              <Notice title={`They run ${e.host}`}>
+                So they’re on every event it puts on, and their role can’t be
+                changed here.
+              </Notice>
+            ) : !boss ? (
+              <p className="k-soft leading-relaxed">
+                {ROLES[mate.role as keyof typeof ROLES].note}. Only an owner can
+                change what you do.
+              </p>
+            ) : last ? (
               <Notice title={me ? "You’re the only owner" : "The only owner"}>
                 Make someone else an owner first. Then you can change this role
                 or leave.
@@ -262,6 +318,7 @@ export function Team() {
                 )}
               </>
             )}
+            {!removing && <FormAlert message={error} />}
           </div>
         )}
         <Confirm
@@ -270,18 +327,13 @@ export function Team() {
           title={me ? "Leave this team?" : `Remove ${mate?.name}?`}
           action={me ? "Leave" : "Remove"}
           danger
-          onConfirm={() => {
-            edit(e.id, (x) => ({
-              team: x.team.filter((m) => m.id !== mate?.id),
-            }));
-            toast(me ? "You’ve left the team" : `${mate?.name} removed`);
-            setRemoving(false);
-            setOpen(null);
-          }}
+          busy={busy}
+          onConfirm={() => mate && void remove(mate)}
         >
           {me
             ? "You won’t be able to open this event any more. An owner can invite you back."
             : "They lose access straight away. Anything they made stays."}
+          <FormAlert message={error} />
         </Confirm>
       </Sheet>
     </Page>

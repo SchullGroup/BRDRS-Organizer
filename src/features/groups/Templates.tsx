@@ -15,6 +15,7 @@ import { toast } from "@/kit/toast";
 import { addDays, today } from "./lib";
 import { BasicsForm, Made, type Basics } from "./StartFrom";
 import { formatDateRange, formatMoney } from "@/components/format";
+import { LIVE } from "@/config/env";
 import { useAction } from "@/hooks/useAction";
 import { tripPhase } from "@/lib/trip-stats";
 import { useTrips } from "@/stores/trips-context";
@@ -25,7 +26,7 @@ import "./groups.css";
 
 export function Templates() {
   const [q] = useSearchParams(),
-    { mine, all } = useTemplates(),
+    { mine, all, failed, load } = useTemplates(),
     ready = all.filter((t) => !t.mine),
     [big, ...rest] = ready,
     { trips } = useTrips(),
@@ -38,7 +39,11 @@ export function Templates() {
   return (
     <Page
       title="Start from something that works"
-      intro="A template gives you a plan, payment dates and a checklist. You change the rest."
+      intro={
+        LIVE
+          ? "A template gives you a plan and a checklist. You set the dates and the prices."
+          : "A template gives you a plan, payment dates and a checklist. You change the rest."
+      }
       back={{ to: "/trips", label: "My trips" }}
       actions={
         <Btn kind="soft" to="/trips/new">
@@ -69,7 +74,13 @@ export function Templates() {
         </Card>
         <div className="grid gap-5">
           <Card title="Your own">
-            {mine.length ? (
+            {!mine ? (
+              failed ? (
+                <Failure again={load} />
+              ) : (
+                <p className="k-soft">Getting your templates</p>
+              )
+            ) : mine.length ? (
               mine.map((t) => (
                 <RowLink
                   key={t.id}
@@ -109,9 +120,18 @@ export function Templates() {
   );
 }
 
+const Failure = ({ again }: { again: () => void }) => (
+  <>
+    <p className="k-soft mb-4">We couldn’t get your templates.</p>
+    <Btn small kind="soft" onClick={again}>
+      Try again
+    </Btn>
+  </>
+);
+
 export function TemplateDetail() {
   const { templateId } = useParams(),
-    { all } = useTemplates(),
+    { mine, all, failed, load } = useTemplates(),
     t = all.find((x) => x.id === templateId),
     [q] = useSearchParams(),
     go = useNavigate();
@@ -121,7 +141,20 @@ export function TemplateDetail() {
     [made, setMade] = useState<Basics | null>(
       q.get("show") === "made" && t ? { name: t.name, start } : null,
     ),
-    [gone, setGone] = useState(false);
+    [gone, setGone] = useState(false),
+    drop = useAction();
+  if (!t && !mine)
+    return failed ? (
+      <Outcome
+        mood="oops"
+        title="We couldn’t get this template"
+        actions={<Btn onClick={load}>Try again</Btn>}
+      >
+        Something went wrong on our side.
+      </Outcome>
+    ) : (
+      <Loading>Getting your template</Loading>
+    );
   if (!t)
     return (
       <Outcome
@@ -135,10 +168,22 @@ export function TemplateDetail() {
   const nights = Math.max(1, t.days.length - 1);
   if (made)
     return <Made b={made} nights={nights} again={() => setMade(null)} />;
-  const remove = () => {
-    dropTemplate(t.id);
+  const remove = async () => {
+    const done = await drop.run(
+      () => dropTemplate(t.id),
+      "We couldn’t delete it. Try again.",
+    );
+    setGone(false);
+    if (!done) return;
     go("/templates");
-    toast(`${t.name} deleted`, { label: "Undo", run: () => saveTemplate(t) });
+    toast(`${t.name} deleted`, {
+      label: "Undo",
+      run: () =>
+        void saveTemplate(t).then(
+          () => LIVE && toast(`${t.name} is back in your templates`),
+          () => toast("We couldn’t bring it back."),
+        ),
+    });
   };
   return (
     <Page
@@ -153,6 +198,7 @@ export function TemplateDetail() {
         ) : undefined
       }
     >
+      <Failed>{drop.error}</Failed>
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="grid gap-5">
           <img
@@ -164,7 +210,7 @@ export function TemplateDetail() {
             <Timeline
               items={t.days.map((d) => ({
                 title: d.day,
-                note: d.plans.join(". "),
+                note: d.plans.join(". ") || "Nothing planned",
               }))}
             />
           </Card>
@@ -194,20 +240,31 @@ export function TemplateDetail() {
             />
             <Failed>{error}</Failed>
           </Card>
-          <Card title="When people pay">
-            <ul className="grid gap-2.5">
-              {t.payments.map((x) => (
-                <li key={x}>{x}</li>
-              ))}
-            </ul>
-          </Card>
-          <Card title="On the checklist">
-            <ul className="grid gap-2.5">
-              {t.jobs.map((x) => (
-                <li key={x}>{x}</li>
-              ))}
-            </ul>
-          </Card>
+          {t.payments.length > 0 && (
+            <Card
+              title="When people pay"
+              note={
+                LIVE
+                  ? "To guide you. You set the real dates in the group wallet."
+                  : undefined
+              }
+            >
+              <ul className="grid gap-2.5">
+                {t.payments.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {t.jobs.length > 0 && (
+            <Card title="On the checklist">
+              <ul className="grid gap-2.5">
+                {t.jobs.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
       </div>
       <Confirm
@@ -216,7 +273,8 @@ export function TemplateDetail() {
         danger
         title="Delete this template?"
         action="Delete it"
-        onConfirm={remove}
+        busy={drop.pending}
+        onConfirm={() => void remove()}
       >
         Trips you’ve already made from it aren’t affected.
       </Confirm>

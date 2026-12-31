@@ -2,6 +2,8 @@
  * A trip's itinerary plans, polls and locking, from BRDRS-BACKEND's
  * /group-trips/:id/itinerary and /group-trips/:id/polls routes.
  */
+import { LIVE } from "@/config/env";
+import { formatWeekdayDate, plural } from "@/components/format";
 import { sameAmount, toISODate } from "@/lib/format";
 import type { PlanInput, PollInput } from "@/lib/schemas/itinerary";
 import { api } from "@/services/api/client";
@@ -176,6 +178,8 @@ interface BackendLockPreview {
     title: string;
     detail: string;
   }[];
+  unpaid: unknown[];
+  rsvps: { open: boolean; deadline: string | null; pending: unknown[] };
   modes: { key: "NOW" | "WHEN_ALL_PAID"; description: string }[];
 }
 
@@ -745,6 +749,7 @@ export const itineraryService = {
     );
     const mode = (key: "NOW" | "WHEN_ALL_PAID") =>
       preview.modes.find((m) => m.key === key)?.description ?? "";
+    const { rsvps } = preview;
     return {
       quotes: preview.bookings.map((b) => ({
         planId: b.id,
@@ -761,10 +766,27 @@ export const itineraryService = {
         .map((c) => ({
           id: c.key === "RSVPS" ? "rsvps" : "payments",
           state: CHECK_STATES[c.status],
-          label: c.title,
-          detail: c.detail,
+          // "Paid up" there only means nobody is late.
+          label:
+            LIVE && c.key === "PAYMENTS" && c.status === "OK"
+              ? "Nobody is late with a payment"
+              : c.title,
+          detail:
+            LIVE && c.key === "PAYMENTS" && c.status === "OK"
+              ? "They may still have payments to come"
+              : LIVE && c.key === "RSVPS" && rsvps.open
+                ? `${plural(rsvps.pending.length, "person hasn’t", "people haven’t")} said yes or no.${rsvps.deadline ? ` RSVPs close on ${formatWeekdayDate(toDay(rsvps.deadline)!)}.` : ""}`
+                : c.detail,
         })),
-      modes: { now: mode("NOW"), auto: mode("WHEN_ALL_PAID") },
+      modes: {
+        now:
+          LIVE && !preview.unpaid.length
+            ? "Paid from the group wallet right away. We book places on BRDRS. Anything you typed in, you book yourself."
+            : mode("NOW"),
+        auto: LIVE
+          ? "Once everyone going has paid in full. A place on BRDRS could fill up before then."
+          : mode("WHEN_ALL_PAID"),
+      },
     };
   },
 
